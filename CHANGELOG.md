@@ -5,6 +5,18 @@ update is offered, so write them for the owner, not for programmers. Each releas
 here before the release script will run.
 
 ## [Unreleased]
+- **To-dos in a student's own area, with deadlines.** Every student now has a **To-do** tab (after *Practice*) that
+  shows only that student's to-dos, automatic and your own, with the same buttons. *+ Add to-do* there is about
+  that student and doesn't ask. The page above is now called **All to-dos**; it is the same list, so adding,
+  editing, ticking off or deleting in one shows in the other at once. **Selected student → Add to-do…** and
+  **All students → Add to-do (any student)…** are new. Your own to-dos can have a **Due** date (typed as
+  2026-12-31 or 12/31/2026, or picked from the calendar; optional, and *Clear* removes it). Lists show a Due
+  column and are ordered with the soonest deadline first, then your own without one, then the automatic
+  to-dos (which never have a deadline), then ticked-off ones. Late ones say **Overdue · Dec 10** and due-today
+  ones say **Today** (red as well), and each tab's title counts them, e.g. *To-do (5, 2 overdue)*. Lists are
+  redone each time you open them, so a to-do turns overdue at midnight the next time you look. Fixed: two
+  students with the same name could get mixed up in the to-do form; they now show as *Name (1)*, *Name (2)*.
+  Your existing to-dos keep everything and get no deadline.
 - The student form now has its own **Primary parent** box (relationship, name, email, phone) and **Counselor**
   box (name, email, phone), with an **Other contacts** list for second parents and anyone else. Students
   whose counselor or parent isn't there can be marked **No counselor** or **No parent**: that part of the warning in the

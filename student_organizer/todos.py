@@ -6,12 +6,12 @@ shows them.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from . import sessions
 from .contact_roles import absent_roles
 from .contacts import describe_missing, missing_contacts
-from .times import DATETIME_FMT
+from .times import DATE_FMT, DATETIME_FMT
 
 # An active student with no parent message for this long gets a to-do (the owner, 2026-12-10).
 MESSAGE_EVERY = timedelta(days=14)
@@ -25,6 +25,11 @@ GO_OVERVIEW = "overview"      # the student's Overview (a hand-added to-do about
 AUTOMATIC = "Automatic"
 MINE = "Mine"
 
+# A deadline is a date (no time), stored as 'YYYY-MM-DD' (times.DATE_FMT); '' means none.
+# Automatic to-dos have none.
+OVERDUE, TODAY, LATER, NO_DUE = "overdue", "today", "later", ""
+DUE_HELP = "Type the date like 2026-12-31 or 12/31/2026, pick it from the calendar, or leave it empty."
+
 
 @dataclass
 class Todo:
@@ -35,6 +40,92 @@ class Todo:
     kind: str = AUTOMATIC
     item_id: int | None = None    # the session (GO_SESSION) or hand-added to-do id
     done: bool = False
+    due: str = ""             # 'YYYY-MM-DD', or '' (always '' for automatic ones)
+
+
+def parse_due(text: str | None) -> str:
+    """What was typed (or picked) -> 'YYYY-MM-DD', or '' when empty. Raises ValueError with a
+    message for the person when it isn't a real date."""
+    text = (text or "").strip()
+    if not text:
+        return ""
+    for fmt in (DATE_FMT, "%m/%d/%Y"):
+        try:
+            return datetime.strptime(text, fmt).strftime(DATE_FMT)
+        except ValueError:
+            pass
+    raise ValueError(f"“{text}” is not a date I can read. " + DUE_HELP)
+
+
+def _due_date(due: str | None) -> date | None:
+    try:
+        return datetime.strptime(due or "", DATE_FMT).date()
+    except ValueError:
+        return None
+
+
+def due_state(due: str | None, today: date) -> str:
+    """OVERDUE (before today), TODAY, LATER, or NO_DUE (none, or unreadable)."""
+    when = _due_date(due)
+    if when is None:
+        return NO_DUE
+    return OVERDUE if when < today else TODAY if when == today else LATER
+
+
+def due_label(due: str | None, today: date, done: bool = False) -> str:
+    """What the Due column shows. The words carry the meaning (colour is only a help):
+    'Overdue · Dec 10', 'Today', 'Dec 20' (with the year when it isn't this one). A ticked-off
+    to-do is never overdue."""
+    when = _due_date(due)
+    if when is None:
+        return ""
+    shown = f"{when:%b} {when.day}" + ("" if when.year == today.year else f", {when.year}")
+    state = due_state(due, today)
+    if done or state == LATER:
+        return shown
+    return "Today" if state == TODAY else f"Overdue · {shown}"
+
+
+def sorted_todos(items: list[Todo]) -> list[Todo]:
+    """Open before done; then soonest deadline first (overdue ones come first on their own);
+    then those with no deadline: the tutor's own, then the automatic ones, each in its given
+    order."""
+    def key(t: Todo):
+        when = _due_date(t.due)
+        return (t.done, when is None, when or date.min, t.kind != MINE)
+    return sorted(items, key=key)         # stable: ties keep their order
+
+
+def counts(items: list[Todo], today: date) -> tuple[int, int]:
+    """(still to do, of those overdue)"""
+    open_ = [t for t in items if not t.done]
+    return len(open_), sum(due_state(t.due, today) == OVERDUE for t in open_)
+
+
+def tab_title(base: str, items: list[Todo], today: date) -> str:
+    """'To-do', 'To-do (5)' or 'To-do (5, 2 overdue)'."""
+    n, late = counts(items, today)
+    if not n:
+        return base
+    return f"{base} ({n}, {late} overdue)" if late else f"{base} ({n})"
+
+
+def student_labels(choices: list[tuple[int, str]]) -> list[tuple[str, int]]:
+    """[(id, name)] -> [(label, id)] where every label is different: students who share a name
+    are numbered in list order ('Sam Lee (1)', 'Sam Lee (2)'), so a chosen label always means
+    one student."""
+    seen: dict[str, int] = {}
+    total: dict[str, int] = {}
+    for _, name in choices:
+        total[name] = total.get(name, 0) + 1
+    out = []
+    for sid, name in choices:
+        if total[name] > 1:
+            seen[name] = seen.get(name, 0) + 1
+            out.append((f"{name} ({seen[name]})", sid))
+        else:
+            out.append((name, sid))
+    return out
 
 
 def _short(when: str | None) -> str:
@@ -45,16 +136,20 @@ def _short(when: str | None) -> str:
     return f"{dt:%b} {dt.day}"
 
 
-def automatic(db, now: datetime | None = None, name_of=lambda s: s["name"]) -> list[Todo]:
+def automatic(db, now: datetime | None = None, name_of=lambda s: s["name"],
+              only: int | None = None) -> list[Todo]:
     """To-dos the data calls for, for active students:
     - no parent message sent for MESSAGE_EVERY (or ever),
     - missing a parent or counselor contact (contacts.REQUIRED_CONTACTS),
-    - a session whose AI summary is overdue (sessions.NO_SUMMARY)."""
+    - a session whose AI summary is overdue (sessions.NO_SUMMARY).
+    ``only``: just this student's."""
     now = now or datetime.now()
     last_sent = db.last_messages()
     contacts = db.contacts_by_student()
     out: list[Todo] = []
     for s in db.list_students():                    # active students only
+        if only is not None and s["id"] != only:
+            continue
         name = name_of(s)
         sent = last_sent.get(s["id"])
         try:
@@ -80,11 +175,15 @@ def by_hand(db, include_done: bool = False, name_of=lambda s: s["name"]) -> list
     for t in db.list_todos(include_done):
         s = students.get(t["student_id"])
         out.append(Todo(t["text"], t["student_id"], name_of(s) if s else "",
-                        GO_OVERVIEW if s else None, MINE, t["id"], bool(t["done_at"])))
+                        GO_OVERVIEW if s else None, MINE, t["id"], bool(t["done_at"]),
+                        t["due"] if _due_date(t["due"]) else ""))
     return out
 
 
 def everything(db, include_done: bool = False, now: datetime | None = None,
-               name_of=lambda s: s["name"]) -> list[Todo]:
-    """Hand-added first (the tutor's own), then automatic ones."""
-    return by_hand(db, include_done, name_of) + automatic(db, now, name_of)
+               name_of=lambda s: s["name"], student_id: int | None = None) -> list[Todo]:
+    """Every to-do in the order sorted_todos gives; with ``student_id`` only that student's."""
+    items = by_hand(db, include_done, name_of) + automatic(db, now, name_of, student_id)
+    if student_id is not None:
+        items = [t for t in items if t.student_id == student_id]
+    return sorted_todos(items)

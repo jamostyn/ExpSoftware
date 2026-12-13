@@ -68,20 +68,20 @@ class HiddenApp(AppCase):
     def test_tabs_group_like_with_like(self):
         """Catches: the To-do list (all students) going back into the row of tabs that
         belong to one student, or those tabs changing with the selection. The row for the
-        chosen student is Overview / Sessions / Parent messages / Practice; the row above it
-        is Students / To-do, and choosing another student leaves that row as it was."""
+        chosen student is Overview / Sessions / Parent messages / Practice / To-do; the row above it
+        is Students / All to-dos, and choosing another student leaves that row as it was."""
         app = self.app
         names = lambda nb: [nb.tab(i, "text").split(" (")[0] for i in range(nb.index("end"))]
-        self.assertEqual(names(app.tabs), ["Overview", "Sessions", "Parent messages", "Practice"])
-        self.assertEqual(names(app.main_tabs), ["Students", "To-do"])
+        mine = ["Overview", "Sessions", "Parent messages", "Practice", "To-do"]
+        self.assertEqual(names(app.tabs), mine)
+        self.assertEqual(names(app.main_tabs), ["Students", "All to-dos"])
         before = [app.main_tabs.tab(i, "text") for i in range(app.main_tabs.index("end"))]
         other = self.db.add_student(name="Made-up Cy")
         try:
             app._show_student(other)
             self.assertEqual([app.main_tabs.tab(i, "text") for i in
                               range(app.main_tabs.index("end"))][0], before[0])
-            self.assertEqual(names(app.tabs), ["Overview", "Sessions", "Parent messages",
-                                               "Practice"])
+            self.assertEqual(names(app.tabs), mine)
         finally:
             self.db.delete_student(other)
             app.student_id = self.sid
@@ -98,11 +98,12 @@ class HiddenApp(AppCase):
                             if m.type(i) == "command"]
         self.assertEqual(list(menus), ["File", "All students", "Selected student", "Help"])
         self.assertEqual(labels(menus["All students"]),
-                         ["New student…", "Subject list…", "Tag list…", "Problem library…",
-                          "Email templates…"])
+                         ["New student…", "Add to-do (any student)…", "Subject list…", "Tag list…",
+                          "Problem library…", "Email templates…"])
         self.assertEqual(labels(menus["Selected student"]),
                          ["Edit student…", "Log session…", "Log parent message…",
-                          "Write update…", "Log assignment completion…", "Delete student…"])
+                          "Write update…", "Add to-do…", "Log assignment completion…",
+                          "Delete student…"])
 
     def test_message_form_matches_what_the_database_saves(self):
         """Catches: a box added to the parent-message form that is silently never saved."""
@@ -692,6 +693,193 @@ class HiddenApp(AppCase):
         finally:
             win.destroy()
 
+    def _todo_case(self):
+        """Ana (selected) and Ben, with nothing hand-added; undone by the caller's cleanup."""
+        app = self.app
+        other = self.db.add_student(name="Made-up Ben")
+        self.addCleanup(self._todo_cleanup, other)
+        app._after_change()
+        return app, other
+
+    def _todo_cleanup(self, other):
+        app = self.app
+        for t in self.db.list_todos(include_done=True):
+            self.db.delete_todo(t["id"])
+        self.db.delete_student(other)
+        for tab in (app.todo_tab, app.student_todos):
+            tab.today = date.today
+        app.student_id = self.sid
+        app._load_students()
+        app._after_change()
+        app.main_tabs.select(app.students_page)
+        app.tabs.select(app.overview_tab)
+
+    def _row(self, tab, text):
+        return next(i for i, t in tab.items.items() if t.text == text)
+
+    def test_student_to_do_tab_and_all_to_dos_are_one_list_seen_twice(self):
+        """Catches: a to-do added, edited, ticked or deleted in one list not showing in the other
+        at once, the student's tab showing another student's or a nobody's to-do, the student's
+        form asking who it is about (or saving it about someone else), and the tab titles not
+        following."""
+        app, other = self._todo_case()
+        mine, everyone = app.student_todos, app.todo_tab
+        self.assertEqual([c for c in mine.tree["columns"]], ["what", "due", "kind"])
+        self.assertIn("student", everyone.tree["columns"])
+
+        def fill(text, due=""):
+            def go(form):
+                self.assertNotIn("student", form._widgets)         # about this student, no question
+                form._widgets["text"][1].set(text)
+                form._widgets["due"][1].set(due)
+                form._ok()
+            return go
+        self.run_forms(mine.add, fill("Print sheet", "12/31/2026"))
+        self.db.add_todo("Ben's", other)
+        self.db.add_todo("Nobody's")
+        app._reload_todos()
+        text = lambda tab: [t.text for t in tab.items.values() if t.kind == "Mine"]
+        self.assertEqual(text(mine), ["Print sheet"])
+        self.assertEqual(sorted(text(everyone)), ["Ben's", "Nobody's", "Print sheet"])
+        saved = next(t for t in self.db.list_todos() if t["text"] == "Print sheet")
+        self.assertEqual((saved["student_id"], saved["due"]), (self.sid, "2026-12-31"))
+        self.assertEqual(app.tabs.tab(mine, "text"),
+                         todos.tab_title("To-do", list(mine.items.values()), date.today()))
+        self.assertEqual(app.main_tabs.tab(everyone, "text"),
+                         todos.tab_title("All to-dos", list(everyone.items.values()), date.today()))
+
+        # edit in All to-dos: the student's tab follows at once
+        everyone.tree.selection_set(self._row(everyone, "Print sheet"))
+        self.run_forms(everyone.edit, lambda f: (f._widgets["text"][1].set("Print the sheet"), f._ok()))
+        self.assertEqual(text(mine), ["Print the sheet"])
+        # tick it off on the student's tab: gone from both
+        mine.tree.selection_set(self._row(mine, "Print the sheet"))
+        mine.toggle_done()
+        self.assertEqual(text(mine), [])
+        self.assertNotIn("Print the sheet", text(everyone))
+        # show done in All to-dos, delete there: gone from the student's tab when shown too
+        everyone.show_done.set(True)
+        mine.show_done.set(True)
+        app._reload_todos()
+        self.assertEqual(text(mine), ["Print the sheet"])
+        everyone.tree.selection_set(self._row(everyone, "Print the sheet"))
+        with mock.patch("student_organizer.todo_tab.confirm", return_value=True):
+            everyone.delete()
+        self.assertEqual(text(mine), [])
+        everyone.show_done.set(False)
+        mine.show_done.set(False)
+
+    def test_student_tab_follows_the_selected_student(self):
+        """Catches: the student's To-do tab keeping the previous student's list after another
+        student is chosen, or showing everything when no student is selected."""
+        app, other = self._todo_case()
+        self.db.add_todo("Ana's", self.sid)
+        self.db.add_todo("Ben's", other)
+        app._show_student(other)
+        self.assertEqual({t.student_id for t in app.student_todos.items.values()}, {other})
+        app._show_student(self.sid)
+        self.assertEqual({t.student_id for t in app.student_todos.items.values()}, {self.sid})
+        self.assertIn("Ana's", [t.text for t in app.student_todos.items.values()])
+
+    def test_to_do_menu_entries_open_the_right_list_and_form(self):
+        """Catches: Selected student > Add to-do… saving about nobody or about the wrong
+        student, or All students > Add to-do (any student)… not asking who it is about."""
+        app, other = self._todo_case()
+
+        def about_nobody(form):
+            self.assertIn("student", form._widgets)
+            form._widgets["text"][1].set("From the menu")
+            form._widgets["student"][1].set("(none)")
+            form._ok()
+        self.run_forms(app._add_any_todo, about_nobody)
+        self.assertEqual(app.main_tabs.select(), str(app.todo_tab))
+        app.main_tabs.select(app.students_page)
+
+        def just_text(form):
+            self.assertNotIn("student", form._widgets)
+            form._widgets["text"][1].set("For Ana")
+            form._ok()
+        self.run_forms(app._add_student_todo, just_text)
+        self.assertEqual(app.tabs.select(), str(app.student_todos))
+        got = {t["text"]: t["student_id"] for t in self.db.list_todos()}
+        self.assertEqual(got, {"From the menu": None, "For Ana": self.sid})
+
+    def test_deadlines_show_in_words_sort_and_turn_overdue_at_midnight(self):
+        """Catches: overdue or due-today shown by colour only, the soonest deadline not first,
+        the overdue count missing from the tab title, the list not following the computer's date
+        after midnight, and a ticked-off to-do still counted overdue."""
+        app, other = self._todo_case()
+        tab = app.student_todos
+        self.db.add_todo("later", self.sid, "2026-12-20")
+        self.db.add_todo("soon", self.sid, "2026-12-14")
+        self.db.add_todo("no date", self.sid)
+        finished = self.db.add_todo("finished", self.sid, "2026-12-01")
+        self.db.set_todo_done(finished, True)
+        day = {"now": date(2026, 12, 13)}
+        for t in (app.todo_tab, tab):
+            t.today = lambda: day["now"]
+        tab.reload()
+        mine = lambda: [(t.text, tab.tree.set(i, "due")) for i, t in tab.items.items()
+                        if t.kind == "Mine"]
+        self.assertEqual(mine(), [("soon", "Dec 14"), ("later", "Dec 20"), ("no date", "")])
+        self.assertEqual(tuple(tab.tree.item(self._row(tab, "soon"), "tags")), ())
+        day["now"] = date(2026, 12, 14)              # midnight passes with the app open
+        app._show_tab(tab)
+        app._todos_maybe_shown()                     # the list is shown again
+        self.assertEqual(mine()[0], ("soon", "Today"))
+        day["now"] = date(2026, 12, 15)
+        tab.reload()
+        self.assertEqual(mine()[0], ("soon", "Overdue · Dec 14"))
+        self.assertEqual(tuple(tab.tree.item(self._row(tab, "soon"), "tags")), ("overdue",))
+        self.assertTrue(app.tabs.tab(tab, "text").endswith(", 1 overdue)"), app.tabs.tab(tab, "text"))
+        tab.show_done.set(True)
+        tab.reload()
+        self.assertEqual(tuple(tab.tree.item(self._row(tab, "finished"), "tags")), ("done",))
+        self.assertEqual(tab.tree.set(self._row(tab, "finished"), "due"), "Dec 1")
+        tab.show_done.set(False)
+
+    def test_a_date_that_is_not_a_date_is_refused_and_a_deadline_can_be_cleared(self):
+        """Catches: an impossible date being saved (or silently dropped), the form closing on it
+        with no message, and a deadline that can't be removed again."""
+        app, other = self._todo_case()
+        tab = app.student_todos
+        with mock.patch("student_organizer.widgets.messagebox.showerror") as shown:
+            def bad(form):
+                form._widgets["text"][1].set("Dated wrongly")
+                form._widgets["due"][1].set("2026-02-30")
+                form._ok()
+                self.assertTrue(form.winfo_exists())         # still open, for the person to fix
+                form._widgets["due"][1].set("12/31/2026")
+                form._ok()
+            self.run_forms(tab.add, bad)
+        self.assertEqual(shown.call_count, 1)
+        self.assertIn("not a date", shown.call_args[0][1])
+        self.assertEqual([t["due"] for t in self.db.list_todos()], ["2026-12-31"])
+        tab.tree.selection_set(self._row(tab, "Dated wrongly"))
+        self.run_forms(tab.edit, lambda f: (f._widgets["due"][1].set(""), f._ok()))
+        self.assertEqual([t["due"] for t in self.db.list_todos()], [""])
+
+    def test_two_students_with_one_name_are_told_apart_in_the_to_do_form(self):
+        """Catches: a to-do about the first of two same-named students being saved against the
+        second (the form once looked the student up by name)."""
+        app, other = self._todo_case()
+        twin = self.db.add_student(name="Made-up Ben")
+        self.addCleanup(self.db.delete_student, twin)
+        app._after_change()
+        labels = todos.student_labels([(s["id"], appm._display_name(s))
+                                       for s in self.db.list_students()])
+        first = next(label for label, sid in labels if sid == other)
+        second = next(label for label, sid in labels if sid == twin)
+        self.assertNotEqual(first, second)
+        for want, label in ((other, first), (twin, second)):
+            def pick(form, label=label):
+                form._widgets["text"][1].set(f"for {label}")
+                form._widgets["student"][1].set(label)
+                form._ok()
+            self.run_forms(app.todo_tab.add, pick)
+            saved = next(t for t in self.db.list_todos() if t["text"] == f"for {label}")
+            self.assertEqual(saved["student_id"], want)
+
     def test_todo_tab_lists_and_opens_where_the_work_is(self):
         """Catches: automatic to-dos not reaching the tab (or its count); opening an
         update to-do not landing on that student's Parent messages tab; or a hand-added
@@ -704,7 +892,8 @@ class HiddenApp(AppCase):
             rows = {(t.student, t.text) for t in tab.items.values()}
             self.assertIn(("Made-up Ben", "Send an update (nothing sent yet)"), rows)
             self.assertIn(("Made-up Ben", "Add a parent contact and a counselor contact"), rows)
-            self.assertEqual(app.main_tabs.tab(app.todo_tab, "text"), f"To-do ({len(tab.items)})")
+            self.assertEqual(app.main_tabs.tab(app.todo_tab, "text"),
+                             f"All to-dos ({len(tab.items)})")
             iid = next(i for i, t in tab.items.items()
                        if t.student == "Made-up Ben" and t.go == "messages")
             tab.tree.selection_set(iid)

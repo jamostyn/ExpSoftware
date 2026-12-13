@@ -183,6 +183,7 @@ class App(tk.Tk):
         allm = tk.Menu(menubar, tearoff=False)
         allm.add_command(label="New student…", command=self._add_student,
                          accelerator=f"{MOD_LABEL}+N")
+        allm.add_command(label="Add to-do (any student)…", command=self._add_any_todo)
         allm.add_separator()
         allm.add_command(label="Subject list…", command=lambda: self._edit_list("subject"))
         allm.add_command(label="Tag list…", command=lambda: self._edit_list("tag"))
@@ -198,6 +199,7 @@ class App(tk.Tk):
         studentm.add_command(label="Log parent message…", command=lambda: self._add_message(),
                              accelerator=f"{MOD_LABEL}+P")
         studentm.add_command(label="Write update…", command=lambda: self._write_update())
+        studentm.add_command(label="Add to-do…", command=self._add_student_todo)
         studentm.add_command(label="Log assignment completion…",
                              command=lambda: (self._show_tab(self.practice_tab),
                                               self._log_completion()))
@@ -230,7 +232,7 @@ class App(tk.Tk):
         wrap_label(self.status, margin=16)   # its own padding is 8 on each side
 
         # Two pages, both about every student: the Students page (the list, and the tabs of the
-        # student chosen in it) and the To-do list. Choosing a student never changes this row.
+        # student chosen in it) and the All to-dos list. Choosing a student never changes this row.
         self.main_tabs = ttk.Notebook(self)
         self.main_tabs.pack(fill="both", expand=True)
         self.students_page = ttk.Frame(self.main_tabs)
@@ -288,6 +290,7 @@ class App(tk.Tk):
         self._build_meetings_tab()
         self._build_messages_tab()
         self._build_practice_tab()
+        self._build_student_todo_tab()
         paned.add(right, weight=1)
         limit_panes(paned)
         place_divider(paned, 0, LEFT_PANE_WIDTH)
@@ -394,17 +397,55 @@ class App(tk.Tk):
             self._delete_message, "Message")
         self.messages.bind_select(self._preview_message)
 
-    def _build_todo_tab(self):
-        self.todo_tab = TodoTab(
-            self.main_tabs, db_of=lambda: self.db,
-            load_todos=lambda done: todos.everything(self.db, done, name_of=_display_name),
+    def _todo_tab(self, parent, name, student_id, set_title):
+        """One view of the one stored to-do list: every student's (All to-dos page) or only the
+        selected student's (their To-do tab). Any change in one reloads both."""
+        return TodoTab(
+            parent, db_of=lambda: self.db,
+            load_todos=lambda done, sid: todos.everything(self.db, done, name_of=_display_name,
+                                                          student_id=sid),
             students=lambda: [(s["id"], _display_name(s)) for s in self.db.list_students()],
             current_student=lambda: self.student_id, on_open=self._open_todo,
-            on_change=lambda n: self.main_tabs.tab(self.todo_tab,
-                                                   text=f"To-do ({n})" if n else "To-do"))
-        self.main_tabs.add(self.todo_tab, text="To-do")
-        self.main_tabs.bind("<<NotebookTabChanged>>", lambda e: self.main_tabs.select() ==
-                            str(self.todo_tab) and self.todo_tab.reload(), add="+")
+            on_change=set_title, student_id=student_id, name=name, after_edit=self._reload_todos)
+
+    def _build_todo_tab(self):
+        self.todo_tab = self._todo_tab(
+            self.main_tabs, "All to-dos", None,
+            lambda title: self.main_tabs.tab(self.todo_tab, text=title))
+        self.main_tabs.add(self.todo_tab, text="All to-dos")
+        # A to-do can turn overdue at midnight with the app open, so a list is redone each time
+        # it is shown (either page, or the student's own tab).
+        self.main_tabs.bind("<<NotebookTabChanged>>", self._todos_maybe_shown, add="+")
+        self.tabs.bind("<<NotebookTabChanged>>", self._todos_maybe_shown, add="+")
+
+    def _build_student_todo_tab(self):
+        self.student_todos = self._todo_tab(
+            self.tabs, "To-do", lambda: self.student_id,
+            lambda title: self.tabs.tab(self.student_todos, text=title))
+        self.tabs.add(self.student_todos, text="To-do")
+
+    def _reload_todos(self):
+        """Both lists (and their titles) from the stored to-dos."""
+        self.todo_tab.reload()
+        self.student_todos.reload()
+
+    def _todos_maybe_shown(self, _event=None):
+        if self.db is None:
+            return
+        page = self.main_tabs.select()
+        if page == str(self.todo_tab) or (page == str(self.students_page)
+                                          and self.tabs.select() == str(self.student_todos)):
+            self._reload_todos()
+
+    def _add_student_todo(self):
+        if self._require_student():
+            self._show_tab(self.student_todos)
+            self.student_todos.add()
+
+    def _add_any_todo(self):
+        if self.db:
+            self.main_tabs.select(self.todo_tab)
+            self.todo_tab.add()
 
     def _show_tab(self, tab) -> None:
         """Show one of the selected student's tabs (and the Students page that holds them)."""
@@ -685,7 +726,7 @@ class App(tk.Tk):
         self.student_id = None
         self._show_status()
         self._load_students()
-        self.todo_tab.reload()
+        self.todo_tab.reload()      # (the student's own tab is redone by _load_students)
         return True
 
     def _open_folder(self):
@@ -821,6 +862,7 @@ class App(tk.Tk):
                 v.set("")
             for lbl in self.stat_labels.values():
                 lbl.configure(text="—")
+            self.student_todos.reload()
             return
         s = self.db.get_student(self.student_id)
         name = _display_name(s)
@@ -838,6 +880,7 @@ class App(tk.Tk):
         self._load_meetings()
         self._load_messages()
         self._load_practice()
+        self.student_todos.reload()
 
     def _refresh_overview(self, s=None):
         s = s or self.db.get_student(self.student_id)
@@ -890,7 +933,7 @@ class App(tk.Tk):
     def _after_change(self):
         """Refresh everything that might show counts or dates after an edit."""
         self._refresh_overview()
-        self._load_students()
+        self._load_students()       # also redoes the selected student's own To-do tab
         self.todo_tab.reload()
 
     # -- meetings ---------------------------------------------------------

@@ -4,6 +4,7 @@ The rule: a new column goes in SCHEMA for new folders AND in
 Database._migrate() for existing ones, and SCHEMA_VERSION is bumped.
 """
 
+import shutil
 import sqlite3
 from datetime import date
 
@@ -130,9 +131,15 @@ ALTER TABLE updates ADD COLUMN cc TEXT DEFAULT '';
 CREATE UNIQUE INDEX idx_contacts_role ON contacts(student_id, role) WHERE role != '';
 """
 
-# What version 14 is now (frozen 2026-12-13). DO NOT edit, for the same reason.
-V14_TABLES = V14_EARLY_TABLES + """
+# What version 14 was next (frozen 2026-12-13): with the "No parent" mark, before to-dos had a
+# deadline. DO NOT edit, for the same reason.
+V14_MID_TABLES = V14_EARLY_TABLES + """
 ALTER TABLE students ADD COLUMN no_parent INTEGER NOT NULL DEFAULT 0;
+"""
+
+# What version 14 is now (frozen 2026-12-13). DO NOT edit, for the same reason.
+V14_TABLES = V14_MID_TABLES + """
+ALTER TABLE todos ADD COLUMN due TEXT DEFAULT '';
 """
 
 # The earliest shape the upgrade code knows about: before graduation dates,
@@ -219,9 +226,45 @@ class Upgrades(TempFolderCase):
 
     def test_version_14_folder_ends_up_identical_to_a_new_one(self):
         """Catches: the same mistake for folders made since contact roles, CC and the
-        'No counselor' and 'No parent' marks."""
+        'No counselor' and 'No parent' marks and to-do deadlines."""
         upgraded = self.open_db(self.make_old_folder(V14_TABLES))
         self.assertEqual(shape(upgraded.conn), self.fresh_shape())
+
+    def test_a_version_14_folder_without_deadlines_gets_the_column_and_keeps_its_to_dos(self):
+        """Catches: a folder a development copy upgraded to 14 before to-dos had a deadline (and
+        one from the early 14, which also lacks it) failing to open, losing a to-do or its
+        ticked-off time, being given a deadline it never had, or being copied as 'before-v14'
+        (only folders below 14 get that copy; nothing but a column is added here)."""
+        for name, tables in (("mid", V14_MID_TABLES), ("early", V14_EARLY_TABLES)):
+            with self.subTest(name):
+                folder = self.make_old_folder(tables, """
+                    INSERT INTO students (id, name, created_at) VALUES (1, 'Ana', 'x');
+                    INSERT INTO todos (id, student_id, text, created_at, done_at)
+                        VALUES (1, 1, 'Print sheet', '2026-12-01 09:00', '');
+                    INSERT INTO todos (id, student_id, text, created_at, done_at)
+                        VALUES (2, NULL, 'Buy pens', '2026-12-01 09:00', '2026-12-02 10:00');
+                    PRAGMA user_version = 14;""")
+                db = self.open_db(folder)
+                self.assertEqual(shape(db.conn), self.fresh_shape())
+                self.assertEqual([tuple(r) for r in db.conn.execute(
+                    "SELECT id, student_id, text, done_at, due FROM todos ORDER BY id")],
+                    [(1, 1, "Print sheet", "", ""), (2, None, "Buy pens", "2026-12-02 10:00", "")])
+                self.assertFalse((folder / "backups" / "before-v14.db").exists())
+                db.update_todo(1, "Print sheet", 1, "2026-12-20")
+                db.close()
+                again = self.open_db(folder)
+                self.assertEqual(again.list_todos()[0]["due"], "2026-12-20")
+                again.close()
+                shutil.rmtree(folder)
+
+    def test_a_version_13_folder_keeps_its_to_dos_with_no_deadline(self):
+        """Catches: the 13 -> 14 upgrade dropping or changing a to-do, or giving one a deadline."""
+        db = self.open_db(self.make_old_folder(V13_TABLES, """
+            INSERT INTO todos (id, text, created_at, done_at) VALUES (1, 'Buy pens', 'x', '');
+            INSERT INTO todos (id, text, created_at, done_at) VALUES (2, 'Old one', 'x', 'y');"""))
+        self.assertEqual([tuple(r) for r in db.conn.execute(
+            "SELECT id, text, done_at, due FROM todos ORDER BY id")],
+            [(1, "Buy pens", "", ""), (2, "Old one", "y", "")])
 
     def test_an_early_version_14_folder_gets_the_no_parent_column_and_keeps_everything(self):
         """Catches: a folder already upgraded to 14 by a development copy (no `no_parent`

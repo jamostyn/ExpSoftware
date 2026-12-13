@@ -94,8 +94,9 @@ Put it in `compat.py` and import it. Guarded by
 
 ## Reorder or add a tab
 
-Two rows of tabs: `main_tabs` (Students, To-do: views across all students) and, inside the Students
-page, `tabs` (Overview, Sessions, Parent messages, Practice: views of the selected student). A tab
+Two rows of tabs: `main_tabs` (Students, All to-dos: views across all students) and, inside the Students
+page, `tabs` (Overview, Sessions, Parent messages, Practice, To-do: views of the selected student; the To-do
+tab is the same `TodoTab` as All to-dos with a student filter, and `App._reload_todos` redoes both after a change). A tab
 that covers all students goes in `main_tabs`; one about the selected student goes in `tabs`
 (`code-standards`: menus and tabs group like with like). Tabs are switched by widget
 (`App._show_tab(self.sessions_tab)`), never by position. Menus follow the same split (File | All students |

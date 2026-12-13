@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .contact_roles import PARENT, ROLE_COUNSELOR, ROLE_PRIMARY, choose_roles
-from .times import local_offset, now_str, to_local, to_utc
+from .times import DATE_FMT, local_offset, now_str, to_local, to_utc
 
 DB_FILENAME = "organizer.db"
 PROBLEM_FILES_DIR = "problem_files"
@@ -186,7 +186,8 @@ CREATE TABLE IF NOT EXISTS todos (
     student_id  INTEGER REFERENCES students(id) ON DELETE CASCADE,  -- empty: not about one student
     text        TEXT NOT NULL DEFAULT '',
     created_at  TEXT NOT NULL,
-    done_at     TEXT DEFAULT ''              -- when it was ticked off; empty = still to do
+    done_at     TEXT DEFAULT '',             -- when it was ticked off; empty = still to do
+    due         TEXT DEFAULT ''              -- since version 14: the deadline, 'YYYY-MM-DD'; empty = none
 );
 
 CREATE INDEX IF NOT EXISTS idx_meetings_student ON meetings(student_id, meeting_at);
@@ -206,6 +207,18 @@ def _shown(table: str, alias: str = "") -> str:
     BEFORE '*' -- a row looked up by name gives the first match."""
     col = TIMES[table]
     return f"to_local({alias}{col}, {alias}utc_offset) AS {col}"
+
+
+def _stored_date(day: str | None) -> str:
+    """A date as it is saved ('YYYY-MM-DD') or '' for none; anything else is refused, so a
+    to-do can't be saved with a deadline the lists can't read. Typed forms are read by
+    todos.parse_due first."""
+    if not day:
+        return ""
+    try:
+        return datetime.strptime(day, DATE_FMT).strftime(DATE_FMT)
+    except ValueError:
+        raise ValueError(f"Not a date as 'YYYY-MM-DD': {day!r}") from None
 
 
 def _moment(table: str, alias: str = "") -> str:
@@ -360,6 +373,7 @@ class Database:
                          ("no_counselor", "INTEGER NOT NULL DEFAULT 0"),
                          ("no_parent", "INTEGER NOT NULL DEFAULT 0")],
             "contacts": [("role", "TEXT NOT NULL DEFAULT ''")],
+            "todos": [("due", "TEXT DEFAULT ''")],
             "updates": [("cc", "TEXT DEFAULT ''")],
             "meetings": [("utc_offset", "INTEGER"), ("ai_summary_rich", "TEXT DEFAULT ''"),
                          ("notes_rich", "TEXT DEFAULT ''"), ("subject", "TEXT DEFAULT ''")],
@@ -604,12 +618,14 @@ class Database:
         sql = "SELECT * FROM todos" + ("" if include_done else " WHERE COALESCE(done_at, '') = ''")
         return self.conn.execute(sql + " ORDER BY done_at != '', id").fetchall()
 
-    def add_todo(self, text: str, student_id: int | None = None) -> int:
+    def add_todo(self, text: str, student_id: int | None = None, due: str = "") -> int:
         return self._insert("todos", {"text": text.strip(), "student_id": student_id,
-                                      "created_at": now_str()})
+                                      "created_at": now_str(), "due": _stored_date(due)})
 
-    def update_todo(self, tid: int, text: str, student_id: int | None) -> None:
-        self._update("todos", tid, {"text": text.strip(), "student_id": student_id})
+    def update_todo(self, tid: int, text: str, student_id: int | None, due: str) -> None:
+        """``due`` has no default: leaving it out would quietly wipe the deadline."""
+        self._update("todos", tid, {"text": text.strip(), "student_id": student_id,
+                                    "due": _stored_date(due)})
 
     def set_todo_done(self, tid: int, done: bool) -> None:
         self._update("todos", tid, {"done_at": now_str() if done else ""})

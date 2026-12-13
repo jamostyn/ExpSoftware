@@ -205,13 +205,13 @@ Control-click.
   (555) 123-4567 as you type; you can paste "+1 555-123-4567". An older number that isn't clearly
   ten digits (an extension, a note) is shown as *Saved as: …* and kept exactly unless you type a new
   number or click *Remove saved phone*. The student form scrolls when the screen is small; *Save* and *Cancel* stay in view.
-- **To-do** page (the tab beside *Students*, above the student's own tabs): everything that needs doing, for all students. Automatic to-dos appear by
+- **All to-dos** page (the tab beside *Students*, above the student's own tabs): everything that needs doing, for all students. Each student also has a **To-do** tab (the last of their own tabs) showing just theirs; it is the same list, so a change in one shows in the other. *Selected student → Add to-do…* and *All students → Add to-do (any student)…* add one from the menus. On the student's tab *+ Add to-do* is about that student without asking. Automatic to-dos appear by
   themselves for active students and go away once done: *Send an update* when no parent message
   has been logged for two weeks (double-click it to go to that student's Parent messages tab),
   *Add a … contact* (opens the student's form), and *Add the AI summary* for sessions flagged
   *Needs AI summary* (opens that session). *+ Add to-do* adds your own, optionally about a
   student (the selected one is filled in); *Done* ticks it off, *Show done* shows ticked ones
-  again. The tab's title shows how many are left, e.g. *To-do (3)*.
+  again. Your own to-dos can have a **Due** date (typed as `2026-12-31` or `12/31/2026`, or picked with *Calendar…*; *Clear* removes it; empty means no deadline). Lists put the soonest deadline first, then your own to-dos with none, then automatic ones, then ticked-off ones; late ones read *Overdue · Dec 10* and ones due today *Today*. The tab's title shows how many are left and how many are overdue, e.g. *To-do (3, 1 overdue)*. A list is redone each time it is shown, so a to-do that turns overdue at midnight shows so the next time you open the list.
 - **Graduation date**: enter it on the student form as `2028`, `June 2028`, `6/2028` or
   `6/10/2028`. The app works out their year in school (Freshman, Sophomore, Junior, Senior,
   middle-school grades, or Graduated) and shows it next to the box as you type, in the student

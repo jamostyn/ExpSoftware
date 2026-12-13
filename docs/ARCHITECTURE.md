@@ -50,8 +50,8 @@ app.py ──► practice.py ──► importers.py, db.py, times.py, datepicker
 | `pdf.py` | Writing a PDF file (built-in fonts, pages, links, bookmarks) | standard library only | no |
 | `notes_pdf.py` | Laying out the session-notes PDF: contents page, one section per session | `pdf`, `richtext`, `times` | no |
 | `email_templates.py` | Update email templates: their slots, filling them in, and the templates window | `times`, `widgets` | yes |
-| `todos.py` | The to-do list's contents: automatic to-dos worked out from the data (update due, missing contacts, overdue summaries) and the hand-added ones | `contacts`, `sessions`, `times` | no |
-| `todo_tab.py` | The To-do page (beside Students, above the student's own tabs): the list, opening a to-do, adding/editing/ticking off your own | `todos`, `widgets` | yes |
+| `todos.py` | The to-do list's contents: automatic to-dos worked out from the data (update due, missing contacts, overdue summaries) and the hand-added ones; deadlines (`parse_due`, `due_state`, `due_label`), the order (`sorted_todos`), counts and tab titles, labels for students who share a name | `contacts`, `sessions`, `times` | no |
+| `todo_tab.py` | The to-do list, shown twice by the same class: the All to-dos page (beside Students) and the selected student's To-do tab (`student_id` given: only theirs, no Student column, no About box): the list, opening a to-do, adding/editing/ticking off your own, with a Due date | `todos`, `widgets`, `datepicker` | yes |
 | `email_update.py` | The Write update window: choosing sessions, and for each contact To / CC / Not included; writing the email and PDF; the To and CC lines with their own Copy buttons | `compat`, `contacts`, `email_templates`, `notes_pdf`, `scroll_body`, `sessions`, `update_recipients`, `widgets` | yes |
 | `update_recipients.py` | Who an update goes to: the default (primary parent in To), one address once, To wins over CC, the two address lines | `contact_roles` | no |
 | `importers.py` | Turning an uploaded file into a list of problems | standard library only | no |

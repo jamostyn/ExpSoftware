@@ -46,6 +46,7 @@ it has not been guessed.
 | Helper waits for the app to quit | 60 seconds | `release_install.QUIT_TIMEOUT_S` | If the old app is still open (a form waiting?), nothing is swapped |
 | Update time limit | 60 seconds per step | `updates.TIMEOUT_S` | A small download on a slow connection |
 | Changes listed in an update | 10 | `update_button.MAX_LINES` | More would not fit in a message box |
+| To-do deadline | a date, optional, hand-added to-dos only; typed `YYYY-MM-DD` or `M/D/YYYY` | `todos.parse_due` | The owner (2026-12-13): no time of day; automatic to-dos have none and sort after the dated ones |
 | Update due | 14 days after the last parent message | `todos.MESSAGE_EVERY` | The owner (2026-12-10): an active student without a message sent within two weeks gets a to-do |
 | Contacts every student needs | a primary parent and a counselor, each with an email or phone | `contacts.REQUIRED_CONTACTS` | The owner (2026-12-10). Read from the contact's saved role; the counselor (or the parent) is not asked for when the student is marked *No counselor* (*No parent*); the pairing role -> mark is `contact_roles.ABSENT_MARKS`. Only the version 14 upgrade reads the relationship words (`contact_roles.PARENT_WORDS`, `COUNSELOR_WORDS`) |
 | Phone number | country code 1 to 3 digits (starts at 1), number 10 digits, stored as `+1 (555) 123-4567` | `phone_format.DEFAULT_COUNTRY`, `COUNTRY_DIGITS`, `NUMBER_DIGITS` | The owner. A stored number is only changed when its boxes are edited |

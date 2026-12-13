@@ -1,7 +1,7 @@
 """The missing-contact flag and the to-do list (made-up data only)."""
 
 import unittest
-from datetime import datetime
+from datetime import date, datetime
 
 from student_organizer import todos
 from student_organizer.contact_roles import ROLE_COUNSELOR, ROLE_PRIMARY
@@ -123,12 +123,151 @@ class ByHand(TempFolderCase):
         self.assertEqual([t.item_id for t in todos.by_hand(db)], [a])
         self.assertEqual([(t.item_id, t.done) for t in todos.by_hand(db, include_done=True)],
                          [(a, False), (b, True)])
-        db.update_todo(b, "Buy pens", None)
+        db.update_todo(b, "Buy pens", None, "")
         db.set_todo_done(b, False)
         self.assertEqual([t.text for t in todos.by_hand(db)], ["Print the practice sheet", "Buy pens"])
         db.delete_todo(b)
         db.delete_student(sid)
         self.assertEqual(todos.by_hand(db, include_done=True), [])
+
+
+TODAY = date(2026, 12, 13)
+
+
+class Deadlines(unittest.TestCase):
+    def test_typed_dates_are_read_cleared_or_refused(self):
+        """Catches: a typed date stored in a form that sorts wrongly, an empty box becoming a
+        date, and an impossible date (Feb 30, month 13, two-digit year, words) being accepted."""
+        for typed, stored in (("2026-12-31", "2026-12-31"), (" 12/31/2026 ", "2026-12-31"),
+                              ("1/5/2027", "2027-01-05"), ("", ""), ("   ", ""), (None, "")):
+            self.assertEqual(todos.parse_due(typed), stored, typed)
+        for bad in ("2026-02-30", "13/1/2026", "12/31/26", "tomorrow", "2026-12-31 10:00", "0"):
+            with self.assertRaises(ValueError, msg=bad) as caught:
+                todos.parse_due(bad)
+            self.assertIn("calendar", str(caught.exception))      # says what to do instead
+
+    def test_state_and_label_use_words_not_just_colour(self):
+        """Catches: today counted as overdue (or as later), a ticked-off to-do still shown as
+        overdue, the year missing for another year's date, or a bad stored value showing."""
+        s = lambda due: todos.due_state(due, TODAY)
+        self.assertEqual([s("2026-12-12"), s("2026-12-13"), s("2026-12-14"), s(""), s("junk"), s(None)],
+                         [todos.OVERDUE, todos.TODAY, todos.LATER, "", "", ""])
+        label = lambda due, done=False: todos.due_label(due, TODAY, done)
+        self.assertEqual([label("2026-12-10"), label("2026-12-13"), label("2026-12-20"),
+                          label("2027-01-02"), label(""), label("junk")],
+                         ["Overdue · Dec 10", "Today", "Dec 20", "Jan 2, 2027", "", ""])
+        self.assertEqual([label("2026-12-10", True), label("2026-12-13", True)], ["Dec 10", "Dec 13"])
+
+    def test_the_date_follows_the_day_it_is_asked_on(self):
+        """Catches: the state being remembered instead of worked out from the date given, so a
+        to-do due on the 13th stays 'Today' (or 'later') after midnight."""
+        due = "2026-12-13"
+        self.assertEqual([todos.due_state(due, date(2026, 12, d)) for d in (12, 13, 14)],
+                         [todos.LATER, todos.TODAY, todos.OVERDUE])
+        self.assertEqual(todos.due_label(due, date(2026, 12, 14)), "Overdue · Dec 13")
+
+
+class Listing(TempFolderCase):
+    def setUp(self):
+        super().setUp()
+        self.db = self.open_db()
+        self.ana = self.db.add_student(name="Made-up Ana")
+        self.ben = self.db.add_student(name="Made-up Ben")
+        for sid in (self.ana, self.ben):          # nothing automatic but the update to-do
+            self.db.add_message(sid, sent_at="2026-12-12 12:00", body="x")
+            self.db.set_student_contacts(sid, [
+                dict(PARENT), dict(COUNSELOR)])
+        self.now = datetime(2026, 12, 13, 12, 0)
+
+    def texts(self, **kw):
+        return [t.text for t in todos.everything(self.db, now=self.now, **kw)]
+
+    def test_soonest_deadline_first_then_undated_then_automatic_and_done_last(self):
+        """Catches: an undated to-do ahead of a dated one, the order following when it was
+        added, an overdue one not first, automatic to-dos mixed in with dated ones, or a
+        ticked-off to-do (shown on request) above one still to do."""
+        add = self.db.add_todo
+        add("later", self.ana, "2026-12-20")
+        add("none, mine", self.ben)
+        add("overdue", None, "2026-12-01")
+        add("today", self.ben, "2026-12-13")
+        done = add("done and early", self.ana, "2026-11-01")
+        self.db.set_todo_done(done, True)
+        self.db.add_student(name="Made-up Cy")                    # gets the automatic ones
+        got = todos.everything(self.db, True, self.now)
+        self.assertEqual([t.text for t in got][:4], ["overdue", "today", "later", "none, mine"])
+        self.assertTrue(all(t.kind == todos.AUTOMATIC and t.due == "" for t in got[4:-1]))
+        self.assertGreater(len(got), 6)
+        self.assertEqual(got[-1].text, "done and early")
+        self.assertNotIn("done and early", self.texts())           # hidden unless asked for
+
+    def test_automatic_to_dos_never_get_a_deadline(self):
+        """Catches: an invented deadline on a to-do worked out from the data."""
+        self.db.add_student(name="Made-up Cy")
+        auto = [t for t in todos.everything(self.db, now=self.now) if t.kind == todos.AUTOMATIC]
+        self.assertTrue(auto)
+        self.assertEqual({t.due for t in auto}, {""})
+
+    def test_one_students_list_holds_only_their_own_to_dos(self):
+        """Catches: another student's or a nobody's to-do in a student's list, their automatic
+        to-dos missing from it, or the filter changing the order."""
+        self.db.add_todo("Ana later", self.ana, "2026-12-20")
+        self.db.add_todo("Ana soon", self.ana, "2026-12-14")
+        self.db.add_todo("Ben's", self.ben, "2026-12-01")
+        self.db.add_todo("Nobody's", None, "2026-12-02")
+        self.db.set_student_contacts(self.ana, [])
+        self.assertEqual(self.texts(student_id=self.ana),
+                         ["Ana soon", "Ana later", "Add a parent contact and a counselor contact"])
+        self.assertEqual(self.texts(student_id=self.ben), ["Ben's"])
+        self.assertEqual(self.texts()[:4], ["Ben's", "Nobody's", "Ana soon", "Ana later"])
+
+    def test_counts_and_title_say_how_many_and_how_many_are_late(self):
+        """Catches: a done or undated to-do counted as overdue, today counted as overdue, the
+        title losing the count, or showing '0 overdue'."""
+        add = self.db.add_todo
+        add("a", self.ana, "2026-12-12")
+        add("b", self.ana, "2026-12-13")
+        add("c", self.ana, "2026-12-01")
+        add("d", self.ana)
+        gone = add("e", self.ana, "2026-11-01")
+        self.db.set_todo_done(gone, True)
+        items = todos.everything(self.db, True, self.now, student_id=self.ana)
+        self.assertEqual(todos.counts(items, TODAY), (4, 2))
+        self.assertEqual(todos.tab_title("To-do", items, TODAY), "To-do (4, 2 overdue)")
+        self.assertEqual(todos.tab_title("To-do", items, date(2026, 12, 1)), "To-do (4)")
+        self.assertEqual(todos.tab_title("To-do", [], TODAY), "To-do")
+        self.assertEqual(todos.counts(items, date(2026, 12, 14)), (4, 3))   # after midnight
+
+    def test_a_deadline_is_saved_changed_and_cleared(self):
+        """Catches: a deadline lost on edit, an edit that doesn't clear it, an unreadable stored
+        value showing as a date, and an old to-do (no deadline) gaining one."""
+        tid = self.db.add_todo("x", self.ana, "2026-12-20")
+        self.assertEqual(todos.by_hand(self.db)[0].due, "2026-12-20")
+        self.db.update_todo(tid, "x", self.ana, "2026-12-21")
+        self.assertEqual(todos.by_hand(self.db)[0].due, "2026-12-21")
+        self.db.update_todo(tid, "x", self.ana, "")
+        self.assertEqual(todos.by_hand(self.db)[0].due, "")
+        for bad in ("12/31/2026", "2026-02-30", "soon"):          # only parse_due reads typed forms
+            with self.assertRaises(ValueError, msg=bad):
+                self.db.update_todo(tid, "x", self.ana, bad)
+            with self.assertRaises(ValueError, msg=bad):
+                self.db.add_todo("y", self.ana, bad)
+        self.assertEqual(len(self.db.list_todos()), 1)
+        self.db.conn.execute("UPDATE todos SET due = 'garbage' WHERE id = ?", (tid,))
+        self.assertEqual(todos.by_hand(self.db)[0].due, "")
+        self.db.conn.execute("UPDATE todos SET due = NULL WHERE id = ?", (tid,))
+        self.assertEqual(todos.by_hand(self.db)[0].due, "")
+
+
+class SameNames(unittest.TestCase):
+    def test_students_who_share_a_name_get_labels_that_differ(self):
+        """Catches: two students called the same mapping to one id (the second one's), so a
+        to-do about the first is saved against the second."""
+        got = todos.student_labels([(1, "Sam Lee"), (2, "Ana"), (3, "Sam Lee"), (4, "Sam Lee")])
+        self.assertEqual(got, [("Sam Lee (1)", 1), ("Ana", 2), ("Sam Lee (2)", 3),
+                               ("Sam Lee (3)", 4)])
+        self.assertEqual(len({label for label, _ in got}), 4)
+        self.assertEqual(dict(todos.student_labels([(7, "Pat")])), {"Pat": 7})
 
 
 if __name__ == "__main__":

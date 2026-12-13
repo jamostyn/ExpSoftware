@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from student_organizer import app as appm
+from student_organizer import todos
 from student_organizer.datepicker import CalendarPopup
 from student_organizer.email_templates import TemplatesDialog
 from student_organizer.email_update import UpdateWindow
@@ -80,7 +81,13 @@ class ShownWindows(AppCase):
         sid = self.db.add_student(name=LONG_NAME.strip())
         self.addCleanup(self.back_to_first_student, sid)
         app._show_student(sid)
-        app.todo_tab.reload()
+        # Long to-dos, one overdue and one due today, so the Due column and the tab titles are at
+        # their longest ("To-do (5, 2 overdue)"), in both lists.
+        self.db.add_todo(LONG_TITLE, sid, "2020-01-01")
+        self.db.add_todo(LONG_TITLE, sid, date.today().isoformat())
+        self.db.add_todo(LONG_TITLE, sid, "2099-12-31")
+        self.db.add_todo(LONG_TITLE)
+        app._reload_todos()
         for page in (app.students_page, app.todo_tab):
             app.main_tabs.select(page)
             for tab in (app.tabs.tabs() if page is app.students_page else [None]):
@@ -92,6 +99,8 @@ class ShownWindows(AppCase):
 
     def back_to_first_student(self, sid):
         self.db.delete_student(sid)
+        for t in self.db.list_todos(include_done=True):
+            self.db.delete_todo(t["id"])
         self.app.student_id = self.sid
         self.app._load_students()
         self.app._show_tab(self.app.overview_tab)
@@ -116,6 +125,11 @@ class ShownWindows(AppCase):
                 lambda: appm.contact_fields()[2]["edit"](app, dict(contacts[0], phone="ask"))),
             "session form": lambda: self.open_windows(app._add_meeting),
             "message form": lambda: self.open_windows(app._add_message),
+            "to-do form, all students": lambda: self.open_windows(app.todo_tab.add),
+            "to-do form, one student": lambda: self.open_windows(app.student_todos.add),
+            "to-do form, filled in": lambda: self.open_windows(
+                lambda: app.todo_tab._form("Edit to-do", todos.Todo(
+                    LONG_TITLE, self.sid, "x", None, todos.MINE, 1, False, "2026-12-31"))),
             "tag list": lambda: self.open_windows(lambda: app._edit_list("tag"), NameListDialog),
             "completion": lambda: self.open_windows(
                 lambda: CompletionDialog(app, db, problem), CompletionDialog),
