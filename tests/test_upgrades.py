@@ -233,8 +233,8 @@ class Upgrades(TempFolderCase):
     def test_a_version_14_folder_without_deadlines_gets_the_column_and_keeps_its_to_dos(self):
         """Catches: a folder a development copy upgraded to 14 before to-dos had a deadline (and
         one from the early 14, which also lacks it) failing to open, losing a to-do or its
-        ticked-off time, being given a deadline it never had, or being copied as 'before-v14'
-        (only folders below 14 get that copy; nothing but a column is added here)."""
+        ticked-off time, being given a deadline it never had, or being changed without a kept
+        copy."""
         for name, tables in (("mid", V14_MID_TABLES), ("early", V14_EARLY_TABLES)):
             with self.subTest(name):
                 folder = self.make_old_folder(tables, """
@@ -249,7 +249,7 @@ class Upgrades(TempFolderCase):
                 self.assertEqual([tuple(r) for r in db.conn.execute(
                     "SELECT id, student_id, text, done_at, due FROM todos ORDER BY id")],
                     [(1, 1, "Print sheet", "", ""), (2, None, "Buy pens", "2026-12-02 10:00", "")])
-                self.assertFalse((folder / "backups" / "before-v14.db").exists())
+                self.assertTrue((folder / "backups" / "before-v14.db").exists())
                 db.update_todo(1, "Print sheet", 1, "2026-12-20")
                 db.close()
                 again = self.open_db(folder)
@@ -269,8 +269,7 @@ class Upgrades(TempFolderCase):
     def test_an_early_version_14_folder_gets_the_no_parent_column_and_keeps_everything(self):
         """Catches: a folder already upgraded to 14 by a development copy (no `no_parent`
         column, stamped 14) failing to open, losing a student or a contact, getting a mark it
-        never had, having its contact roles redone, or being copied as 'before-v14' (that
-        copy is only for folders below 14; nothing but a column is added here)."""
+        never had, having its contact roles redone, or being changed without a kept copy."""
         folder = self.make_old_folder(V14_EARLY_TABLES, """
             INSERT INTO students (id, name, created_at, no_counselor) VALUES (1, 'Ana', 'x', 1);
             INSERT INTO students (id, name, created_at) VALUES (2, 'Ben', 'x');
@@ -286,7 +285,7 @@ class Upgrades(TempFolderCase):
         self.assertEqual([tuple(r) for r in db.conn.execute(
             "SELECT student_id, name, role FROM contacts ORDER BY id")],
             [(1, "Pat", "primary_parent"), (2, "Kim", "")])        # Kim stays unmarked: no re-sort
-        self.assertFalse((folder / "backups" / "before-v14.db").exists())
+        self.assertTrue((folder / "backups" / "before-v14.db").exists())
         db.update_student(1, no_parent=1)
         db.close()
         self.assertEqual(self.open_db(folder).get_student(1)["no_parent"], 1)   # reopened: kept

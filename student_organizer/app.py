@@ -24,7 +24,8 @@ from .places import Place
 from .places import exists as place_exists
 from .datepicker import DateTimeField
 from .session_form import MEETING_FIELDS, subject_choices, validate_meeting
-from .db import Database, NewerData
+from .convert import NotConverted
+from .db import Database, NewerData, must_convert
 from .practice import CompletionDialog, ProblemLibrary, assignment_label, result_text, score_of
 from .settings_dialog import SettingsDialog
 from .school import format_grad, year_label
@@ -406,7 +407,7 @@ class App(tk.Tk):
             parent, db_of=lambda: self.db,
             load_todos=lambda done, sid: todos.everything(self.db, done, name_of=_display_name,
                                                           student_id=sid),
-            students=lambda: [(s["id"], _display_name(s)) for s in self.db.list_students()],
+            students=lambda: todos.student_choices(self.db, _display_name),
             current_student=lambda: self.student_id, on_open=self._open_todo,
             on_change=set_title, student_id=student_id, name=name, after_edit=self._reload_todos)
 
@@ -763,8 +764,10 @@ class App(tk.Tk):
             self._kept_out = True
             return False
         try:
+            if must_convert(folder) and not self._agree_to_convert(folder):
+                return False
             new_db = Database(folder)
-        except NewerData as exc:
+        except (NewerData, NotConverted) as exc:
             self._kept_out = True
             messagebox.showwarning(APP_TITLE, str(exc), parent=self)
             return False
@@ -783,6 +786,26 @@ class App(tk.Tk):
         self.todo_tab.reload()      # (the student's own tab is redone by _load_students)
         self.nav.reset()            # places in the old data folder mean nothing here
         return True
+
+    def _agree_to_convert(self, folder: Path) -> bool:
+        """Data from an older version is about to be converted: the one moment to let other copies
+        of the app, and a sync app, finish. The app can't see either of them for certain."""
+        if self.db and self.db.data_dir.resolve() == Path(folder).resolve():
+            # Our own open file would be in the way of putting the converted one in its place.
+            messagebox.showwarning(
+                APP_TITLE, "This data was changed by an older version of the app while it was open "
+                "here. Close the app and open it again.", parent=self)
+            return False
+        if messagebox.askokcancel(
+                APP_TITLE, "Your data is from an older version of the app and will be converted for "
+                "this one. A checked copy of it as it is now stays in the backups folder, and if "
+                "anything doesn't match, nothing is changed.\n\nFirst close the app everywhere "
+                "else, on this computer too, and let Google Drive (or your other sync app) finish. "
+                "Afterwards, older versions of the app can't open this data: update your other "
+                "computers.\n\nConvert it now?", parent=self):
+            return True
+        self._kept_out = True
+        return False
 
     def _open_folder(self):
         if self.db:
@@ -852,6 +875,7 @@ class App(tk.Tk):
             self.subject_filter.set("All subjects")
             self.tag_filter.set(ALL_TAGS)
             self._load_students()
+            self.todo_tab.reload()
 
     def _edit_student(self):
         if not self._require_student():
@@ -866,6 +890,7 @@ class App(tk.Tk):
             if not dlg.result["active"] and not self.show_inactive.get():
                 self.student_id = None
             self._load_students()
+            self.todo_tab.reload()      # an inactive student's to-dos leave All to-dos
 
     def _save_student_lists(self, values: dict):
         """Save the parts of the student form that live in their own tables."""
@@ -906,6 +931,7 @@ class App(tk.Tk):
         self.db.delete_student(self.student_id)
         self.student_id = None
         self._load_students()
+        self.todo_tab.reload()
 
     def _refresh_student(self):
         has = self.db is not None and self.student_id is not None

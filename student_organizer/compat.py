@@ -123,6 +123,26 @@ def unzip_app(archive: Path, folder: Path) -> None:
             zipped.extractall(folder)
 
 
+def save_to_disk(path: Path) -> None:
+    """Wait until a file (or a folder's list of files) is really on the disk, so a power cut can't
+    take it back. A Mac needs its own call for that; Windows can't do it for a folder."""
+    folder = path.is_dir()
+    if folder and IS_WIN:
+        return
+    handle = os.open(path, os.O_RDONLY if folder else os.O_RDWR)
+    try:
+        if IS_MAC:
+            import fcntl
+            try:
+                fcntl.fcntl(handle, fcntl.F_FULLFSYNC)
+                return
+            except OSError:
+                pass                    # a network or virtual drive without it
+        os.fsync(handle)
+    finally:
+        os.close(handle)
+
+
 def wait_for_exit(pid: int, timeout_s: float = 60) -> bool:
     """Wait until the program with this id has quit. -> False if it was still running."""
     deadline = time.monotonic() + timeout_s

@@ -108,15 +108,34 @@ not shown.
 
 ## Upgrades
 
-`Database.__init__` runs, in order: refuse newer data → backup → create any missing tables
-(`SCHEMA`) → `_migrate()` adds missing columns →
-`_fill_offsets()` → seed `DEFAULT_TAGS` only if the `tags` table did
-not exist before (so upgraded folders get "Before Software" once) → if the `contacts` table did not
-exist before, the version 6 conversion → stamp `user_version`.
+Converting stored data never loses any. How that is met (`convert.py`, used by `Database.__init__`):
 
-Version 14: before an older folder is upgraded, `backups/before-v14.db` is written once (never overwritten or pruned; if it cannot be written the upgrade stops). `_mark_contact_roles()` then marks, for each student, the first parent-type contact with an email or phone as the primary parent (else the first parent-type one) and picks the counselor the same way among the rest (`contact_roles.choose_roles`; the words are only read here); everything else has no role and the relationship text is never changed. It runs only for a file whose stored version is below 14, skips a student who already has a mark, and runs in one transaction with the version stamp, so running it again changes nothing. A folder already stamped 14 by a development copy that lacks `students.no_parent` gets the column on open from `_migrate` (every row 0, no roles redone, no `before-v14.db`: nothing but a column is added). The same goes for `todos.due` (added to 14 itself, 2026-12-13): `_migrate` adds it to any folder that lacks it (old to-dos get no deadline and lose nothing). The newer-data guard refuses to open schema 14 data in a copy of the app that only knows schema 13 (copies from before 2026-12-07 don't check).
+1. Files of an unfinished write beside the database (`-journal`, `-wal`) are copied with it to
+   `backups/unfinished-<when>/` before anything opens it. Missing or empty data where `backups/` holds copies is refused
+   (a sync that hasn't finished), and so is data from a newer version.
+2. `must_convert()`: is anything not in today's form? That is an older version number, a missing table, column or index, a
+   time without `utc_offset`, or a first / last name that doesn't say what `name` says. If not, opening writes nothing
+   to the database (it only makes the usual backup). If so, the app asks the person first.
+3. The database is locked against writing, SQLite checks it, and a copy is made and compared with it in every value:
+   `backups/before-v14.db`, or `before-v14-2.db` and so on when a different one has that name. Never overwritten or pruned.
+4. `Database._upgrade()` runs on a second copy (`converting-<random>.db` in the data folder): missing tables (`SCHEMA`) →
+   `_migrate()` adds missing columns → `_fill_names()` → `_fill_offsets()` → `DEFAULT_TAGS` only if the `tags` table did
+   not exist before → if the `contacts` table did not exist before, the version 6 conversion → roles (version 14) → stamp
+   `user_version`.
+5. That copy is compared with the original: every table, column, index and row still there, no row added to an old table,
+   every old value the same in content and kind, except what `db._intended_changes` lists (times that had no zone, first
+   and last names, contact roles below version 14, an old grade added under the notes). Rows that already belonged to
+   nothing are kept; no new ones may appear.
+6. Only then one rename puts it in the original's place. On any problem before that the original is untouched and the
+   person is told why (`NotConverted`). Leftover `converting-*` / `unchecked-*` files of an app that was stopped are
+   removed at the next conversion.
 
-`_fill_names()` (version 13, then on every open) gives each student a first and last name worked out from `name`
+A new, empty folder gets `_upgrade()` directly. The other files in the data folder are never touched by a conversion.
+Guards: `tests/test_convert.py`, with a filled folder of every stored version (`tests/old_folders.py`).
+
+Version 14: `_mark_contact_roles()` marks, for each student, the first parent-type contact with an email or phone as the primary parent (else the first parent-type one) and picks the counselor the same way among the rest (`contact_roles.choose_roles`; the words are only read here); everything else has no role and the relationship text is never changed. It runs only for a file whose stored version is below 14, and skips a student who already has a mark, so running it again changes nothing. A folder already stamped 14 by a development copy that lacks `students.no_parent` gets the column from `_migrate` (every row 0, no roles redone), by the same steps as any conversion. The same goes for `todos.due` (added to 14 itself, 2026-12-13): `_migrate` adds it to any folder that lacks it (old to-dos get no deadline and lose nothing). The newer-data guard refuses to open schema 14 data in a copy of the app that only knows schema 13 (copies from before 2026-12-07 don't check).
+
+`_fill_names()` (version 13, then whenever a name needs it) gives each student a first and last name worked out from `name`
 (`db.split_name`: first word, then the rest; the same rule the update email slots use). It never changes `name`. It only
 writes when first + last, with spaces collapsed, no longer equal `name` with spaces collapsed (or both are empty), so a split
 corrected by hand, and a name stored with double spaces, are left alone, and a `name` changed by an older copy of the app is split again.

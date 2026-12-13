@@ -65,6 +65,16 @@ def since(sessions, last_update_at: str | None, now: datetime | None = None) -> 
             and (after is None or start > after)}
 
 
+def without_update(rows, last_sent: str | None, included, within: timedelta,
+                   now: datetime | None = None) -> set[int]:
+    """Ids of the sessions an update is still worth sending for: started no longer than ``within``
+    ago, not in a saved update (``included``: those ids), and after the last message or update
+    (``last_sent``), so one left out on purpose doesn't ask again."""
+    now = now or datetime.now()
+    open_ = since(rows, last_sent, now) - set(included)
+    return {s["id"] for s in rows if s["id"] in open_ and now - _when(s["meeting_at"]) <= within}
+
+
 def session_label(s) -> str:
     """'Tue 9 Dec 2026, 5:00 PM' for a session's meeting_at."""
     try:

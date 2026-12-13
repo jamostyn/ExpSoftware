@@ -62,14 +62,67 @@ class Automatic(TempFolderCase):
         return [(t.student, t.text, t.go) for t in todos.automatic(self.db, now)]
 
     def test_update_due_two_weeks_after_the_last_message(self):
-        """Catches: no to-do for a student never messaged; one appearing before two weeks
-        have passed (or not once they have); or it not opening the messages tab."""
-        self.assertEqual(self.texts(), [("Made-up Ana", "Send an update (nothing sent yet)",
+        """Catches: no to-do for a student met but never messaged; one appearing before two weeks
+        have passed (or not once they have); the wrong number of sessions; or it not opening the
+        messages tab."""
+        self.met("2026-11-26 16:00")
+        self.assertEqual(self.texts(), [("Made-up Ana", "Send an update (1 session, nothing sent yet)",
                                          todos.GO_MESSAGES)])
+        self.met("2026-12-01 16:00")
+        self.met("2026-12-08 16:00")
         self.db.add_message(self.sid, sent_at="2026-11-27 12:00", body="x")    # 13 days ago
         self.assertEqual(self.texts(), [])
         self.assertEqual(self.texts(datetime(2026, 12, 11, 12, 0)),          # 14 days later
-                         [("Made-up Ana", "Send an update (last sent Nov 27)", todos.GO_MESSAGES)])
+                         [("Made-up Ana", "Send an update (2 sessions, last sent Nov 27)",
+                           todos.GO_MESSAGES)])
+
+    def met(self, when, sid=None):
+        return self.db.add_meeting(sid or self.sid, meeting_at=when, ai_summary="done")
+
+    def test_no_update_to_do_without_a_recent_session_that_needs_one(self):
+        """Catches: a to-do for a student never met, only booked ahead, or last met over 30 days
+        ago (an update on that is no use any more)."""
+        self.assertEqual(self.texts(), [])                                   # never met
+        self.met("2026-12-11 16:00")
+        self.met("")
+        self.assertEqual(self.texts(), [])                                   # only upcoming, no date
+        self.met("2026-11-10 11:59")
+        self.assertEqual(self.texts(), [])                                   # 30 days and a minute
+        self.met("2026-11-10 12:00")
+        self.assertEqual([t[1] for t in self.texts()], ["Send an update (1 session, nothing sent yet)"])
+
+    def test_sessions_already_covered_do_not_ask_for_an_update(self):
+        """Catches: asking again about a session in a saved update or held before the latest
+        message or update, an update that wasn't logged as a message not counting, or another
+        student's update covering this one's sessions."""
+        early, late = self.met("2026-11-12 16:00"), self.met("2026-11-25 16:00")
+        self.db.add_message(self.sid, sent_at="2026-11-20 12:00", body="x")
+        ask = lambda: [t[1] for t in self.texts()]
+        self.assertEqual(ask(), ["Send an update (1 session, last sent Nov 20)"])   # not the early one
+        update = self.db.add_update(self.sid, "x", "pat@example.com", [early, late], "")
+        self.db.conn.execute("UPDATE updates SET created_at = '2026-11-21 12:00' WHERE id = ?", (update,))
+        self.assertEqual(ask(), [])                                          # covered by its id
+        self.db.conn.execute("UPDATE updates SET meeting_ids = ''")
+        self.assertEqual(ask(), ["Send an update (1 session, last sent Nov 21)"])
+        self.db.conn.execute("UPDATE updates SET created_at = '2026-11-26 09:00'")
+        self.assertEqual(ask(), [])                                          # held before it
+        other = self.db.add_student(name="Made-up Ben")
+        self.db.conn.execute("UPDATE updates SET student_id = ?", (other,))
+        self.assertEqual(ask()[0], "Send an update (1 session, last sent Nov 20)")
+
+    def test_the_list_asks_the_database_no_more_for_more_sessions(self):
+        """Catches: a query for every session, which makes the list slow with many of them."""
+        def queries():
+            seen = []
+            self.db.conn.set_trace_callback(seen.append)
+            todos.automatic(self.db, NOW)
+            self.db.conn.set_trace_callback(None)
+            return len(seen)
+        self.met("2026-12-01 16:00")
+        one = queries()
+        for day in range(1, 10):
+            self.met(f"2026-12-0{day} 10:00")
+        self.assertEqual(queries(), one)
 
     def test_missing_contacts_and_overdue_summaries_are_to_dos(self):
         """Catches: the contact flag and the 'Needs AI summary' flag not reaching the list,
@@ -193,7 +246,8 @@ class Listing(TempFolderCase):
         add("today", self.ben, "2026-12-13")
         done = add("done and early", self.ana, "2026-11-01")
         self.db.set_todo_done(done, True)
-        self.db.add_student(name="Made-up Cy")                    # gets the automatic ones
+        cy = self.db.add_student(name="Made-up Cy")               # gets the automatic ones
+        self.db.add_meeting(cy, meeting_at="2026-12-10 16:00")
         got = todos.everything(self.db, True, self.now)
         self.assertEqual([t.text for t in got][:4], ["overdue", "today", "later", "none, mine"])
         self.assertTrue(all(t.kind == todos.AUTOMATIC and t.due == "" for t in got[4:-1]))
@@ -220,6 +274,27 @@ class Listing(TempFolderCase):
                          ["Ana soon", "Ana later", "Add a parent contact and a counselor contact"])
         self.assertEqual(self.texts(student_id=self.ben), ["Ben's"])
         self.assertEqual(self.texts()[:4], ["Ben's", "Nobody's", "Ana soon", "Ana later"])
+
+    def test_all_to_dos_leaves_out_inactive_students_until_they_are_active_again(self):
+        """Catches: an inactive student's to-do (done or not) listed or counted in All to-dos, a
+        nobody's to-do going with it, their own tab losing it, the stored to-do being changed, or
+        an inactive student offered when a to-do is added (it would vanish at once)."""
+        add = self.db.add_todo
+        add("Ana's", self.ana, "2026-12-01")
+        self.db.set_todo_done(add("Ana's done", self.ana), True)
+        add("Ben's", self.ben)
+        add("Nobody's")
+        stored = [tuple(t) for t in self.db.list_todos(include_done=True)]
+        before = self.texts(include_done=True)
+        self.db.update_student(self.ana, active=0)
+        self.assertEqual(self.texts(include_done=True), ["Ben's", "Nobody's"])
+        self.assertEqual(todos.tab_title("All to-dos", todos.everything(self.db, now=self.now), TODAY),
+                         "All to-dos (2)")
+        self.assertEqual(self.texts(include_done=True, student_id=self.ana), ["Ana's", "Ana's done"])
+        self.assertEqual(todos.student_choices(self.db), [(self.ben, "Made-up Ben")])
+        self.assertEqual([tuple(t) for t in self.db.list_todos(include_done=True)], stored)
+        self.db.update_student(self.ana, active=1)
+        self.assertEqual(self.texts(include_done=True), before)
 
     def test_counts_and_title_say_how_many_and_how_many_are_late(self):
         """Catches: a done or undated to-do counted as overdue, today counted as overdue, the

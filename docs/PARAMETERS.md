@@ -7,6 +7,7 @@ it has not been guessed.
 | Value | Now | Where | Why |
 |---|---|---|---|
 | Backups kept | 15 | `db.MAX_BACKUPS` | Why: not recorded |
+| Waiting for other programs while converting data | 5 s to get the data to itself, 6 s for the last step | `convert.BUSY_SECONDS`, `SWAP_SECONDS` | Long enough for a virus scanner or sync app to let go of the file; then it is refused with nothing changed |
 | "Needs work" line | below 80% | `app._load_practice` (filter, and row colour), the filter's label `Needs work (<80%)` in `app._build_practice_tab`, and `README.md` | Why: not recorded. **Four copies**; a test checks the two code copies agree at exactly 80% |
 | School year boundary | July 1 | `school.school_year_end`, `school._grad_end` (June 30 for a year-only date) | Stated in `school.py`: school years run July 1 – June 30 |
 | Default tag list | Before Software | `db.DEFAULT_TAGS` | Asked for by the owner (2026-12-09). Added once to every data folder; the user edits it in the app |
@@ -50,7 +51,8 @@ it has not been guessed.
 | Update time limit | 60 seconds per step | `updates.TIMEOUT_S` | A small download on a slow connection |
 | Changes listed in an update | 10 | `update_button.MAX_LINES` | More would not fit in a message box |
 | To-do deadline | a date, optional, hand-added to-dos only; typed `YYYY-MM-DD` or `M/D/YYYY` | `todos.parse_due` | The owner (2026-12-13): no time of day; automatic to-dos have none and sort after the dated ones |
-| Update due | 14 days after the last parent message | `todos.MESSAGE_EVERY` | The owner (2026-12-10): an active student without a message sent within two weeks gets a to-do |
+| Update due | 14 days after the last parent message or update | `todos.MESSAGE_EVERY` | The owner (2026-12-10): an active student without a message sent within two weeks gets a to-do |
+| Sessions worth an update | started in the last 30 days | `todos.UPDATE_WORTH` | The owner (2026-12-13): an update on older sessions is less use. Without such a session that no update covers (`sessions.without_update`) there is no update to-do |
 | Contacts every student needs | a primary parent and a counselor, each with an email or phone | `contacts.REQUIRED_CONTACTS` | The owner (2026-12-10). Read from the contact's saved role; the counselor (or the parent) is not asked for when the student is marked *No counselor* (*No parent*); the pairing role -> mark is `contact_roles.ABSENT_MARKS`. Only the version 14 upgrade reads the relationship words (`contact_roles.PARENT_WORDS`, `COUNSELOR_WORDS`) |
 | Phone number | country code 1 to 3 digits (starts at 1), number 10 digits, stored as `+1 (555) 123-4567` | `phone_format.DEFAULT_COUNTRY`, `COUNTRY_DIGITS`, `NUMBER_DIGITS` | The owner. A stored number is only changed when its boxes are edited |
 | Form scroll area asks for | 200 px high | `scroll_body.ASK_HEIGHT` | Small enough that any form can shrink to a laptop screen; it opens at its content's height |

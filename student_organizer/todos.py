@@ -15,6 +15,8 @@ from .times import DATE_FMT, DATETIME_FMT
 
 # An active student with no parent message for this long gets a to-do (the owner, 2026-12-10).
 MESSAGE_EVERY = timedelta(days=14)
+# ... but only about sessions this recent: an update on older ones is less use (the owner, 2026-12-13).
+UPDATE_WORTH = timedelta(days=30)
 
 # Where opening a to-do takes the tutor.
 GO_MESSAGES = "messages"      # the student's Parent Messages tab
@@ -139,40 +141,56 @@ def _short(when: str | None) -> str:
 def automatic(db, now: datetime | None = None, name_of=lambda s: s["name"],
               only: int | None = None) -> list[Todo]:
     """To-dos the data calls for, for active students:
-    - no parent message sent for MESSAGE_EVERY (or ever),
+    - no parent message or update sent for MESSAGE_EVERY (or ever), and a session in the last
+      UPDATE_WORTH that none has covered (sessions.without_update),
     - missing a parent or counselor contact (contacts.REQUIRED_CONTACTS),
     - a session whose AI summary is overdue (sessions.NO_SUMMARY).
     ``only``: just this student's."""
     now = now or datetime.now()
-    last_sent = db.last_messages()
+    last_message = db.last_messages()
+    updates = db.updates_by_student()
     contacts = db.contacts_by_student()
     out: list[Todo] = []
     for s in db.list_students():                    # active students only
         if only is not None and s["id"] != only:
             continue
         name = name_of(s)
-        sent = last_sent.get(s["id"])
+        meetings = db.list_meetings(s["id"])
+        last_update, included = updates.get(s["id"], (None, ()))
+        sent = max(filter(None, (last_message.get(s["id"]), last_update)), default=None)
         try:
             stale = now - datetime.strptime(sent, DATETIME_FMT) >= MESSAGE_EVERY
         except (TypeError, ValueError):
             stale = True                            # nothing sent yet
-        if stale:
-            out.append(Todo(f"Send an update ({'last sent ' + _short(sent) if sent else 'nothing sent yet'})",
+        n = len(sessions.without_update(meetings, sent, included, UPDATE_WORTH, now)) if stale else 0
+        if n:
+            out.append(Todo(f"Send an update ({n} session{'' if n == 1 else 's'}, "
+                            f"{'last sent ' + _short(sent) if sent else 'nothing sent yet'})",
                             s["id"], name, GO_MESSAGES))
         missing = missing_contacts(contacts.get(s["id"], []), absent_roles(s))
         if missing:
             out.append(Todo(f"Add {describe_missing(missing)}", s["id"], name, GO_STUDENT))
-        for m in db.list_meetings(s["id"]):
+        for m in meetings:
             if sessions.status(m, now) == sessions.NO_SUMMARY:
                 out.append(Todo(f"Add the AI summary for the {_short(m['meeting_at'])} session",
                                 s["id"], name, GO_SESSION, item_id=m["id"]))
     return out
 
 
-def by_hand(db, include_done: bool = False, name_of=lambda s: s["name"]) -> list[Todo]:
-    students = {s["id"]: s for s in db.list_students(include_inactive=True)}
+def by_hand(db, include_done: bool = False, name_of=lambda s: s["name"],
+            only: int | None = None) -> list[Todo]:
+    """The tutor's own to-dos: those about active students or about nobody. ``only``: just this
+    student's, even if the student is inactive."""
+    if only is None:
+        students = {s["id"]: s for s in db.list_students()}        # active students only
+        shown = {None, *students}
+    else:
+        students = {only: db.get_student(only)}
+        shown = {only}
     out = []
     for t in db.list_todos(include_done):
+        if t["student_id"] not in shown:
+            continue
         s = students.get(t["student_id"])
         out.append(Todo(t["text"], t["student_id"], name_of(s) if s else "",
                         GO_OVERVIEW if s else None, MINE, t["id"], bool(t["done_at"]),
@@ -180,10 +198,15 @@ def by_hand(db, include_done: bool = False, name_of=lambda s: s["name"]) -> list
     return out
 
 
+def student_choices(db, name_of=lambda s: s["name"]) -> list[tuple[int, str]]:
+    """[(id, name)] a to-do can be about on All to-dos: active students, because a to-do about
+    anyone else would not show there."""
+    return [(s["id"], name_of(s)) for s in db.list_students()]
+
+
 def everything(db, include_done: bool = False, now: datetime | None = None,
                name_of=lambda s: s["name"], student_id: int | None = None) -> list[Todo]:
-    """Every to-do in the order sorted_todos gives; with ``student_id`` only that student's."""
-    items = by_hand(db, include_done, name_of) + automatic(db, now, name_of, student_id)
-    if student_id is not None:
-        items = [t for t in items if t.student_id == student_id]
-    return sorted_todos(items)
+    """Every to-do (none of an inactive student's) in the order sorted_todos gives; with
+    ``student_id`` only that student's, active or not."""
+    return sorted_todos(by_hand(db, include_done, name_of, student_id)
+                        + automatic(db, now, name_of, student_id))

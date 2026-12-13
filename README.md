@@ -23,7 +23,8 @@ students goes in that folder and nowhere else:
 <your data folder>/
     organizer.db        all students, sessions, messages, problems and attempts
     problem_files/      copies of every problem file you upload
-    backups/            automatic copy of organizer.db each time the app opens (newest 15 kept)
+    backups/            automatic copy of organizer.db each time the app opens (newest 15 kept), and
+                        before-v<number>.db: your data as it was before a new version converted it (kept for good)
     updates/<student>/  the notes PDF of every update written (Write update)
     update_templates.json your update email templates
     update_words.json   your word for several recipients in those emails
@@ -206,9 +207,10 @@ Control-click.
   (555) 123-4567 as you type; you can paste "+1 555-123-4567". An older number that isn't clearly
   ten digits (an extension, a note) is shown as *Saved as: …* and kept exactly unless you type a new
   number or click *Remove saved phone*. The student form scrolls when the screen is small; *Save* and *Cancel* stay in view.
-- **All to-dos** page (the tab beside *Students*, above the student's own tabs): everything that needs doing, for all students. Each student also has a **To-do** tab (the last of their own tabs) showing just theirs; it is the same list, so a change in one shows in the other. *Selected student → Add to-do…* and *All students → Add to-do (any student)…* add one from the menus. On the student's tab *+ Add to-do* is about that student without asking. Automatic to-dos appear by
+- **All to-dos** page (the tab beside *Students*, above the student's own tabs): everything that needs doing, for all active students, and to-dos about nobody. An inactive student's to-dos stay on their own To-do tab only, and come back here when the student is active again. Each student also has a **To-do** tab (the last of their own tabs) showing just theirs; it is the same list, so a change in one shows in the other. *Selected student → Add to-do…* and *All students → Add to-do (any student)…* add one from the menus. On the student's tab *+ Add to-do* is about that student without asking. Automatic to-dos appear by
   themselves for active students and go away once done: *Send an update* when no parent message
-  has been logged for two weeks (double-click it to go to that student's Parent messages tab),
+  or update has gone out for two weeks and there was a session in the last 30 days that none has covered
+  (sessions in an update, or held before the latest message or update, are covered; double-click it to go to that student's Parent messages tab),
   *Add a … contact* (opens the student's form), and *Add the AI summary* for sessions flagged
   *Needs AI summary* (opens that session). *+ Add to-do* adds your own, optionally about a
   student (the selected one is filled in); *Done* ticks it off, *Show done* shows ticked ones
@@ -330,6 +332,7 @@ assets/                     app.ico (Windows), app.icns + app.png (Mac)
 student_organizer/
     app.py                  main window
     db.py                   SQLite storage, schema, upgrades, backups
+    convert.py              converting older data: checked copy, compare, switch in one step
     practice.py             problem library + log-completion dialog
     updates.py              updates for a development copy (git); picks the right updater
     release_update.py       updates for the packaged app: find, download, check

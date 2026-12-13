@@ -11,9 +11,13 @@ from __future__ import annotations
 import json
 import shutil
 import sqlite3
+from contextlib import closing
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 
+from . import convert
+from .convert import Intended, NotConverted
 from .contact_roles import PARENT, ROLE_COUNSELOR, ROLE_PRIMARY, choose_roles
 from .times import DATE_FMT, local_offset, now_str, to_local, to_utc
 
@@ -272,26 +276,144 @@ class NewerData(Exception):
     """The data folder was last used by a newer version of the app."""
 
 
+# -- is a stored database in today's form? ----------------------------------------------------
+def _shape(conn) -> set:
+    """Every (table, column) and (index,)."""
+    out = {(r[0],) for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'index' "
+                                         "AND sql IS NOT NULL")}
+    for (table,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall():
+        out |= {(table, r[1]) for r in conn.execute(f"PRAGMA table_info({table!r})")}
+    return out
+
+
+@lru_cache(maxsize=1)
+def _todays_shape() -> frozenset:
+    """What a new data folder gets, from the same code that converts an old one."""
+    new = Database.__new__(Database)
+    new._connect(":memory:")
+    new._upgrade()
+    shape = frozenset(_shape(new.conn))
+    new.close()
+    return shape
+
+
+def _names_to_fill(conn) -> list[tuple[int, str, str]]:
+    """[(id, first, last)] of the students whose first and last name don't say what `name` says."""
+    out = []
+    for sid, name, first, last in conn.execute("SELECT id, name, first_name, last_name FROM students"):
+        first, last = first or "", last or ""
+        if collapse(f"{first} {last}") != collapse(name) or not (first or last):
+            new = split_name(name)
+            if new != (first, last):
+                out.append((sid, *new))
+    return out
+
+
+def _version(conn) -> int:
+    return conn.execute("PRAGMA user_version").fetchone()[0]
+
+
+def _needs_conversion(conn) -> bool:
+    """True if opening the data would have to change anything in it: an older version, a missing
+    table, column or index, or a time or a name saved by an older copy of the app."""
+    return (_version(conn) < SCHEMA_VERSION or not _todays_shape() <= _shape(conn)
+            or any(conn.execute(f"SELECT 1 FROM {t} WHERE utc_offset IS NULL LIMIT 1").fetchone()
+                   for t in TIMES)
+            or bool(_names_to_fill(conn)))
+
+
+def _intended_changes(conn) -> list[Intended]:
+    """THE list of changes a conversion makes to values that are already there (``conn``: the data
+    before it). Everything else must come out exactly the same; convert.py checks that on the
+    person's own data. A new step in ``_upgrade`` that changes an old value needs a line here."""
+    changes = [Intended(t, "utc_offset", "o.utc_offset IS NULL AND typeof(n.utc_offset) = 'integer'")
+               for t in TIMES]
+    # First and last name follow `name` (which never changes) where they did not say the same.
+    follow = ("collapse(COALESCE(o.first_name, '') || ' ' || COALESCE(o.last_name, '')) <> collapse(o.name) "
+              "AND collapse(n.first_name || ' ' || n.last_name) = collapse(o.name)")
+    changes += [Intended("students", c, follow) for c in ("first_name", "last_name")]
+    if _version(conn) < 14:
+        changes.append(Intended("contacts", "role",
+                                f"o.role = '' AND n.role IN ('{ROLE_PRIMARY}', '{ROLE_COUNSELOR}')"))
+    if ("students", "grad_date") not in _shape(conn):
+        # An old grade that isn't a school year is written under the notes, which stay whole.
+        changes.append(Intended("students", "notes", (
+            "n.notes = COALESCE(o.notes, '') || CASE WHEN COALESCE(o.notes, '') = '' THEN '' "
+            "ELSE char(10, 10) END || '(Old grade setting: ' || o.grade || ')'")))
+    # SQLite's own list of the last id used in each table. It may rise, never fall: saved updates
+    # name sessions by id, so an id must never be given out again.
+    return [*changes, Intended("sqlite_sequence", "seq", "n.seq >= o.seq")]
+
+
+def must_convert(folder: Path) -> bool:
+    """True if the data in this folder is from an older version and would be converted on opening.
+    False also when there is none, it is from a newer version, or it can't be read (``Database``
+    then says what is wrong)."""
+    path = Path(folder) / DB_FILENAME
+    if not path.exists() or not path.stat().st_size:
+        return False
+    convert.keep_unfinished(path, path.parent / BACKUPS_DIR)
+    try:
+        with closing(sqlite3.connect(path)) as conn:
+            return _version(conn) <= SCHEMA_VERSION and _needs_conversion(conn)
+    except sqlite3.Error:
+        return False
+
+
 class Database:
     def __init__(self, data_dir: Path):
         self.data_dir = Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        (self.data_dir / PROBLEM_FILES_DIR).mkdir(exist_ok=True)
         self.path = self.data_dir / DB_FILENAME
+        self._replaced = kept = None      # convert.safely's lock on the file it replaced
         if self.path.exists():
-            version = self._refuse_newer()
-            self._backup()
-            if version < SCHEMA_VERSION:
-                self._keep_before_upgrade()
-        self.conn = sqlite3.connect(self.path)
+            convert.keep_unfinished(self.path, self.data_dir / BACKUPS_DIR)     # before any opening
+        self._refuse_lost()
+        if self.path.exists() and self.path.stat().st_size:
+            self._refuse_newer()
+            if must_convert(self.data_dir):
+                # Its kept copy takes the place of the usual one, so that trying again and again
+                # can't push out the older backups.
+                kept, self._replaced = convert.safely(
+                    self.path, self.data_dir / BACKUPS_DIR, f"before-v{SCHEMA_VERSION}",
+                    _needs_conversion, self._convert, _intended_changes, {"collapse": collapse})
+            else:
+                self._backup()
+        try:
+            self._connect(self.path)
+            if not _shape(self.conn):           # nothing in it: a new data folder
+                self._upgrade()
+        except Exception as exc:
+            self.close()
+            if kept:
+                raise RuntimeError("Your data was converted to this version and checked, but could "
+                                   f"not be opened after that:\n{exc}\n\nOpen the app again. Your data "
+                                   f"as it was before is in\n{kept}") from exc
+            raise
+        (self.data_dir / PROBLEM_FILES_DIR).mkdir(exist_ok=True)
+
+    def _connect(self, path) -> None:
+        self.conn = sqlite3.connect(path)
         self.conn.row_factory = sqlite3.Row
         self.conn.create_function("to_local", 2, to_local)
         self.conn.create_function("to_utc", 2, to_utc)
         self.conn.create_function("local_offset", 1, local_offset)
         self.conn.execute("PRAGMA foreign_keys = ON")
+
+    def _convert(self, copy: Path) -> None:
+        """Bring a copy of the data to today's form (convert.safely calls this)."""
+        self._connect(copy)
+        try:
+            self._upgrade()
+        finally:
+            self.conn.close()
+
+    def _upgrade(self) -> None:
+        """Every step from any older version to today's. Only ever run on a new database or on a
+        copy (``_convert``), so it may stop anywhere."""
         had_contacts = self._has_table("contacts")
         had_tags = self._has_table("tags")
-        stored_version = self.conn.execute("PRAGMA user_version").fetchone()[0]
+        stored_version = _version(self.conn)
         self.conn.executescript(SCHEMA)
         self._migrate()
         self._fill_names()
@@ -311,51 +433,41 @@ class Database:
         return self.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
                                  (name,)).fetchone() is not None
 
-    def _refuse_newer(self) -> int:
-        """An older app would quietly drop what it doesn't know about, so don't open it.
-        Returns the version the file was last used by."""
-        conn = sqlite3.connect(self.path)
-        try:
-            version = conn.execute("PRAGMA user_version").fetchone()[0]
-        finally:
-            conn.close()
+    def _refuse_newer(self) -> None:
+        """An older app would quietly drop what it doesn't know about, so don't open it."""
+        with closing(sqlite3.connect(self.path)) as conn:
+            version = _version(conn)
         if version > SCHEMA_VERSION:
             raise NewerData("This data was last used by a newer version of the app. Update the "
                             "app on this computer, then open it again.\n\n"
                             "Nothing was changed.")
-        return version
 
-    def _keep_before_upgrade(self) -> None:
-        """Before a data folder is upgraded to this version, keep one copy of it as it was:
-        backups/before-v<version>.db. Never overwritten or pruned (the rolling backups are), and
-        if it cannot be written the upgrade does not start (the error reaches the person)."""
-        backups = self.data_dir / BACKUPS_DIR
-        backups.mkdir(exist_ok=True)
-        keep = backups / f"before-v{SCHEMA_VERSION}.db"
-        if keep.exists():
+    def _refuse_lost(self) -> None:
+        """No data where there are backups of some: most likely a sync app that hasn't finished.
+        Starting an empty database here would take the place of the real one."""
+        if not any((self.data_dir / BACKUPS_DIR).glob("*.db")):
             return
-        src = sqlite3.connect(self.path)
-        dst = sqlite3.connect(keep)
-        try:
-            with dst:
-                src.backup(dst)
-        finally:
-            src.close()
-            dst.close()
+        if self.path.exists() and self.path.stat().st_size:
+            with closing(sqlite3.connect(self.path)) as conn:
+                if _shape(conn) & {("students", "name")}:
+                    return
+        raise NotConverted(
+            f"There is no student data in {self.path}, but the backups folder beside it holds copies "
+            "of some. If the folder is synced (Google Drive, OneDrive, iCloud), let it finish, then "
+            "open the app again.\n\nNothing was changed. To start with no data, choose an empty "
+            "folder.")
 
     def _backup(self) -> None:
         """Copy the database to backups/ each time it's opened; keep the newest few."""
         backups = self.data_dir / BACKUPS_DIR
         backups.mkdir(exist_ok=True)
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        copy = backups / f"organizer-{stamp}.db"
         try:
-            src = sqlite3.connect(self.path)
-            dst = sqlite3.connect(backups / f"organizer-{stamp}.db")
-            with dst:
+            with closing(sqlite3.connect(self.path)) as src, closing(sqlite3.connect(copy)) as dst:
                 src.backup(dst)
-            src.close()
-            dst.close()
         except sqlite3.Error:
+            copy.unlink(missing_ok=True)        # half a copy must not count as one of the newest
             return
         old = sorted(backups.glob("organizer-*.db"))
         for f in old[:-MAX_BACKUPS]:
@@ -405,13 +517,9 @@ class Database:
         do it again for a student whose `name` an older copy of the app changed since. `name`
         itself is never changed here. Names are compared with spaces collapsed, so a name
         stored with double spaces, or a split the tutor corrected by hand, is left alone."""
-        for r in self.conn.execute("SELECT id, name, first_name, last_name FROM students").fetchall():
-            first, last = r["first_name"] or "", r["last_name"] or ""
-            if collapse(f"{first} {last}") != collapse(r["name"]) or not (first or last):
-                new = split_name(r["name"])
-                if new != (first, last):
-                    self.conn.execute("UPDATE students SET first_name = ?, last_name = ? "
-                                      "WHERE id = ?", (*new, r["id"]))
+        for sid, first, last in _names_to_fill(self.conn):
+            self.conn.execute("UPDATE students SET first_name = ?, last_name = ? WHERE id = ?",
+                              (first, last, sid))
 
     def _fill_offsets(self) -> None:
         """Times saved before version 7 (or since, by an older copy of the app) don't say
@@ -440,7 +548,7 @@ class Database:
             if grad:
                 self.conn.execute("UPDATE students SET grad_date = ? WHERE id = ?", (grad, r["id"]))
             else:  # e.g. 'Gap year' / 'College' -- keep it in the notes so nothing is lost
-                note = (r["notes"] or "").rstrip()
+                note = r["notes"] or ""         # whole, spaces at the end too
                 note = (note + "\n\n" if note else "") + f"(Old grade setting: {r['grade']})"
                 self.conn.execute("UPDATE students SET notes = ? WHERE id = ?", (note, r["id"]))
 
@@ -468,7 +576,9 @@ class Database:
                     self.conn.execute("UPDATE contacts SET role = ? WHERE id = ?", (role, row["id"]))
 
     def close(self) -> None:
-        self.conn.close()
+        for conn in (getattr(self, "conn", None), getattr(self, "_replaced", None)):
+            if conn is not None:
+                conn.close()
 
     @staticmethod
     def _with_offset(table: str, values: dict) -> dict:
@@ -614,6 +724,16 @@ class Database:
         return dict(self.conn.execute(
             f"SELECT student_id, to_local(MAX({_moment('messages')}), 0) FROM messages "
             "GROUP BY student_id").fetchall())
+
+    def updates_by_student(self) -> dict:
+        """{student_id: (when the last update was written, {ids of the sessions in any update})}"""
+        out: dict = {}
+        for r in self.conn.execute(f"SELECT {_shown('updates')}, student_id, meeting_ids FROM updates "
+                                   f"ORDER BY {_moment('updates')}"):
+            ids = out[r["student_id"]][1] if r["student_id"] in out else set()
+            ids.update(int(i) for i in (r["meeting_ids"] or "").split(",") if i.strip().isdecimal())
+            out[r["student_id"]] = (r["created_at"], ids)
+        return out
 
     # -- to-dos added by hand -----------------------------------------------
     def list_todos(self, include_done: bool = False):

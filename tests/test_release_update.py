@@ -2,7 +2,10 @@
 
 import hashlib
 import io
+import os
 import re
+import subprocess
+import textwrap
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -168,6 +171,34 @@ class NamesAgree(unittest.TestCase):
         self.assertLess(workflow.index("gh release create"), workflow.index("  build:"))
         self.assertIn("needs: draft", workflow)
         self.assertIn("--clobber", workflow)
+
+    @unittest.skipIf(os.name == "nt", "runs the workflow's own bash lines")
+    def test_a_release_is_published_only_when_complete_and_only_once(self):
+        """Catches: a release made public with a file missing, or before both systems are green; or a
+        re-run replacing the files of a release people already download. Runs the workflow's own
+        lines with a stand-in for GitHub's `gh`."""
+        workflow = (PROJECT_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        build, publish = workflow.split("\n  publish:\n")
+        self.assertIn("needs: [draft, build]", publish)
+        self.assertNotIn("\n    if:", publish)
+        steps = {"publish": publish.split("run: |\n")[1], "upload": build.split("run: |\n")[-1]}
+        files = [n + end for n in (ru.MAC_ASSET, ru.WINDOWS_ASSET, ru.LEGACY_MAC_ASSET, ru.LEGACY_WINDOWS_ASSET)
+                 for end in ("", ".sha256")]
+        gh = ('gh() { case "$*" in *isDraft*) echo "$DRAFT";; *"--json assets"*) echo "$NAMES";; '
+              '*) echo "DID $*";; esac; }\ncat() { :; }\n')
+
+        def run(step, draft, names):
+            done = subprocess.run(["bash", "-eo", "pipefail", "-c", gh + textwrap.dedent(steps[step])],
+                                  env={**os.environ, "TAG": "v9.9.9", "RUNNER_OS": "macOS", "DRAFT": draft,
+                                       "NAMES": "\n".join(names)}, capture_output=True, text=True)
+            return done.returncode, [x for x in done.stdout.splitlines() if x.startswith("DID")]
+        self.assertEqual(run("publish", "true", files), (0, ["DID release edit v9.9.9 --draft=false --latest"]))
+        for lost in files:
+            with self.subTest(missing=lost):
+                self.assertEqual(run("publish", "true", [f for f in files if f != lost]), (1, []))
+        self.assertEqual(len(run("upload", "true", [])[1]), 2)
+        for step in steps:
+            self.assertEqual(run(step, "false", files), (0, []))
 
 
 if __name__ == "__main__":

@@ -12,6 +12,11 @@ here before the release script will run.
   edit the finished email, and also beside the form when you edit a parent message. The window opens wider and the
   divider can be moved.
 - Write update no longer offers sessions that haven't started yet, in its list or in the panel beside it.
+- All to-dos no longer shows or counts to-dos of inactive students. Nothing is deleted: they stay on the student's
+  own To-do tab (tick *Show inactive students* to get there) and come back if the student is made active again.
+- The automatic *Send an update* to-do now only asks when there was a session in the last 30 days that no update or
+  parent message has covered yet, and says how many, e.g. *Send an update (2 sessions, last sent Nov 20)*. An update
+  you wrote but didn't log as a message counts as sent.
 - **Greet the people you write to.** Email templates have a new slot, `[Recipients]`: the first name when one person
   is in To ("Mrs. Lee" stays "Mrs. Lee"), or a word of your choice when there are several. Set the word in the Email
   templates window; it starts as "Everyone". CC doesn't count. Your saved templates are not changed: put the slot in
@@ -48,8 +53,12 @@ here before the release script will run.
   stops you saving a student without a parent or counselor. Your existing contacts are sorted for you when
   the app first opens your data: the first parent with an email or phone becomes the primary parent, the
   first counselor the counselor, everyone else goes under Other contacts, and every relationship keeps its
-  wording. A copy of your data as it was is kept in the backups folder as `before-v14.db`; copies of the app
-  older than this one will refuse to open the upgraded data and ask you to update.
+  wording. Copies of the app older than this one will refuse to open the converted data and ask you to update.
+- **Your data is converted once, safely.** The first time this version opens your existing data it asks you, then makes
+  a copy and checks it (kept for good in the backups folder as `before-v14.db`), converts a second copy, and compares
+  every entry with your original. Only if everything is there does the converted copy take its place. If anything goes
+  wrong, your data stays exactly as it was and you are told why. Before you say yes, close the app on your other
+  computers and let Google Drive (or your other sync app) finish.
 - Phone numbers have a small country code box (digits, starts at +1) and a ten-digit number box that shows
   (555) 123-4567 as you type; both only take digits, and you can paste "+1 555-123-4567". A number with
   1 to 9 digits is refused. Numbers already saved are not changed unless you edit them; ones that aren't

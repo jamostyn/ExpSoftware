@@ -3,14 +3,15 @@ name: Release
 # Runs only in the public repository, when a version tag (v0.2.0, ...) is pushed. On a Mac with an
 # Apple chip and on Windows: install the pinned tools, run the whole test suite, build the app, run
 # the built app's own --self-test, work out its SHA-256, and attach both to a DRAFT GitHub Release (made once, by the `draft` job).
-# Any failing step stops that platform. The draft is published by hand once both are green; users'
-# apps only see a release after that. Nothing is signed (that costs money).
+# Any failing step stops that platform. The last job, `publish`, makes the draft public by itself once
+# both systems are green and every file is there; otherwise it stays a draft. Users' apps only see a
+# release after that. A re-run never touches a published release. Nothing is signed (that costs money).
 on:
   push:
     tags: ['v*']
 
 permissions:
-  contents: write   # create the draft release and attach files; nothing else
+  contents: write   # create the draft release, attach files, publish it; nothing else
 
 jobs:
   # One job makes the draft, so the two builds can't make one each (a draft does not lock its tag).
@@ -86,6 +87,9 @@ jobs:
       - name: Attach to the draft release
         shell: bash
         run: |
+          # A re-run must not replace files people are already downloading.
+          draft="$(gh release view "$TAG" --json isDraft --jq .isDraft)"
+          if [ "$draft" != "true" ]; then echo "$TAG is already published; its files stay as they are."; exit 0; fi
           # Each system publishes its file under the new name and under the old one (copies of 0.2.2 and
           # 0.3.0 look for the old name only).
           if [ "$RUNNER_OS" = "macOS" ]; then assets="ExpSoftware-mac-arm64.zip StudentOrganizer-mac-arm64.zip"; else assets="ExpSoftware-windows-x64.exe StudentOrganizer-windows-x64.exe"; fi
@@ -93,3 +97,26 @@ jobs:
             cat "dist/$asset.sha256"
             gh release upload "$TAG" "dist/$asset" "dist/$asset.sha256" --clobber
           done
+
+  publish:
+    needs: [draft, build]   # no "if:" line: it runs only when the draft job and both builds succeeded
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Publish the release when it holds every file
+        shell: bash
+        run: |
+          draft="$(gh release view "$TAG" --json isDraft --jq .isDraft)"
+          if [ "$draft" != "true" ]; then echo "$TAG is already published; nothing to do."; exit 0; fi
+          names="$(gh release view "$TAG" --json assets --jq '.assets[] | select(.state == "uploaded") | .name')"
+          for app in ExpSoftware-mac-arm64.zip ExpSoftware-windows-x64.exe StudentOrganizer-mac-arm64.zip StudentOrganizer-windows-x64.exe; do
+            for file in "$app" "$app.sha256"; do
+              grep -Fxq "$file" <<< "$names" || { echo "The release lacks $file; it stays a draft."; exit 1; }
+            done
+          done
+          gh release edit "$TAG" --draft=false --latest
+          echo "Published $TAG."

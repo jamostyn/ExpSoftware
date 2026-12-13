@@ -11,18 +11,23 @@ line if users will notice the change.
 
 1. `SCHEMA` in `db.py` (for new data folders).
 2. `Database._migrate()` in `db.py` (for existing data folders). Never drop
-   or rewrite user data here.
+   or rewrite user data here. It runs on a copy only, through `convert.safely`
+   (an added column included). A step that changes a value already there
+   needs a line in `db._intended_changes`, as narrow as possible, and the same
+   rule in `meant()` in `tests/test_convert.py`; otherwise the app refuses
+   to convert.
 3. Bump `SCHEMA_VERSION` in `db.py`.
 4. If a window should save it: the matching `*_FIELDS` tuple in `db.py`.
 5. `docs/DATA_FORMATS.md`.
 6. Tests: **do not edit** `V5_TABLES` to `V14_TABLES` in
    `tests/test_upgrades.py`; they stand for data folders that already exist.
-   Add a frozen copy of the new version, and point
-   `test_schema_version_is_bumped_when_the_tables_change` at it.
+   Add a frozen copy of the new version, point
+   `test_schema_version_is_bumped_when_the_tables_change` at it, and add the
+   version it replaces to `VERSIONS` in `tests/old_folders.py`.
 
-Guard: `tests/test_upgrades.py` fails if steps 2 or 3 are skipped.
+Guard: `tests/test_upgrades.py` fails if steps 2 or 3 are skipped, `tests/test_convert.py` if a value is lost.
 
-A stored value in an older format (a phone, a name) is read, never rewritten, unless the person edits that field. An upgrade that changes existing rows keeps `backups/before-v<version>.db` first.
+A stored value in an older format (a phone, a name) is read, never rewritten, unless the person edits that field.
 
 ## Add a box to a form
 

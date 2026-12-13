@@ -18,7 +18,7 @@ from .window_fit import wrap_label
 NO_STUDENT = "(none)"
 OVERDUE_COLOUR = "#c62828"      # only an extra: the Due column says "Overdue" in words
 
-ALL_HINT = ("Every student's to-dos. A student's own also show in their To-do tab. Automatic to-dos "
+ALL_HINT = ("Every active student's to-dos. A student's own also show in their To-do tab. Automatic to-dos "
             "come from your data and go away once done (send the update, add the contact or "
             "summary). Double-click one to go there.")
 STUDENT_HINT = ("Only this student's to-dos. Everyone's are under All to-dos. Automatic to-dos go "

@@ -785,6 +785,34 @@ class HiddenApp(AppCase):
         self.assertEqual({t.student_id for t in app.student_todos.items.values()}, {self.sid})
         self.assertIn("Ana's", [t.text for t in app.student_todos.items.values()])
 
+    def test_making_a_student_inactive_updates_all_to_dos_at_once(self):
+        """Catches: All to-dos (or its title) keeping an inactive student's to-do until something
+        else redoes it, or editing a to-do on the inactive student's own tab losing the student."""
+        app, other = self._todo_case()
+        self.addCleanup(app.show_inactive.set, False)
+        tid = self.db.add_todo("Ben's", other)
+        app.show_inactive.set(True)
+        app._show_student(other)
+        app.todo_tab.reload()
+        listed = lambda: "Ben's" in [t.text for t in app.todo_tab.items.values()]
+
+        def set_active(on):
+            def go(form):
+                form._widgets["active"][1].set(on)
+                form._ok()
+            self.run_forms(app._edit_student, go)
+        self.assertTrue(listed())
+        set_active(False)
+        self.assertFalse(listed())
+        self.assertEqual(app.main_tabs.tab(app.todo_tab, "text"), todos.tab_title(
+            "All to-dos", list(app.todo_tab.items.values()), date.today()))
+        mine = app.student_todos
+        mine.tree.selection_set(self._row(mine, "Ben's"))
+        self.run_forms(mine.edit, lambda f: f._ok())
+        self.assertEqual([t["student_id"] for t in self.db.list_todos() if t["id"] == tid], [other])
+        set_active(True)
+        self.assertTrue(listed())
+
     def test_to_do_menu_entries_open_the_right_list_and_form(self):
         """Catches: Selected student > Add to-do… saving about nobody or about the wrong
         student, or All students > Add to-do (any student)… not asking who it is about."""
@@ -890,11 +918,13 @@ class HiddenApp(AppCase):
         to-do not being saved."""
         app = self.app
         other = self.db.add_student(name="Made-up Ben")
+        yesterday = datetime.now() - timedelta(days=1)
+        self.db.add_meeting(other, meeting_at=f"{yesterday:%Y-%m-%d %H:%M}", ai_summary="done")
         try:
             app._after_change()
             tab = app.todo_tab
             rows = {(t.student, t.text) for t in tab.items.values()}
-            self.assertIn(("Made-up Ben", "Send an update (nothing sent yet)"), rows)
+            self.assertIn(("Made-up Ben", "Send an update (1 session, nothing sent yet)"), rows)
             self.assertIn(("Made-up Ben", "Add a parent contact and a counselor contact"), rows)
             self.assertEqual(app.main_tabs.tab(app.todo_tab, "text"),
                              f"All to-dos ({len(tab.items)})")
@@ -1240,6 +1270,29 @@ class HiddenApp(AppCase):
         finally:
             self.back_home()
         self.assertNotEqual(self.app._lock, token)
+
+    def test_older_data_is_converted_only_after_a_yes(self):
+        """Catches: data converted without the person being told to close the app elsewhere first;
+        "Cancel" converting anyway or asking for another folder; or a refused conversion being
+        reported as a folder that can't be found."""
+        from student_organizer import convert
+        from tests import old_folders
+        folder = old_folders.make(self.tmp / "older data", "13")
+        before = (folder / "organizer.db").read_bytes()
+        self.addCleanup(setattr, self.app, "_kept_out", False)
+        with mock.patch.object(appm, "messagebox") as box:
+            box.askokcancel.return_value = False
+            self.assertFalse(self.app._open_db(folder))
+            self.assertIn("close the app everywhere", box.askokcancel.call_args.args[1])
+            self.assertTrue(self.app._kept_out)
+            box.askokcancel.return_value = True
+            self.app._kept_out = False
+            with mock.patch.object(convert, "_swap", side_effect=OSError("made up")):
+                self.assertFalse(self.app._open_db(folder))
+            self.assertIn("exactly as it was", box.showwarning.call_args.args[1])
+            self.assertTrue(self.app._kept_out)
+        self.assertEqual((folder / "organizer.db").read_bytes(), before)
+        self.assertEqual(self.app.db.data_dir, self.tmp / "data")
 
     def test_data_open_elsewhere_warns_first(self):
         """Catches: opening data that another computer has open without a word, or 'No'
