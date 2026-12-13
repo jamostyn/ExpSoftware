@@ -16,8 +16,12 @@ from .widgets import ScrolledText, center_on
 from .window_fit import wrap_label
 
 UPDATE = "My update"
+RECIPIENTS = "Recipients"
+EVERYONE = "Everyone"          # what [Recipients] says for several people, until the tutor changes it
 # Every slot, in the order the editor offers them: (name, what it becomes).
 SLOTS = [
+    (RECIPIENTS, "the first name of the one person in To; with several people or nobody there, "
+                 "the word in the box below"),
     ("Preferred name", "the student's preferred name (their first name if none is saved)"),
     ("First name", "the student's first name"),
     ("Last name", "the student's last name"),
@@ -27,7 +31,7 @@ SLOTS = [
 ]
 # Offered until the tutor saves their own; made-up wording, no one's real template.
 DEFAULT_TEMPLATES = [{"name": "Update", "text": (
-    "Hi,\n\nHere is an update on [Preferred name]'s recent sessions ([Sessions]).\n\n"
+    f"Hi [{RECIPIENTS}],\n\nHere is an update on [Preferred name]'s recent sessions ([Sessions]).\n\n"
     f"[{UPDATE}]\n\nThe AI summaries of those sessions are attached as one PDF.\n\nBest,\n")}]
 _SLOT_RE = re.compile(r"\[([^\[\]\n]{1,40})\]")
 
@@ -58,8 +62,11 @@ def session_dates(rows, today: datetime | None = None) -> str:
     return ", ".join(items[:-1]) + " and " + items[-1]
 
 
-def slot_values(student, rows, update: str, today: datetime | None = None) -> dict[str, str]:
-    return {**names(student), "Sessions": session_dates(rows, today), UPDATE: update.strip()}
+def slot_values(student, rows, update: str, greeting: str,
+                today: datetime | None = None) -> dict[str, str]:
+    """What each slot becomes; ``greeting`` is for [Recipients] (update_recipients.greeting)."""
+    return {RECIPIENTS: greeting, **names(student), "Sessions": session_dates(rows, today),
+            UPDATE: update.strip()}
 
 
 def fill(template: str, values: dict[str, str]) -> str:
@@ -93,6 +100,17 @@ def load(db, parent=None) -> list[dict]:
         return [dict(t) for t in DEFAULT_TEMPLATES]
 
 
+def load_several_word(db, parent=None) -> str:
+    """The tutor's word for several recipients, or "Everyone"; a damaged file is reported."""
+    try:
+        return db.get_several_word() or EVERYONE
+    except ValueError as exc:
+        messagebox.showerror("Email templates", f"{exc}\n\nUsing \"{EVERYONE}\" for several "
+                             "recipients. To repair it, save the word again in Email templates.",
+                             parent=parent)
+        return EVERYONE
+
+
 class TemplatesDialog(tk.Toplevel):
     """Add, name, write and delete update email templates. ``on_save(templates)`` runs
     after saving (the Write update window refreshes its list)."""
@@ -120,6 +138,12 @@ class TemplatesDialog(tk.Toplevel):
         bar.pack(side="bottom", anchor="e", pady=(8, 0))
         ttk.Button(bar, text="Save", command=self.save).pack(side="left", padx=4)
         ttk.Button(bar, text="Cancel", command=self.destroy).pack(side="left")
+        shared = ttk.Frame(main)        # for all templates, so apart from the chosen one's boxes
+        shared.pack(side="bottom", fill="x")
+        ttk.Label(shared, text="Word for several recipients (all templates)").pack(side="left")
+        self.word_var = tk.StringVar(value=load_several_word(db, parent))
+        ttk.Entry(shared, textvariable=self.word_var, width=16).pack(side="left", padx=6)
+        ttk.Separator(main).pack(side="bottom", fill="x", pady=8)
         row = ttk.Frame(main)
         row.pack(fill="x")
         ttk.Label(row, text="Name").pack(side="left")
@@ -201,6 +225,7 @@ class TemplatesDialog(tk.Toplevel):
             return
         try:
             self.db.set_templates(self.templates)
+            self.db.set_several_word(self.word_var.get())
         except OSError as exc:
             messagebox.showerror("Email templates",
                                  f"Couldn't save the templates:\n\n{exc}", parent=self)

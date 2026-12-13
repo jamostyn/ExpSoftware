@@ -377,7 +377,7 @@ class HiddenApp(AppCase):
         folder, the update not remembered, or it not logged under Parent messages."""
         from student_organizer import email_update
         self.db.set_templates([{"name": "Long", "text": "Unused [My update]"},
-                               {"name": "Short", "text": "Hi,\n\nNews about [Preferred name] "
+                               {"name": "Short", "text": "Hi [Recipients],\n\nNews about [Preferred name] "
                                                          "([Sessions]).\n\n[My update]\n\nBye"}])
         messages_before = {m["id"] for m in self.db.list_messages(self.sid)}
         win = email_update.UpdateWindow(self.app, self.db, self.sid)
@@ -393,7 +393,7 @@ class HiddenApp(AppCase):
             win.write()
             self.assertEqual((win.to_var.get(), win.cc_var.get()), ("pat@example.com", ""))
             email = win.email_box.get()
-            self.assertEqual(email, "Hi,\n\nNews about Annie (Nov 15 (Subject A)).\n\n"
+            self.assertEqual(email, "Hi Pat,\n\nNews about Annie (Nov 15 (Subject A)).\n\n"
                                     "Made-up progress words.\n\nBye")
             self.assertEqual(win.pdf_path.parent, self.tmp / "data" / "updates" / "Made-up Ana")
             self.assertTrue(win.pdf_path.read_bytes().startswith(b"%PDF"))
@@ -458,7 +458,10 @@ class HiddenApp(AppCase):
                 win.save()
             warn.assert_called_once()
             win.name_var.set("First")
+            self.assertEqual(win.word_var.get(), "Everyone")
+            win.word_var.set("All")
             win.save()
+            self.assertEqual(self.db.get_several_word(), "All")
             self.assertEqual(self.db.get_templates(), [
                 {"name": "First", "text": "one, edited"},
                 {"name": "Second", "text": "Hi [Last name]"}])
@@ -466,6 +469,7 @@ class HiddenApp(AppCase):
             if win.winfo_exists():
                 win.destroy()
             self.db.set_templates([])
+            self.db.set_several_word("")
 
     def test_student_missing_a_counselor_is_flagged_until_one_is_added(self):
         """Catches: the ⚠ column or the header line not showing a missing contact, or

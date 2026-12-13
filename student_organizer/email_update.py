@@ -17,15 +17,16 @@ from tkinter import messagebox, ttk
 from . import email_templates, notes_pdf, sessions
 from .compat import FILE_MANAGER, MUTED, open_path, ui_font
 from .contact_roles import absent_roles
-from .contacts import contact_name, describe_contact
+from .contacts import contact_name, describe_contact, greeting_name
 from .scroll_body import ScrollBody
 from .session_panel import SessionPanel
-from .update_recipients import CHOICES, default_choices, resolve
+from .update_recipients import CHOICES, default_choices, greeting, resolve
 from .widgets import ScrolledText, center_with_side
 from .window_fit import limit_panes, refit, wrap_label
 
 WARNING = "#9a6700"       # a notice that does not stop anything (dark amber, readable on light and dark)
 PROBLEM = "#b00020"
+NOTHING_TO_INCLUDE = "There are no sessions to include yet."     # none logged, or only upcoming ones
 
 
 SESSIONS_HEIGHT = 110     # what the list of sessions asks for (it scrolls; the window opens bigger)
@@ -63,7 +64,7 @@ class UpdateWindow(tk.Toplevel):
         side = ttk.Frame(self.paned, padding=(4, 12, 12, 12))
         self.paned.add(side, weight=1)
         self.session_marks: dict[int, tuple] = {}      # session id -> (marker, name label)
-        self.panel = SessionPanel(side, db.list_meetings(student_id), on_show=self._mark_shown)
+        self.panel = SessionPanel(side, self.offered_sessions(), on_show=self._mark_shown)
         self.panel.pack(fill="both", expand=True)
         self._choose()
         self._mark_shown(self.panel.shown)
@@ -79,11 +80,12 @@ class UpdateWindow(tk.Toplevel):
         bar.pack(side="bottom", fill="x", pady=(10, 0))
         ttk.Button(bar, text="Cancel", command=self.destroy).pack(side="right")
         ttk.Button(bar, text="Write update", command=self.write).pack(side="right", padx=4)
-        all_sessions = self.db.list_meetings(self.sid)
+        offered = self.offered_sessions()
         last = self.db.last_update_at(self.sid)
-        new = sessions.since(all_sessions, last)
+        new = sessions.since(offered, last)
         ttk.Label(b, text="Sessions to include", font=ui_font(10, "bold")).pack(anchor="w")
-        ttk.Label(b, text=(f"Ticked: sessions since the last update ({last})." if last else
+        ttk.Label(b, text=("A session shows up here once it has started." if not offered else
+                           f"Ticked: sessions since the last update ({last})." if last else
                            "No update written yet: every past session is ticked."),
                   foreground="#555555").pack(anchor="w")
         hint = ttk.Label(b, text="Click a session's name to read it at the right. Tick it to "
@@ -94,7 +96,7 @@ class UpdateWindow(tk.Toplevel):
         listing = ScrollBody(b, ask_height=SESSIONS_HEIGHT, ask_width=LIST_WIDTH)
         listing.pack(fill="x", pady=(4, 0))
         listing = listing.inner
-        for s in sorted(all_sessions, key=lambda s: s["meeting_at"] or "", reverse=True):
+        for s in sorted(offered, key=lambda s: s["meeting_at"] or "", reverse=True):
             flags = [w for w in ("new since last update" if s["id"] in new else "",
                                  sessions.status(s).lower()) if w]
             label = sessions.title_line(s)
@@ -110,8 +112,8 @@ class UpdateWindow(tk.Toplevel):
             name.bind("<Button-1>", lambda e, sid=s["id"]: self.panel.show(sid))
             self.session_marks[s["id"]] = (marker, name)
             self.session_vars[s["id"]] = var
-        if not all_sessions:
-            ttk.Label(listing, text="No sessions logged yet.").pack(anchor="w")
+        if not offered:
+            ttk.Label(listing, text=NOTHING_TO_INCLUDE).pack(anchor="w")
 
         ttk.Label(b, text="Send to", font=ui_font(10, "bold")).pack(anchor="w", pady=(10, 0))
         self.contact_choices = []           # (contact, the variable holding To / CC / none)
@@ -176,9 +178,14 @@ class UpdateWindow(tk.Toplevel):
     def chosen_template(self) -> str:
         return next(t["text"] for t in self.templates if t["name"] == self.template_var.get())
 
+    def offered_sessions(self) -> list:
+        """The student's sessions an update can include: never an upcoming one."""
+        return sessions.started(self.db.list_meetings(self.sid))
+
     def chosen_sessions(self):
+        """The ticked ones, as they are now (one moved to a later date meanwhile drops out)."""
         ids = {i for i, v in self.session_vars.items() if v.get()}
-        return [s for s in self.db.list_meetings(self.sid) if s["id"] in ids]
+        return [s for s in self.offered_sessions() if s["id"] in ids]
 
     def recipients(self):
         """Who is in To and CC as things stand (update_recipients.Recipients)."""
@@ -204,12 +211,15 @@ class UpdateWindow(tk.Toplevel):
             messagebox.showwarning("Write update", "Write your update first.", parent=self)
             return
         if not chosen:
-            messagebox.showwarning("Write update", "Tick at least one session.", parent=self)
+            messagebox.showwarning("Write update", "Tick at least one session." if self.session_vars
+                                   else NOTHING_TO_INCLUDE, parent=self)
             return
         now = datetime.now()
-        body = email_templates.fill(self.chosen_template(),
-                                    email_templates.slot_values(self.student, chosen, update))
         rec = self.recipients()
+        hello = greeting(rec.to, lambda c: greeting_name(contact_name(c, self.student["name"])),
+                         email_templates.load_several_word(self.db, self))
+        body = email_templates.fill(self.chosen_template(), email_templates.slot_values(
+            self.student, chosen, update, hello))
         to, cc = rec.to_line, rec.cc_line
         try:
             folder = self.db.updates_folder(self.student["name"])

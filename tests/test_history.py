@@ -4,7 +4,7 @@
 import unittest
 from datetime import datetime
 
-from student_organizer import places, richtext, sessions
+from student_organizer import notes_tab, places, richtext, sessions
 from student_organizer.history import History
 from tests.helpers import TempFolderCase
 
@@ -144,6 +144,32 @@ class SessionTexts(TempFolderCase):
         self.assertEqual(sessions.notes_line(2, 0), "")
         self.assertIn("No session notes yet", sessions.notes_line(2, 2))
         self.assertEqual(sessions.notes_line(0, 0), "No sessions logged yet.")
+
+    def test_the_notes_page_has_a_whole_box_for_each_session(self):
+        """Catches: a note cut short or without its formatting, a box without its buttons, the
+        buttons of another session, or two boxes running into each other."""
+        long = "line\n" * 40 + "the end"
+        rows = [self.add("2026-11-20 16:30", title="last", notes=long),
+                self.add("2026-11-10 16:30", title="first", notes="bold plain",
+                         notes_rich=richtext.dump([("bold", BOLD), (" plain", ())]))]
+        page = notes_tab.page_lines(rows, "1 session without notes is not shown.")
+        self.assertEqual([kind for kind, _ in page], [
+            notes_tab.LINE, *[notes_tab.GAP, notes_tab.HEADING, notes_tab.BUTTONS, notes_tab.NOTE] * 2])
+        self.assertEqual([what for kind, what in page if kind == notes_tab.BUTTONS], [r["id"] for r in rows])
+        self.assertEqual([what for kind, what in page if kind == notes_tab.NOTE],
+                         [[(long, ()), ("\n", ())], [("bold", BOLD), (" plain", ()), ("\n", ())]])
+        for kind, what in page:                 # every stretch ends its line
+            self.assertTrue(kind == notes_tab.BUTTONS or what[-1][0].endswith("\n"), kind)
+        self.assertEqual(notes_tab.page_lines(rows, "")[0][0], notes_tab.HEADING)
+
+    def test_the_notes_page_stays_where_it_was_when_made_again(self):
+        """Catches: the page jumping to the top after a session was edited, or another student's
+        notes opening in the middle."""
+        before = {7: 3, 5: 20, 2: 41}
+        self.assertEqual(notes_tab.line_to_show(25, before, {7: 3, 5: 30, 2: 51}), 35)
+        self.assertEqual(notes_tab.line_to_show(1, before, before), 1)
+        self.assertEqual(notes_tab.line_to_show(25, before, {7: 3, 2: 20}), 1)     # that box is gone
+        self.assertEqual(notes_tab.line_to_show(25, before, {}), 1)
 
     def test_the_heading_has_date_time_subject_and_title(self):
         """Catches: a box heading missing the time, subject or title."""

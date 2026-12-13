@@ -19,6 +19,9 @@ it has not been guessed.
 | Section detection | ALL CAPS, at most 3 words | `importers._is_section` | Matches the owner's tracking sheet (`MATH`, `READING`) |
 | Mac font size shift | +3 points | `compat.ui_font` | Stated in `compat.py`: macOS draws the same size smaller; its normal UI text is 13 pt |
 | Text colours | `#111111` on `#ffffff` / `#f7f7f7` | `compat.TEXT_FG`, `TEXT_BG`, `TEXT_BG_READONLY` | Stated in `compat.py`: keeps text readable in macOS dark mode |
+| Word for several recipients, to start with | "Everyone" | `email_templates.EVERYONE` | The owner's word; changed in the Email templates window |
+| Titles, endings and small last-name words in a contact's name | Mrs., Dr. …; Jr., PhD …; de, van … | `contacts.TITLES`, `AFTER_NAME`, `LAST_NAME_STARTS` | So `[Recipients]` never says "Hi Mrs." or half a last name |
+| Notes tab: heading colour | `#d5e2f0` | `compat.HEADING_BG` | A light tint of the accent colour, so each session's box stands apart; dark text reads well on it |
 | Main window size | opens at 1200×760 (never bigger than the screen); smallest size measured from its content | `app.OPENING_SIZE`, `window_fit.fit` | A typed-in minimum can be too big for a laptop or too small for the content (the Edit button was hidden) |
 | Student list opening width | 380 px, draggable down to what its buttons need | `app.LEFT_PANE_WIDTH` | Roomy enough for the four columns |
 | Rows a table asks for | 4 (it scrolls; shows more when the window is taller) | `app.SHORT_TABLE_ROWS`, `widgets.Table` | The window's smallest height follows controls, not how many rows could be shown |

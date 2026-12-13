@@ -47,6 +47,7 @@ ACCENT = "#3b7dc4"
 TEXT_FG = "#111111"
 TEXT_BG = "#ffffff"
 TEXT_BG_READONLY = "#f7f7f7"
+HEADING_BG = "#d5e2f0"      # behind a box's heading line (Notes tab): a light tint of ACCENT
 
 
 # For subprocess: stops Windows flashing a black console window.

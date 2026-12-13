@@ -251,6 +251,12 @@ def sizes_that_never_settle(win, label: str, step: int, steps: int) -> list[str]
     return []
 
 
+def leave_timing(text: str) -> None:
+    """Leave a measured time on GitHub's page of this run, whether the test passes or not
+    (tools/ci_status.py prints it). On a line of its own: the test's name is on the one before."""
+    print(f"\n::notice title=Timing::{text}", flush=True)
+
+
 LINE_CHARS = 150        # one finding, cut to this many characters
 FINDINGS_SHOWN = 20     # a failing run lists this many; the count above them is the whole number
 

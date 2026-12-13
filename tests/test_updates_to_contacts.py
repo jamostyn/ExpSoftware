@@ -14,6 +14,7 @@ from pathlib import Path
 from student_organizer import email_templates, email_update, notes_pdf, pdf, richtext, sessions
 from student_organizer import update_recipients as ur
 from student_organizer.contact_roles import ROLE_COUNSELOR, ROLE_PRIMARY
+from student_organizer.contacts import greeting_name
 from tests.helpers import TempFolderCase, needs_real_mac_apps
 
 NOW = datetime(2026, 12, 9, 20, 0)
@@ -58,6 +59,24 @@ class Flags(unittest.TestCase):
         self.assertEqual(sessions.since(rows, "2026-12-01 09:00", NOW), {2, 3})
         self.assertEqual(sessions.since(rows, None, NOW), {1, 2, 3})
 
+    def test_only_upcoming_sessions_are_left_out_of_an_update(self):
+        """Catches: an upcoming session offered for an update, or one that is in progress, just
+        starting or without a readable date no longer offered."""
+        rows = [session("2026-12-01 17:00", sid=1), session("2026-12-09 19:30", sid=2),
+                session("2026-12-09 20:00", sid=3), session("2026-12-09 20:01", sid=4),
+                session("2027-01-02 17:00", sid=5), session("not a date", sid=6)]
+        self.assertEqual([s["id"] for s in sessions.started(rows, NOW)], [1, 2, 3, 6])
+        self.assertEqual(sessions.started(rows[3:5], NOW), [])
+
+    def test_a_ticked_session_moved_to_a_later_date_is_not_included(self):
+        """Catches: the email, the PDF or the saved update picking up an upcoming session that was
+        ticked before its date was changed. (The window itself isn't needed, so it is a stand-in.)"""
+        rows = [session("2026-12-01 17:00", sid=1), session("2999-01-02 17:00", sid=2)]
+        win = mock.Mock(sid=7, session_vars={n: mock.Mock(get=lambda: True) for n in (1, 2)})
+        win.db.list_meetings.return_value = rows
+        win.offered_sessions = lambda: email_update.UpdateWindow.offered_sessions(win)
+        self.assertEqual([s["id"] for s in email_update.UpdateWindow.chosen_sessions(win)], [1])
+
 
 STUDENT = {"name": "Ana  Maria Example", "preferred_name": "Annie"}
 
@@ -67,11 +86,11 @@ class EmailText(unittest.TestCase):
         """Catches: a slot left as typed ([first name] vs [First name]), the wrong part
         of the name in a slot, or other text in square brackets being changed."""
         rows = [session("2026-12-08 17:00", subject="Subject B"), session("2026-12-01 17:00")]
-        values = email_templates.slot_values(STUDENT, rows, "  My own words.  ", NOW)
+        values = email_templates.slot_values(STUDENT, rows, "  My own words.  ", "Pat", NOW)
         text = email_templates.fill(
-            "[preferred name]/[First name]/[LAST NAME]/[Full name] ([Sessions])\n\n"
+            "[recipients]/[preferred name]/[First name]/[LAST NAME]/[Full name] ([Sessions])\n\n"
             "[My update]\n\n[see attached]", values)
-        self.assertEqual(text, "Annie/Ana/Maria Example/Ana Maria Example "
+        self.assertEqual(text, "Pat/Annie/Ana/Maria Example/Ana Maria Example "
                                "(Dec 1 and Dec 8 (Subject B))\n\nMy own words.\n\n[see attached]")
 
     def test_preferred_name_falls_back_to_the_first_name(self):
@@ -130,6 +149,23 @@ class EmailText(unittest.TestCase):
         self.assertEqual(got.notes, ["Lee's work is already in To, so is left out of CC."])
         both_to = ur.resolve([self.PAT, twin], [ur.TO, ur.TO])
         self.assertEqual(both_to.to_line, "pat@example.com")
+
+    def test_the_greeting_names_one_person_or_uses_the_word(self):
+        """Catches: CC counted, one address under two contacts counted as two people, two people
+        greeted by one name, or "Hi ," when nobody is in To or the one contact has no name."""
+        twin = dict(self.LEE, name="Pat's work", email="PAT@example.com")
+        people = [self.PAT, self.SAM, twin, dict(self.LEE, name=" ")]
+        for choices, expected in (
+                ([ur.TO, ur.NOT_INCLUDED, ur.NOT_INCLUDED, ur.NOT_INCLUDED], "Pat"),
+                ([ur.TO, ur.CC, ur.NOT_INCLUDED, ur.CC], "Pat"),
+                ([ur.TO, ur.TO, ur.NOT_INCLUDED, ur.NOT_INCLUDED], "All"),
+                ([ur.TO, ur.NOT_INCLUDED, ur.TO, ur.NOT_INCLUDED], "Pat"),
+                ([ur.NOT_INCLUDED, ur.CC, ur.NOT_INCLUDED, ur.NOT_INCLUDED], "All"),
+                ([ur.NOT_INCLUDED] * 4, "All"),
+                ([ur.NOT_INCLUDED] * 3 + [ur.TO], "All")):
+            with self.subTest(choices=choices):
+                to = ur.resolve(people, choices).to
+                self.assertEqual(ur.greeting(to, lambda c: greeting_name(c["name"]), "All"), expected)
 
     def test_only_the_primary_parent_starts_in_to(self):
         """Catches: the counselor or other contacts being ticked by default, or a primary
@@ -377,6 +413,32 @@ class Stored(TempFolderCase):
             self.assertEqual(email_templates.load(db), email_templates.DEFAULT_TEMPLATES)
         shown.assert_called_once()
         self.assertEqual(path.read_text(encoding="utf-8"), "{not json")
+
+    def test_the_word_for_several_is_kept_beside_the_templates(self):
+        """Catches: the word lost, an empty box giving "Hi ,", an existing data folder without the
+        word failing, or the word changing the templates file, which older versions must read."""
+        db = self.open_db()
+        db.set_templates([{"name": "Old", "text": "Hi,"}])
+        before = (db.data_dir / "update_templates.json").read_bytes()
+        self.assertEqual(email_templates.load_several_word(db), "Everyone")
+        db.set_several_word(" Família ")
+        again = self.open_db(db.data_dir)
+        self.assertEqual(email_templates.load_several_word(again), "Família")
+        again.set_several_word("  ")
+        self.assertEqual(email_templates.load_several_word(again), "Everyone")
+        self.assertEqual((db.data_dir / "update_templates.json").read_bytes(), before)
+
+    def test_a_damaged_word_file_is_reported(self):
+        """Catches: a damaged file stopping Write update, or being passed over without a word."""
+        db = self.open_db()
+        path = db.data_dir / "update_words.json"
+        for damaged in ("{not json", "[]", '{"several_recipients": 3}'):
+            path.write_text(damaged, encoding="utf-8")
+            with self.subTest(damaged=damaged), \
+                    mock.patch.object(email_templates.messagebox, "showerror") as shown:
+                self.assertEqual(email_templates.load_several_word(db), "Everyone")
+                shown.assert_called_once()
+                self.assertEqual(path.read_text(encoding="utf-8"), damaged)
 
 if __name__ == "__main__":
     unittest.main()

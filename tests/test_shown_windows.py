@@ -12,7 +12,6 @@ from unittest import mock
 
 from student_organizer import app as appm
 from student_organizer import richtext, sessions, todos
-from student_organizer.full_text import FullText
 from student_organizer.datepicker import CalendarPopup
 from student_organizer.email_templates import TemplatesDialog
 from student_organizer.email_update import UpdateWindow
@@ -215,9 +214,9 @@ class ShownWindows(AppCase):
         self.finish(found)
 
     def test_the_notes_tab_with_a_hundred_long_notes_settles_and_shows_every_note_whole(self):
-        """Catches: a freeze (a note's height and the page's width setting each other off), a note
-        cut off at the bottom (no scrolling inside a box), a box too wide for the window, the
-        wheel not moving the page, or the tab taking noticeably long to appear."""
+        """Catches: a freeze (a hundred notes measured one by one took 43 s), a note missing or cut
+        off, text or buttons wider than the page, the page not scrolling to its end, or the tab
+        taking noticeably long to appear. The seconds are left on GitHub, passed or not."""
         import time
         app, found = self.app, []
         sid = self.db.add_student(name="Made-up Notes Student")
@@ -226,23 +225,35 @@ class ShownWindows(AppCase):
         self.add_long_notes(sid, 100)
         started = time.monotonic()
         app._show_tab(app.notes_tab)
-        self.assertTrue(wc.settle(app), f"the Notes tab never settled: {wc.why(app)}")
-        self.assertLess(time.monotonic() - started, 20, "the Notes tab took far too long")
+        settled, shown = wc.settle(app), time.monotonic() - started
+        text, buttons = app.notes_tab.page.text, app.notes_tab.buttons
+        text.tk.call(text, "sync")                  # the heights Tk otherwise works out when idle
+        whole = time.monotonic() - started
+        resizing = time.monotonic()
+        found += wc.sizes_that_never_settle(app, "Notes tab", RESIZE_STEP, RESIZE_STEPS)
+        resizing = (time.monotonic() - resizing) / (2 * RESIZE_STEPS)
+        wc.leave_timing(f"Notes tab, 100 long notes: shown in {shown:.1f} s, all heights known in "
+                        f"{whole:.1f} s, {resizing:.1f} s for each new window size")
+        self.assertTrue(settled, f"the Notes tab never settled: {wc.why(app)}")
+        self.assertLess(whole, 20, "the Notes tab took far too long")
         self.assertEqual(app.tabs.tab(app.notes_tab, "text"), "Notes (100)")
         found += self.check_smallest(app, "Notes tab, smallest")
-        found += wc.sizes_that_never_settle(app, "Notes tab", RESIZE_STEP, RESIZE_STEPS)
-        texts = [w for w in wc.descendants(app.notes_tab) if isinstance(w, FullText)]
-        self.assertEqual(len(texts), 100)
-        for box in texts:
-            needed = int(box.count("1.0", "end", "update", "ypixels") or 0)
-            if box.winfo_height() < needed:
-                found.append(f"a note is {box.winfo_height()} px tall, its text needs {needed}")
-                break
-        page = app.notes_tab.page
-        before = page.canvas.yview()[0]
-        page.canvas.yview_scroll(5, "units")
-        if page.canvas.yview()[0] <= before:
-            found.append("the Notes page does not scroll")
+        self.assertEqual(len(buttons), 100)
+        self.assertEqual(text.get("1.0", "end").count("A bold start, " + LONG_NOTE), 100)
+        if text.xview() != (0.0, 1.0):
+            found.append(f"the notes are wider than the page: {text.xview()}")
+        for where, sid in (("first", list(buttons)[0]), ("last", list(buttons)[-1])):
+            text.see(str(buttons[sid][0]))
+            if not wc.settle(app):
+                found.append(f"Notes tab: never settles at the {where} box; {wc.why(app)}")
+            for button in buttons[sid]:
+                if not button.winfo_ismapped() or button.winfo_x() < 0 or (
+                        button.winfo_x() + button.winfo_width() > text.winfo_width()):
+                    found.append(f"{button.cget('text')} of the {where} box can't be scrolled into view whole")
+        text.tk.call(text, "sync")
+        text.yview_moveto(1)
+        if text.dlineinfo("end-2c") is None:
+            found.append("the Notes page does not scroll to the end of the last note")
         self.finish(found)
 
     def test_moving_a_divider_leaves_the_smallest_size_alone(self):

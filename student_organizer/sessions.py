@@ -48,6 +48,13 @@ def status(session, now: datetime | None = None) -> str:
     return ""
 
 
+def started(rows, now: datetime | None = None) -> list:
+    """The sessions there can be something to say about: all but the upcoming ones (one in progress,
+    or without a readable date, stays). What an update can include and the session panel shows."""
+    now = now or datetime.now()
+    return [s for s in rows if status(s, now) != UPCOMING]
+
+
 def since(sessions, last_update_at: str | None, now: datetime | None = None) -> set[int]:
     """Ids of sessions that took place after the last update was written (all past
     sessions if there was none). Upcoming sessions are never included."""

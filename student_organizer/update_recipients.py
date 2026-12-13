@@ -44,6 +44,12 @@ class Recipients:
         return ADDRESS_SEPARATOR.join(email_of(c) for c in self.cc)
 
 
+def greeting(to, first_name_of, several: str) -> str:
+    """Who "Hi" is said to: the first name of the only person in To, or the tutor's word for
+    ``several`` people (also when there is nobody in To, or no name to use). CC doesn't count."""
+    return (first_name_of(to[0]) if len(to) == 1 else "") or several
+
+
 def resolve(contacts, choices, name_of=lambda c: c["name"]) -> Recipients:
     """The people in To and CC for these contacts and their choices (same order). A contact
     without an email is never included. An address is kept once, in To if it is chosen for

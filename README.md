@@ -26,6 +26,7 @@ students goes in that folder and nowhere else:
     backups/            automatic copy of organizer.db each time the app opens (newest 15 kept)
     updates/<student>/  the notes PDF of every update written (Write update)
     update_templates.json your update email templates
+    update_words.json   your word for several recipients in those emails
     in-use.json         which computer has the app open right now (removed on closing)
 ```
 
@@ -233,7 +234,7 @@ Control-click.
 - **Notes tab** (each student's own tabs, after *Sessions*): your own notes of every session that has some,
   one box per session, newest first, headed with its date, time, subject and title. Each box shows its
   whole text with its formatting (the page scrolls, not the box; the text can be selected and copied).
-  *Go to AI summary* opens that session on the Sessions tab with its summary showing; *Edit session*
+  Under each heading, *Go to AI summary* opens that session on the Sessions tab with its summary showing; *Edit session*
   opens the session form, the one place notes are edited. A line at the top says how many sessions
   have no notes (they get no box). The tab's title counts the boxes, e.g. *Notes (12)*.
 - **Back and Forward** (top left of the main window; Cmd+[ and Cmd+] on a Mac, Alt+Left and Alt+Right on
@@ -243,7 +244,7 @@ Control-click.
   reloading adds no steps; students or sessions you have since deleted are skipped. The buttons only move;
   they never change or save anything.
 - **Write update** (Sessions tab, or **Selected student → Write update…**): tick the sessions to include
-  (those since your last update start ticked), choose for each contact with an email whether they
+  (those since your last update start ticked; upcoming ones are not offered), choose for each contact with an email whether they
   are in **To**, in **CC** or not included (the primary parent starts in To), and write your update in
   your own words. *Write update* then gives you the To addresses and the CC addresses as two
   separate lines (an empty CC is greyed), and the finished email, each with its own *Copy* button for pasting into Outlook, and saves a PDF of the sessions' AI
@@ -255,7 +256,9 @@ Control-click.
   *Next*. The same panel is beside the form when you edit a parent message. The divider can be moved.
   Pick which template to use in the window. Write templates in **All students → Email
   templates…** (or *Email templates…* in the window): add as many as you like, each with a name.
-  Buttons insert the slots that get filled in for each email: `[Preferred name]` (first name if
+  Buttons insert the slots that get filled in for each email: `[Recipients]` (the first name when exactly
+  one person is in To, or title and last name for "Mrs. Lee"; otherwise the *Word for several recipients*
+  set in the same window for all templates, "Everyone" to start with; CC doesn't count), `[Preferred name]` (first name if
   none), `[First name]`, `[Last name]`, `[Full name]`, `[Sessions]` (the dates, each with the session's
   subject, e.g. "Dec 1 (Subject A) and Dec 8 (Subject B)") and `[My update]`. Templates are kept in your data folder, not with the
   program, so they never reach GitHub.

@@ -22,8 +22,7 @@ from .window_fit import add_scroll_area, screen_limit
 ASK_HEIGHT = 200         # what the area asks for, so a window with it can be small
 LINE_PIXELS = 20         # one wheel step
 BESIDE_ROOM = 80         # pixels kept for what sits beside the area (its bar, the window's padding)
-# Things that scroll by themselves keep the wheel while the pointer is over them (unless they
-# say ``page_wheel``: they never scroll, so the wheel moves the page).
+# Things that scroll by themselves keep the wheel while the pointer is over them.
 OWN_WHEEL = ("Text", "Treeview", "Listbox", "TCombobox", "Canvas")
 
 
@@ -43,16 +42,11 @@ def arrange(area: tuple[int, int], need: tuple[int, int], down_bar: int,
 
 class ScrollBody(ttk.Frame):
     """``ask_width`` (optional): the most width to ask for; wider content scrolls sideways. Without
-    it the area asks for all its content's width, as far as the screen allows.
-    ``own_height=True``: the content is always exactly as tall as it asks to be (Tk follows it at
-    once), instead of being given a height here that also fills the room. For a page of parts whose
-    height depends on their width (the Notes tab): given too little height at first, parts at the
-    end would have no place, so no width, and would find their height only a few per pass."""
+    it the area asks for all its content's width, as far as the screen allows."""
 
-    def __init__(self, master, ask_height: int = ASK_HEIGHT, ask_width: int | None = None,
-                 own_height: bool = False):
+    def __init__(self, master, ask_height: int = ASK_HEIGHT, ask_width: int | None = None):
         super().__init__(master)
-        self.ask_height, self.ask_width, self.own_height = ask_height, ask_width, own_height
+        self.ask_height, self.ask_width = ask_height, ask_width
         style = ttk.Style(self)
         self.canvas = tk.Canvas(self, highlightthickness=0, height=ask_height,
                                 yscrollincrement=LINE_PIXELS,
@@ -96,8 +90,7 @@ class ScrollBody(ttk.Frame):
             return
         self._laid_out = asked, width, height, sideways
         self.canvas.configure(width=asked, scrollregion=(0, 0, width, height))
-        # Height 0 is Tk's way to say "the height the content asks for".
-        self.canvas.itemconfigure(self._item, width=width, height=0 if self.own_height else height)
+        self.canvas.itemconfigure(self._item, width=width, height=height)
         if sideways:
             self.side_bar.grid(row=1, column=0, sticky="we")
         else:
@@ -110,8 +103,7 @@ class ScrollBody(ttk.Frame):
         under = self.winfo_containing(event.x_root, event.y_root)
         if under is None or not (under is self.canvas or self._inside(under)):
             return
-        if (under.winfo_class() in OWN_WHEEL and under is not self.canvas
-                and not getattr(under, "page_wheel", False)):    # a text as tall as its text (full_text.py)
+        if under.winfo_class() in OWN_WHEEL and under is not self.canvas:
             return
         self.canvas.yview_scroll(wheel_units(event), "units")
 

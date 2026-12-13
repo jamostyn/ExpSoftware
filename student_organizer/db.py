@@ -22,6 +22,8 @@ PROBLEM_FILES_DIR = "problem_files"
 BACKUPS_DIR = "backups"
 UPDATES_DIR = "updates"                    # <data folder>/updates/<student>/<date> ... .pdf
 TEMPLATES_FILENAME = "update_templates.json"  # the update emails' wordings, kept with the data
+UPDATE_WORDS_FILENAME = "update_words.json"   # the word used in them for several recipients
+SEVERAL_KEY = "several_recipients"
 MAX_BACKUPS = 15
 
 SCHEMA_VERSION = 14
@@ -706,10 +708,32 @@ class Database:
                 for t in data if isinstance(t, dict)]
 
     def set_templates(self, templates: list[dict]) -> None:
-        path = self.data_dir / TEMPLATES_FILENAME
+        self._write_json(TEMPLATES_FILENAME,
+                         [{"name": t["name"], "text": t["text"]} for t in templates])
+
+    def get_several_word(self) -> str:
+        """The tutor's word for several recipients ([Recipients] in a template), '' if none is
+        saved. In a file of its own, so every version reads the templates file. Raises
+        ValueError if the file can't be read, as ``get_templates`` does."""
+        path = self.data_dir / UPDATE_WORDS_FILENAME
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return ""
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"{path.name} can't be read: {exc}") from exc
+        word = data.get(SEVERAL_KEY, "") if isinstance(data, dict) else None
+        if not isinstance(word, str):
+            raise ValueError(f"{path.name} does not hold the word for several recipients")
+        return word.strip()
+
+    def set_several_word(self, word: str) -> None:
+        self._write_json(UPDATE_WORDS_FILENAME, {SEVERAL_KEY: word.strip()})
+
+    def _write_json(self, filename: str, data) -> None:
+        path = self.data_dir / filename
         temp = path.with_suffix(".tmp")         # write whole, then swap: never half a file
-        temp.write_text(json.dumps([{"name": t["name"], "text": t["text"]} for t in templates],
-                                   ensure_ascii=False, indent=2), encoding="utf-8")
+        temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         temp.replace(path)
 
     # -- parent messages --------------------------------------------------

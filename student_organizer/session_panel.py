@@ -15,7 +15,7 @@ from .compat import ui_font
 from .rich_box import RichText
 from .window_fit import MIN_TEXT_COLS, wrap_label
 
-NO_SESSIONS = "No sessions logged yet."
+NO_SESSIONS = "No sessions to read yet."     # none logged, or only upcoming ones
 
 
 class SessionPanel(ttk.Frame):

@@ -11,9 +11,14 @@ here before the release script will run.
   what you have typed is never touched. *Previous* and *Next* step through the sessions. It stays there when you
   edit the finished email, and also beside the form when you edit a parent message. The window opens wider and the
   divider can be moved.
+- Write update no longer offers sessions that haven't started yet, in its list or in the panel beside it.
+- **Greet the people you write to.** Email templates have a new slot, `[Recipients]`: the first name when one person
+  is in To ("Mrs. Lee" stays "Mrs. Lee"), or a word of your choice when there are several. Set the word in the Email
+  templates window; it starts as "Everyone". CC doesn't count. Your saved templates are not changed: put the slot in
+  where you want it.
 - **New Notes tab** for each student (after *Sessions*): your own notes of every session, one box each, newest
-  first, with the date, time, subject and title. Whole notes are shown (the page scrolls). *Go to AI summary*
-  opens that session with its summary showing; *Edit session* opens the session form. Sessions without notes
+  first, with the date, time, subject and title. Whole notes are shown (the page scrolls, and is quick with many
+  long notes). Under each heading, *Go to AI summary* opens that session with its summary showing; *Edit session* opens the session form. Sessions without notes
   are left out, and a line says how many.
 - **Back and Forward** buttons at the top left (Cmd+[ and Cmd+] on a Mac, Alt+Left and Alt+Right on Windows) retrace
   where you were: the page, the student, their tab, and a session you jumped to. Opening a to-do counts as a step.

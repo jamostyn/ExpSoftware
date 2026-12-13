@@ -1140,7 +1140,7 @@ class App(tk.Tk):
         if mid is None:
             return
         fields, _ = self._message_fields()
-        rows = self.db.list_meetings(self.student_id)
+        rows = sessions.started(self.db.list_meetings(self.student_id))     # as in Write update
         dlg = FormDialog(self, "Edit parent message", fields,
                          initial=dict(self.db.get_message(mid)), validate=_validate_message,
                          # an update is written from the sessions: any of them can be read beside it

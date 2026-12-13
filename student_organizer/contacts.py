@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from .contact_roles import (COUNSELOR_RELATIONSHIP, PARENT, ROLE_COUNSELOR, ROLE_PRIMARY,
                             reachable)
-from .db import Database
+from .db import Database, collapse
 from .phone_format import display as show_phone
 
 SELF = "Student themself"
@@ -38,6 +38,42 @@ def validate_contact(v: dict) -> dict:
 def contact_name(contact, student_name: str = "") -> str:
     """The contact's name; the student's own when the contact is the student."""
     return contact["name"] or (student_name if contact["relationship"] == SELF else "")
+
+
+# Words of a name that are not the first or last name (compared without dots and capitals).
+TITLES = {"mr", "mrs", "ms", "miss", "mx", "dr", "prof", "professor", "rev", "sir", "madam"}
+AFTER_NAME = {"jr", "sr", "ii", "iii", "iv", "phd", "md", "edd", "esq"}
+# Small words that belong to the last name after them ("Mrs. de la Cruz").
+LAST_NAME_STARTS = {"de", "del", "della", "la", "le", "da", "di", "dos", "van", "von", "der",
+                    "den", "bin", "al", "el", "st", "san"}
+
+
+def greeting_name(name: str | None) -> str:
+    """What to call someone after "Hi": the first name ("Maria Lopez" -> "Maria"), or the title
+    and last name when the name starts with a title ("Dr. Ana Ruiz" -> "Dr. Ruiz"). Two people in
+    one name ("Mr. and Mrs. Lee") keep it whole. '' when there is no name to use."""
+    def plain(word):
+        return word.replace(".", "").lower()
+    if "@" in (name or ""):                     # an email address typed as the name
+        return ""
+    before, _, after = collapse(name).partition(",")
+    words = before.split()
+    later = [w for w in after.replace(",", " ").split() if plain(w) not in AFTER_NAME]
+    if later:                                   # "Lopez, Maria"
+        words = later + words
+    while words and plain(words[-1]) in AFTER_NAME:
+        words.pop()
+    if any(plain(w) in ("and", "&") for w in words):
+        return " ".join(words)
+    title = words[0] if words and plain(words[0]) in TITLES else ""
+    while words and plain(words[0]) in TITLES:
+        words.pop(0)
+    if not words or not title:
+        return words[0] if words else ""
+    start = len(words) - 1
+    while start > 0 and plain(words[start - 1]) in LAST_NAME_STARTS:
+        start -= 1
+    return " ".join([title, *words[start:]])
 
 
 def describe_contact(contact, student_name: str = "") -> str:

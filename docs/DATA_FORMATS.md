@@ -19,9 +19,10 @@ constants at the top of `student_organizer/db.py`.
 | `in-use.json` | While the app has the folder open: `computer` (network name), `since` (UTC, ISO 8601), `token`. Removed on closing, unless another computer has replaced it. A note from another computer makes the app ask before opening. | `in_use.NOTE` |
 | `updates/<student name>/YYYY-MM-DD update.pdf` (the name with spaces collapsed; a folder already made for the same name with extra spaces keeps being used) | The notes PDF of each update written (`(2)`, `(3)`… for more than one a day). Characters not allowed in folder names become `_` (`Database.updates_folder`) | `UPDATES_DIR` |
 | `update_templates.json` | The update email templates, UTF-8 JSON: `[{"name": ..., "text": ...}, ...]` in the tutor's order. Slots in the text are written `[Slot name]` (any capitals; list in `email_templates.SLOTS`). Missing means `email_templates.DEFAULT_TEMPLATES`; unreadable is reported and left alone. Written whole to a `.tmp` file, then swapped in | `TEMPLATES_FILENAME` |
+| `update_words.json` | UTF-8 JSON: `{"several_recipients": "Everyone"}`, what `[Recipients]` becomes unless exactly one person with a usable name is in To. Missing or empty means `email_templates.EVERYONE`; damaged is reported and left alone until the Email templates window is saved. A file of its own so `update_templates.json` keeps its format: older versions read and save the templates as before, ignore this file, and leave `[Recipients]` in an email as typed. Written like the templates | `UPDATE_WORDS_FILENAME`, `SEVERAL_KEY` |
 | `backups/organizer-YYYYMMDD-HHMMSS.db` | Copy of the database made each time an existing database is opened, before any upgrade. Newest 15 kept. | `BACKUPS_DIR`, `MAX_BACKUPS` |
 
-`.gitignore` blocks `*.db`, `problem_files/`, `backups/`, `updates/` and the template so student data
+`.gitignore` blocks `*.db`, `problem_files/`, `backups/`, `updates/`, the templates and their word for several recipients so student data
 cannot be committed by accident (guarded by a test).
 
 ## Settings file

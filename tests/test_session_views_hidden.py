@@ -8,9 +8,9 @@ from tkinter import ttk
 from unittest import mock
 
 from student_organizer import app as appm
-from student_organizer import richtext, todos
-from student_organizer.email_update import UpdateWindow
-from student_organizer.session_panel import SessionPanel
+from student_organizer import email_update, richtext, todos
+from student_organizer.email_update import NOTHING_TO_INCLUDE, UpdateWindow
+from student_organizer.session_panel import NO_SESSIONS, SessionPanel
 from student_organizer.widgets import FormDialog
 from tests.app_case import AppCase
 
@@ -80,6 +80,30 @@ class SessionViews(AppCase):
         self.assertEqual(win.email_box.get(), "made-up email text, edited")
         self.assertEqual(win.panel.shown, self.bare)
 
+    def test_upcoming_sessions_are_in_neither_the_list_nor_the_panel(self):
+        """Catches: an upcoming session offered or counted ("Session 3 of 4"), or Write update not
+        opening, or saying nothing, for a student who has only upcoming sessions."""
+        coming = self.db.add_meeting(self.sid, meeting_at="2999-01-02 16:30", title="Coming")
+        self.addCleanup(self.db.delete_meeting, coming)
+        win = UpdateWindow(self.app, self.db, self.sid)
+        self.addCleanup(win.destroy)
+        self.assertEqual(set(win.session_vars), {self.first, self.bare, self.noted})
+        self.assertEqual(win.panel.where.cget("text"), "Session 3 of 3")
+        new = self.db.add_student(name="Made-up Newcomer")
+        self.addCleanup(self.db.delete_student, new)
+        self.db.add_meeting(new, meeting_at="2999-01-03 16:30", title="Coming too")
+        empty = UpdateWindow(self.app, self.db, new)
+        self.addCleanup(empty.destroy)
+        self.assertEqual(empty.session_vars, {})
+        texts = [w.cget("text") for w in everything_in(empty) if isinstance(w, ttk.Label)]
+        self.assertIn(NOTHING_TO_INCLUDE, texts)
+        self.assertIn(NO_SESSIONS, texts)
+        empty.update_box.set("Words")
+        with mock.patch.object(email_update.messagebox, "showwarning") as warn:
+            empty.write()
+        self.assertEqual(warn.call_args.args[1], NOTHING_TO_INCLUDE)
+        self.assertEqual(self.db.list_updates(new), [])
+
     def test_the_panel_steps_in_date_order_and_stops_at_the_ends(self):
         """Catches: Previous / Next going the wrong way, wrapping round, or staying lit at an end."""
         rows = self.db.list_meetings(self.sid)
@@ -109,25 +133,29 @@ class SessionViews(AppCase):
             seen[0].destroy()
 
     # -- the Notes tab -------------------------------------------------------------------
-    def boxes(self):
-        return [w for w in self.app.notes_tab.page.inner.winfo_children() if isinstance(w, ttk.Frame)]
-
     def test_the_notes_tab_shows_each_session_with_notes_and_says_how_many_are_left_out(self):
         """Catches: sessions without notes taking a box, the wrong order, a heading without its
         date, subject and title, lost formatting, a box that can be typed in, or a wrong count."""
         app = self.app
         app.notes_tab.shown()
         self.assertEqual(app.tabs.tab(app.notes_tab, "text"), "Notes (1)")
-        [box] = self.boxes()
-        heading, text, buttons = box.winfo_children()
-        self.assertEqual(heading.cget("text"), "Fri 20 Nov 2026, 4:30 PM — Subject A — Geometry")
-        self.assertEqual(text.get("1.0", "end-1c"), "bold note and plain")
-        self.assertTrue(text.tag_ranges("font:::b"))
+        text = app.notes_tab.page.text
+        self.assertEqual(text.get("1.0", "end").split("\n")[:5],
+                         ["2 sessions without notes are not shown.", "",
+                          "Fri 20 Nov 2026, 4:30 PM — Subject A — Geometry", "", "bold note and plain"])
+        self.assertEqual([str(i) for i in text.tag_ranges("font:::b")], ["5.0", "5.9"])
         self.assertEqual(str(text.cget("state")), "disabled")
-        self.assertEqual([b.cget("text") for b in buttons.winfo_children()],
+        self.assertEqual(list(app.notes_tab.buttons), [self.noted])
+        self.assertEqual([b.cget("text") for b in app.notes_tab.buttons[self.noted]],
                          ["Go to AI summary", "Edit session"])
-        line = [w for w in app.notes_tab.page.inner.winfo_children() if isinstance(w, ttk.Label)]
-        self.assertEqual([w.cget("text") for w in line], ["2 sessions without notes are not shown."])
+        self.assertIn("notes buttons", text.tag_names(str(app.notes_tab.buttons[self.noted][0])))
+        # Made again (a note changed): no buttons of the old page are left behind.
+        self.db.update_meeting(self.noted, notes="changed", notes_rich="")
+        app.notes_tab._stale = True
+        app.notes_tab.reload()
+        app.notes_tab.shown()
+        self.assertEqual(text.get("5.0", "5.end"), "changed")
+        self.assertEqual(len(text.winfo_children()), 2)
 
     def test_go_to_ai_summary_opens_that_session_and_back_returns_to_the_notes(self):
         """Catches: the button not selecting the session or not showing the Sessions tab, a
@@ -135,8 +163,7 @@ class SessionViews(AppCase):
         app = self.app
         app._show_tab(app.notes_tab)
         app.notes_tab.shown()
-        [box] = self.boxes()
-        box.winfo_children()[2].winfo_children()[0].invoke()
+        app.notes_tab.buttons[self.noted][0].invoke()
         self.assertEqual(app.tabs.select(), str(app.sessions_tab))
         self.assertEqual(app.meetings.selected_id(), self.noted)
         self.assertEqual(app._here().session_id, self.noted)

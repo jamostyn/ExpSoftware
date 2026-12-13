@@ -40,6 +40,18 @@ class Wording(unittest.TestCase):
         self.assertEqual(describe(contact(relationship=SELF, phone="1"), "Ana"),
                          f"Ana ({SELF})  ·  1")
 
+    def test_what_someone_is_called_after_hi(self):
+        """Catches: "Hi Mrs." or "Hi Dr." for a name with a title, half of a last name of
+        several words, or an email address or a bare title used as a name."""
+        for name, expected in (
+                ("Maria Lopez", "Maria"), ("  Maria ", "Maria"), ("Lopez, Maria", "Maria"),
+                ("Mrs. Lee", "Mrs. Lee"), ("Dr. Ana Ruiz", "Dr. Ruiz"), ("ms Ana Ruiz", "ms Ruiz"),
+                ("Dr. Ana Ruiz, PhD", "Dr. Ruiz"), ("Mrs. Ana de la Cruz", "Mrs. de la Cruz"),
+                ("Mr. and Mrs. Lee", "Mr. and Mrs. Lee"), ("Mrs.", ""), ("", ""), (None, ""),
+                ("pat@example.com", "")):
+            with self.subTest(name=name):
+                self.assertEqual(contacts.greeting_name(name), expected)
+
     def test_no_contacts_means_no_suggestions(self):
         """Catches: logging a message crashing for a student without contacts."""
         self.assertEqual(contacts.recipients([], "Ana"), [])
