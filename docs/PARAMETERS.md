@@ -25,7 +25,7 @@ it has not been guessed.
 | Time zone check | every minute | `app.CLOCK_MS` | The student's clock shows minutes |
 | Where updates come from | `main` on the clone's `origin` | `updates.BRANCH` | Finished, tested work only |
 | Release files | `StudentOrganizer-mac-arm64.zip`, `StudentOrganizer-windows-x64.exe`, each with `<name>.sha256` | `release_update.MAC_ASSET`, `WINDOWS_ASSET`, `build_mac.sh`, `build_exe.ps1`, `.github/workflows/release.yml` | Names the app looks for in a release. **Four copies**; a test checks they agree |
-| Public repo the app updates from | `jamostyn/PublicTutoringSoftware` | `release_update.REPO` | Where releases are published |
+| Public repo the app updates from | `jamostyn/ExpSoftware` | `release_update.REPO` | Where releases are published |
 | Automatic update check | at most once a day, at start-up | `release_update.CHECK_EVERY_S` | GitHub allows 60 anonymous requests an hour; once a day is plenty. The button always checks |
 | Update server wait | 20 seconds per request | `release_update.TIMEOUT_S` | A slow connection; after that, a plain message |
 | Largest download accepted | 400 MB | `release_update.MAX_BYTES` | Far above a real build (about 12 MB); stops a runaway download |
@@ -46,8 +46,12 @@ it has not been guessed.
 | List indent | 18 pt per level, wrapped lines 10 pt further | `rich_box.INDENT_PT`, `HANGING_PT` | Wrapped lines of a bullet line up after the bullet |
 | Clipboard read time limit (Mac) | 3 seconds | `compat.CLIPBOARD_TIMEOUT_S` | Reading runs a small macOS helper; if it hangs, paste falls back to plain text |
 
-## Test-only switches
+## Test-only settings
 
-None. Every test runs with the window hidden, so there is nothing to turn on
+| Setting | Value | Where | Why |
+|---|---|---|---|
+| Stuck-test limit | 120 seconds for each test | `tests/__init__.py` (`STUCK_AFTER_S`) | Stops a hung test and prints where. Per test, not per run: the whole run takes 40 to 105 seconds on GitHub's Windows machines, and slow ones went over 120. GitHub's own limit caps the run |
+
+No switches: every test runs with the window hidden, so there is nothing to turn on
 or off. The tests redirect the settings folder to a throwaway location in
 `tests/__init__.py`.

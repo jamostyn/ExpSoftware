@@ -131,6 +131,7 @@ while a form is open.
 | File | Job |
 |---|---|
 | `tools/make_icon.py`, `tools/update_timezones.py` | Generate the icons and the bundled zone rules |
+| `tools/failed_tests.py` | Run by both GitHub workflows when tests fail: turns the log into error notes readable without signing in, starting with what stopped Python (time limit or crash) and every thread's stack |
 
 ## Known untidy spots (seen, not changed)
 

@@ -41,11 +41,10 @@ jobs:
       - name: Tests
         shell: bash
         run: python -X faulthandler -m unittest discover -s tests -t . -v 2>&1 | tee tests.log
-      # Read back later without signing in (tools/ci_status.py): one annotation per failing test.
+      # Read back later without signing in: what stopped the run, then one annotation per failing test.
       - name: Name the failing tests
         if: failure()
-        shell: bash
-        run: grep -E '^(FAIL|ERROR):|Fatal Python error|File ".*tests' tests.log | head -20 | sed 's/^/::error title=Failing test::/' || true
+        run: python tools/failed_tests.py tests.log
       - name: List the tests that only run on a Mac
         if: always()
         shell: bash
