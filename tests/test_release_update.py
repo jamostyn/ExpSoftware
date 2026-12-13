@@ -151,6 +151,15 @@ class NamesAgree(unittest.TestCase):
         self.assertIn(ru.REPO, read("README.md"))
         self.assertIsNotNone(re.fullmatch(r"[\w.-]+/[\w.-]+", ru.REPO))
 
+    def test_only_one_job_creates_the_draft_release(self):
+        """Catches: each build job running `gh release create --draft` (a draft doesn't lock its
+        tag, so both succeed and every release got two drafts)."""
+        workflow = (PROJECT_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        self.assertEqual(workflow.count("gh release create"), 1)
+        self.assertLess(workflow.index("gh release create"), workflow.index("  build:"))
+        self.assertIn("needs: draft", workflow)
+        self.assertIn("--clobber", workflow)
+
 
 if __name__ == "__main__":
     unittest.main()

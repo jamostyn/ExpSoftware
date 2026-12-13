@@ -58,7 +58,7 @@ them. If the new version can't start on that computer, the old one is put back.
 **Set up a Mac** (Python with Tkinter needed, see below). In Terminal:
 
 ```
-git clone https://github.com/jamostyn/PublicTutoringSoftware.git "$HOME/Student Organizer"
+git clone https://github.com/jamostyn/ExpSoftware.git "$HOME/Student Organizer"
 ```
 
 Then double-click `Student Organizer.command` in the new `Student Organizer` folder in your home
@@ -68,7 +68,7 @@ folder.
 [git-scm.com](https://git-scm.com/download/win), open a new PowerShell window, and run:
 
 ```
-git clone https://github.com/jamostyn/PublicTutoringSoftware.git "$HOME\Student Organizer"
+git clone https://github.com/jamostyn/ExpSoftware.git "$HOME\Student Organizer"
 powershell -ExecutionPolicy Bypass -File "$HOME\Student Organizer\install_shortcuts.ps1"
 ```
 
@@ -86,7 +86,7 @@ Packaged apps update themselves too, from published releases (see "Install the a
 
 ## Install the app (no Python needed)
 
-Each release on <https://github.com/jamostyn/PublicTutoringSoftware/releases> has two downloads:
+Each release on <https://github.com/jamostyn/ExpSoftware/releases> has two downloads:
 
 - **Mac (Apple chip, M1 or newer):** `StudentOrganizer-mac-arm64.zip`. Open the zip, drag
   **Student Organizer** into **Applications**, and open it from there. Intel Macs are not supported.

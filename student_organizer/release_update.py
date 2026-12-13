@@ -26,7 +26,7 @@ from .compat import IS_MAC, IS_WIN
 from .config import state_path
 from .updates import UpdateError
 
-REPO = "jamostyn/PublicTutoringSoftware"
+REPO = "jamostyn/ExpSoftware"
 API_LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
 # The files a release carries, per system. The build scripts and release.yml use the same names
 # (tests/test_release_update.py checks they agree). Each also has "<name>.sha256".

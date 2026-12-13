@@ -2,7 +2,7 @@ name: Release
 
 # Runs only in the public repository, when a version tag (v0.2.0, ...) is pushed. On a Mac with an
 # Apple chip and on Windows: install the pinned tools, run the whole test suite, build the app, run
-# the built app's own --self-test, work out its SHA-256, and attach both to a DRAFT GitHub Release.
+# the built app's own --self-test, work out its SHA-256, and attach both to a DRAFT GitHub Release (made once, by the `draft` job).
 # Any failing step stops that platform. The draft is published by hand once both are green; users'
 # apps only see a release after that. Nothing is signed (that costs money).
 on:
@@ -13,7 +13,29 @@ permissions:
   contents: write   # create the draft release and attach files; nothing else
 
 jobs:
+  # One job makes the draft, so the two builds can't make one each (a draft does not lock its tag).
+  # A re-run finds the existing draft or release for the tag and reuses it.
+  draft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Get the source
+        uses: actions/checkout@v4
+      - name: Create the draft release, or reuse the one that exists
+        shell: bash
+        run: |
+          awk -v v="${TAG#v}" '/^## \[/{p = index($0, "[" v "]") > 0; next} p' CHANGELOG.md > notes.md
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "A release for $TAG already exists; reusing it."
+          else
+            gh release create "$TAG" --draft --title "Student Organizer ${TAG#v}" --notes-file notes.md
+          fi
+
   build:
+    needs: draft
     strategy:
       fail-fast: false   # one system failing should not hide the other's result
       matrix:
@@ -67,8 +89,4 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = "macOS" ]; then asset="StudentOrganizer-mac-arm64.zip"; else asset="StudentOrganizer-windows-x64.exe"; fi
           cat "dist/$asset.sha256"
-          awk -v v="${TAG#v}" '/^## \[/{p = index($0, "[" v "]") > 0; next} p' CHANGELOG.md > notes.md
-          # The other platform's job may have created the draft a moment ago.
-          gh release create "$TAG" --draft --title "Student Organizer ${TAG#v}" --notes-file notes.md \
-            || gh release view "$TAG" > /dev/null
           gh release upload "$TAG" "dist/$asset" "dist/$asset.sha256" --clobber
