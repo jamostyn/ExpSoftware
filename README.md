@@ -1,4 +1,4 @@
-# Student Organizer
+# ExpSoftware
 
 A desktop app for Windows and macOS for keeping track of tutoring clients:
 
@@ -32,7 +32,8 @@ students goes in that folder and nowhere else:
 The program folder (this one) never holds student data. The only other thing the app writes is
 a small `settings.json` that remembers the data folder's path. It lives in
 `%APPDATA%\StudentOrganizer` on Windows and `~/Library/Application Support/StudentOrganizer`
-on a Mac.
+on a Mac. The folder keeps the app's old name on purpose: that is how an app renamed to ExpSoftware
+still finds your data. Don't rename it.
 To switch folders, open **Settings** (**File → Settings…**, or **Settings…** in the app menu / Cmd+, on a
 Mac) and click **Change…**. **File → Change data folder…** does the same. If you pick a folder that already has an
 `organizer.db`, the app opens it.
@@ -58,18 +59,18 @@ them. If the new version can't start on that computer, the old one is put back.
 **Set up a Mac** (Python with Tkinter needed, see below). In Terminal:
 
 ```
-git clone https://github.com/jamostyn/ExpSoftware.git "$HOME/Student Organizer"
+git clone https://github.com/jamostyn/ExpSoftware.git "$HOME/ExpSoftware"
 ```
 
-Then double-click `Student Organizer.command` in the new `Student Organizer` folder in your home
+Then double-click `ExpSoftware.command` in the new `ExpSoftware` folder in your home
 folder.
 
 **Set up a PC.** Install Python from [python.org](https://www.python.org/downloads/) and Git from
 [git-scm.com](https://git-scm.com/download/win), open a new PowerShell window, and run:
 
 ```
-git clone https://github.com/jamostyn/ExpSoftware.git "$HOME\Student Organizer"
-powershell -ExecutionPolicy Bypass -File "$HOME\Student Organizer\install_shortcuts.ps1"
+git clone https://github.com/jamostyn/ExpSoftware.git "$HOME\ExpSoftware"
+powershell -ExecutionPolicy Bypass -File "$HOME\ExpSoftware\install_shortcuts.ps1"
 ```
 
 Git asks you to sign in to GitHub the first time and remembers it. Being signed in on the GitHub
@@ -86,15 +87,16 @@ Packaged apps update themselves too, from published releases (see "Install the a
 
 ## Install the app (no Python needed)
 
-Each release on <https://github.com/jamostyn/ExpSoftware/releases> has two downloads:
+Each release on <https://github.com/jamostyn/ExpSoftware/releases> has two downloads (each also appears under its old name, `StudentOrganizer-...`, the same
+file, because copies of the app from before the rename look for that name):
 
-- **Mac (Apple chip, M1 or newer):** `StudentOrganizer-mac-arm64.zip`. Open the zip, drag
-  **Student Organizer** into **Applications**, and open it from there. Intel Macs are not supported.
+- **Mac (Apple chip, M1 or newer):** `ExpSoftware-mac-arm64.zip`. Open the zip, drag
+  **ExpSoftware** into **Applications**, and open it from there. Intel Macs are not supported.
   **The first time**, macOS says it can't check the app, because it isn't signed (signing costs money).
   Right-click the app, choose **Open**, then **Open** again. After that it opens normally.
   If it still refuses: System Settings > Privacy & Security > scroll down > **Open Anyway**.
-- **Windows:** `StudentOrganizer-windows-x64.exe`. Save it somewhere you keep (for example
-  `Documents\Student Organizer`) and double-click it. Windows SmartScreen may say "unknown publisher"
+- **Windows:** `ExpSoftware-windows-x64.exe`. Save it somewhere you keep (for example
+  `Documents\ExpSoftware`) and double-click it. Windows SmartScreen may say "unknown publisher"
   (also because it isn't signed): click **More info**, then **Run anyway**.
 
 **How updates work.** When the app opens it looks (at most once a day) at the newest release on
@@ -105,12 +107,15 @@ added to its name, and put back if the new one doesn't work (the app then tells 
 updates** (bottom right, or Help) checks right away. With no internet it says so and carries on.
 Your data lives in the data folder you chose and is never touched by an update. The app must sit
 somewhere you can change (on a Mac: Applications, and opened from there, not from Downloads).
+An app installed before the rename keeps its file name when it updates (a Mac's stays
+`Student Organizer.app`, a Windows one keeps whatever name you gave the file), and shows ExpSoftware
+inside. To get the new file name, download the new release and replace the old copy by hand.
 
 ## Running it on Windows
 
 Needs Python 3.10 or newer from [python.org](https://www.python.org/downloads/).
 
-**Quickest:** double-click `Student Organizer.pyw`.
+**Quickest:** double-click `ExpSoftware.pyw`.
 
 **Like a normal app (Start menu + Desktop icon):** right-click `install_shortcuts.ps1` →
 *Run with PowerShell*, or run:
@@ -119,7 +124,7 @@ Needs Python 3.10 or newer from [python.org](https://www.python.org/downloads/).
 powershell -ExecutionPolicy Bypass -File install_shortcuts.ps1
 ```
 
-After that, search "Student Organizer" in the Start menu. You can right-click the result to pin it to
+After that, search "ExpSoftware" in the Start menu (a shortcut made under the old name is replaced). You can right-click the result to pin it to
 the taskbar.
 
 **Build the standalone .exe yourself** (the releases above are built the same way by GitHub; installs PyInstaller into `.venv-build`):
@@ -128,7 +133,7 @@ the taskbar.
 powershell -ExecutionPolicy Bypass -File build_exe.ps1
 ```
 
-This builds the single file `dist\StudentOrganizer.exe`, checks it starts, and points the shortcuts at it.
+This builds the single file `dist\ExpSoftware.exe`, checks it starts, and points the shortcuts at it.
 
 ## Running it on a Mac
 
@@ -144,16 +149,17 @@ python3 run.py
 ```
 
 **Double-click from Finder:** make the launcher runnable once, then double-click
-`Student Organizer.command`:
+`ExpSoftware.command` (a file called `Student Organizer.command` is kept next to it, only to pass
+on to it for old aliases):
 
 ```
-chmod +x "Student Organizer.command"
+chmod +x "ExpSoftware.command"
 ```
 
 The Terminal window that appears closes by itself after a few seconds, once the app is running.
 If the app can't start, the window stays open and shows why.
 
-**Like a normal Mac app:** build `Student Organizer.app`, then drag it from `dist` into
+**Like a normal Mac app:** build `ExpSoftware.app`, then drag it from `dist` into
 Applications:
 
 ```
@@ -277,11 +283,12 @@ Nothing else needs to change.
 
 ```
 run.py                      start the app on any system (python run.py)
-Student Organizer.pyw       Windows launcher (no console window)
-Student Organizer.command   Mac launcher (double-click in Finder)
+ExpSoftware.pyw             Windows launcher (no console window)
+ExpSoftware.command         Mac launcher (double-click in Finder)
+Student Organizer.pyw/.command   old launcher names, kept only to pass on to the two above
 install_shortcuts.ps1       Windows: Start menu + Desktop shortcuts
 build_exe.ps1               Windows: builds the standalone .exe (and the release files)
-build_mac.sh                Mac: builds Student Organizer.app (and the release zip)
+build_mac.sh                Mac: builds ExpSoftware.app (and the release zips)
 requirements-build.txt      the pinned build tools
 CHANGELOG.md                what changed in each release (shown in the app as What's new)
 assets/                     app.ico (Windows), app.icns + app.png (Mac)

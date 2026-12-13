@@ -100,13 +100,14 @@ Guard: `test_tab_order`.
 
 | Name | Places |
 |---|---|
-| `StudentOrganizer` (Windows exe) | `build_exe.ps1`, `install_shortcuts.ps1` |
-| `Student Organizer` (Mac app) | `build_mac.sh`, `README.md` |
-| `StudentOrganizer` (settings folder) | `config.APP_NAME`, `README.md`, `docs/DATA_FORMATS.md`. Renaming it makes the app forget the data folder. |
+| What people see: `config.DISPLAY_NAME` ("ExpSoftware") | `app.APP_TITLE`, `release_install` messages; the build scripts, `install_shortcuts.ps1`, the launchers and `README.md` spell it out |
+| `ExpSoftware` (Windows exe, Mac app) | `build_exe.ps1`, `build_mac.sh`, `install_shortcuts.ps1`, `release.yml` |
+| `StudentOrganizer` (settings folder) | `config.APP_NAME`, `README.md`, `docs/DATA_FORMATS.md`. **Internal id, never rename**: it makes the app forget the data folder. Same for the log folder `~/Library/Logs/StudentOrganizer`, the Windows app id `StudentOrganizer.App` (`compat`) and the Mac bundle id `local.studentorganizer.app` (`build_mac.sh`): see KNOWLEDGE. Guard: `test_internal_ids_keep_their_old_text` |
+| The old launcher names `Student Organizer.command` / `.pyw` | Forwarders to the `ExpSoftware.*` launchers; never delete while checkouts with old shortcuts exist. Guard: `test_old_launcher_names_still_start_the_app` |
 | `assets/` and icon file names | `compat.set_window_icon`, `compat.resource_path("assets")`, both build scripts, `tools/make_icon.py` |
-| Start file `run.py` | `updates.start_again`, both build scripts, `Student Organizer.command` |
+| Start file `run.py` | `updates.start_again`, both build scripts, `ExpSoftware.command` |
 
-| Release file names (`StudentOrganizer-mac-arm64.zip`, `...-windows-x64.exe`, `.sha256`) | `release_update.py`, `build_mac.sh`, `build_exe.ps1`, `.github/workflows/release.yml`, `README.md` |
+| Release file names (`ExpSoftware-mac-arm64.zip`, `...-windows-x64.exe`, `.sha256`) and their copies under the old names (`StudentOrganizer-...`, which 0.2.2 and 0.3.0 look for and can't be changed) | `release_update.py`, `build_mac.sh`, `build_exe.ps1`, `.github/workflows/release.yml`, `README.md` |
 
 Guard: `tests/test_agreements.py::LaunchersAndBuilds`, `tests/test_release_update.py::NamesAgree`.
 

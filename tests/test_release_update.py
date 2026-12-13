@@ -146,10 +146,19 @@ class NamesAgree(unittest.TestCase):
         self.assertIn(ru.MAC_ASSET, read("build_mac.sh"))
         self.assertIn(ru.WINDOWS_ASSET, read("build_exe.ps1"))
         workflow = read(".github/workflows/release.yml")
-        for name in (ru.MAC_ASSET, ru.WINDOWS_ASSET):
+        for name in (ru.MAC_ASSET, ru.WINDOWS_ASSET, ru.LEGACY_MAC_ASSET, ru.LEGACY_WINDOWS_ASSET):
             self.assertIn(name, workflow)
+        self.assertIn(ru.LEGACY_MAC_ASSET, read("build_mac.sh"))
+        self.assertIn(ru.LEGACY_WINDOWS_ASSET, read("build_exe.ps1"))
         self.assertIn(ru.REPO, read("README.md"))
         self.assertIsNotNone(re.fullmatch(r"[\w.-]+/[\w.-]+", ru.REPO))
+
+    def test_the_old_file_names_stay_exactly_what_frozen_0_2_2_and_0_3_0_look_for(self):
+        """Catches: the old names being "tidied" away. Installed copies of 0.2.2 and 0.3.0 can't be
+        changed and look for exactly these two names (and "<name>.sha256"); without them they
+        find "no file for this computer" and never update."""
+        self.assertEqual((ru.LEGACY_MAC_ASSET, ru.LEGACY_WINDOWS_ASSET),
+                         ("StudentOrganizer-mac-arm64.zip", "StudentOrganizer-windows-x64.exe"))
 
     def test_only_one_job_creates_the_draft_release(self):
         """Catches: each build job running `gh release create --draft` (a draft doesn't lock its

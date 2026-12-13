@@ -16,7 +16,7 @@ import subprocess
 from pathlib import Path
 
 from . import compat
-from .config import state_path
+from .config import DISPLAY_NAME, state_path
 from .updates import UpdateError
 
 BACKUP_SUFFIX = ".previous"
@@ -32,10 +32,10 @@ def staging_folder() -> Path:
 def check_can_replace(target: Path) -> None:
     """UpdateError, with what to do about it, when the app can't be swapped where it is."""
     if "AppTranslocation" in str(target):   # a Mac runs a just-downloaded app from a read-only copy
-        raise UpdateError("Drag Student Organizer from Downloads into Applications, open it "
+        raise UpdateError(f"Drag {DISPLAY_NAME} from Downloads into Applications, open it "
                           "from there, then try again.")
     if not os.access(target.parent, os.W_OK):
-        raise UpdateError("Student Organizer is in a place this account can't change "
+        raise UpdateError(f"{DISPLAY_NAME} is in a place this account can't change "
                           f"({target.parent}). Move it to Applications (Mac) or a folder you "
                           "own (Windows), open it from there, then try again.")
 
@@ -160,7 +160,7 @@ def helper_main(argv: list[str], relaunch=compat.launch_app, wait=compat.wait_fo
     if not wait(int(args["--wait-pid"]), QUIT_TIMEOUT_S):
         # The old app is still open (a form was waiting?): swapping under it could lose work.
         write_note(note, status="failed", version=details.get("version", "?"),
-                   reason="Student Organizer was still open. Nothing was changed.")
+                   reason=f"{DISPLAY_NAME} was still open. Nothing was changed.")
         return 1
     try:
         reason = swap(target, staged, self_test)

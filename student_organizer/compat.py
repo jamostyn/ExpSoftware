@@ -61,8 +61,21 @@ def app_location() -> Path | None:
 
 
 def app_executable(app: Path) -> Path:
-    """The program inside an app as ``app_location()`` returns it."""
-    return app / "Contents" / "MacOS" / app.stem if IS_MAC else app
+    """The program inside an app as ``app_location()`` returns it. On a Mac that is the one the
+    bundle's Info.plist names, falling back to the bundle's own name: an app updated from 0.3.0 or
+    older is still called "Student Organizer.app" but holds a program called ExpSoftware."""
+    if not IS_MAC:
+        return app
+    folder = app / "Contents" / "MacOS"
+    try:
+        import plistlib
+        with open(app / "Contents" / "Info.plist", "rb") as handle:
+            name = plistlib.load(handle)["CFBundleExecutable"]
+        if isinstance(name, str) and name and "/" not in name and (folder / name).exists():
+            return folder / name
+    except (OSError, ValueError, KeyError):  # plistlib.InvalidFileException is a ValueError
+        pass
+    return folder / app.stem
 
 
 def launch_app(app: Path) -> None:
@@ -182,6 +195,8 @@ def enable_dpi_awareness() -> None:
     try:
         import ctypes
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        # An internal id, not shown anywhere. Keep it: changing it would split an existing
+        # taskbar pin from the running app (two icons).
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
             "StudentOrganizer.App")
     except Exception:

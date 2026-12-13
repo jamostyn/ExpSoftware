@@ -1,9 +1,6 @@
-# Double-click this file to start the app without a console window.
-import sys
+# The app used to be called Student Organizer. This file only passes on to ExpSoftware.pyw so an
+# old shortcut to it keeps working. Safe to delete.
+import runpy
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-from student_organizer.app import main  # noqa: E402
-
-main()
+runpy.run_path(str(Path(__file__).resolve().with_name("ExpSoftware.pyw")), run_name="__main__")

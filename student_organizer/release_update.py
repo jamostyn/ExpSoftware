@@ -30,8 +30,12 @@ REPO = "jamostyn/ExpSoftware"
 API_LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
 # The files a release carries, per system. The build scripts and release.yml use the same names
 # (tests/test_release_update.py checks they agree). Each also has "<name>.sha256".
-MAC_ASSET = "StudentOrganizer-mac-arm64.zip"
-WINDOWS_ASSET = "StudentOrganizer-windows-x64.exe"
+MAC_ASSET = "ExpSoftware-mac-arm64.zip"
+WINDOWS_ASSET = "ExpSoftware-windows-x64.exe"
+# The same two files under the app's old name. Copies of 0.2.2 and 0.3.0 are frozen and look for
+# exactly these, so every release keeps publishing them (identical bytes). This app never asks for them.
+LEGACY_MAC_ASSET = "StudentOrganizer-mac-arm64.zip"
+LEGACY_WINDOWS_ASSET = "StudentOrganizer-windows-x64.exe"
 CHECKSUM_SUFFIX = ".sha256"
 CHECK_EVERY_S = 24 * 3600     # the automatic check at start-up runs at most once a day
 TIMEOUT_S = 20                # a slow connection gets this long per request
@@ -111,7 +115,7 @@ def _open(url: str):
             (urlparse(url).hostname or "").endswith(host) for host in TRUSTED_HOSTS):
         raise UpdateError("The update points somewhere that isn't GitHub, so it was refused.")
     request = urllib.request.Request(url, headers={
-        "User-Agent": f"StudentOrganizer/{__version__}", "Accept": "application/vnd.github+json"})
+        "User-Agent": f"ExpSoftware/{__version__}", "Accept": "application/vnd.github+json"})
     return urllib.request.urlopen(request, timeout=TIMEOUT_S, context=_context())
 
 

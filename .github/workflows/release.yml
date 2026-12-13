@@ -31,7 +31,7 @@ jobs:
           if gh release view "$TAG" > /dev/null 2>&1; then
             echo "A release for $TAG already exists; reusing it."
           else
-            gh release create "$TAG" --draft --title "Student Organizer ${TAG#v}" --notes-file notes.md
+            gh release create "$TAG" --draft --title "ExpSoftware ${TAG#v}" --notes-file notes.md
           fi
 
   build:
@@ -72,7 +72,7 @@ jobs:
       - name: Test the built Mac app
         if: runner.os == 'macOS'
         run: |
-          "dist/Student Organizer.app/Contents/MacOS/Student Organizer" --self-test
+          "dist/ExpSoftware.app/Contents/MacOS/ExpSoftware" --self-test
           python -c "import platform; assert platform.machine() == 'arm64', platform.machine()"
       - name: Build the Windows app
         if: runner.os == 'Windows'
@@ -80,12 +80,16 @@ jobs:
       - name: Test the built Windows app
         if: runner.os == 'Windows'
         run: |
-          $p = Start-Process -FilePath "dist\StudentOrganizer-windows-x64.exe" -ArgumentList "--self-test", "$PWD\dist\check.txt" -Wait -PassThru
+          $p = Start-Process -FilePath "dist\ExpSoftware-windows-x64.exe" -ArgumentList "--self-test", "$PWD\dist\check.txt" -Wait -PassThru
           Get-Content dist\check.txt
           if ($p.ExitCode -ne 0) { exit 1 }
       - name: Attach to the draft release
         shell: bash
         run: |
-          if [ "$RUNNER_OS" = "macOS" ]; then asset="StudentOrganizer-mac-arm64.zip"; else asset="StudentOrganizer-windows-x64.exe"; fi
-          cat "dist/$asset.sha256"
-          gh release upload "$TAG" "dist/$asset" "dist/$asset.sha256" --clobber
+          # Each system publishes its file under the new name and under the old one (copies of 0.2.2 and
+          # 0.3.0 look for the old name only).
+          if [ "$RUNNER_OS" = "macOS" ]; then assets="ExpSoftware-mac-arm64.zip StudentOrganizer-mac-arm64.zip"; else assets="ExpSoftware-windows-x64.exe StudentOrganizer-windows-x64.exe"; fi
+          for asset in $assets; do
+            cat "dist/$asset.sha256"
+            gh release upload "$TAG" "dist/$asset" "dist/$asset.sha256" --clobber
+          done

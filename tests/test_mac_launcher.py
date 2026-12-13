@@ -1,4 +1,4 @@
-"""The Mac launcher (Student Organizer.command), run without Terminal or the app.
+"""The Mac launcher (ExpSoftware.command), run without Terminal or the app.
 
 The launcher is copied to a throwaway folder next to a stand-in run.py, and
 ``osascript`` (which would talk to Terminal) is replaced by a stand-in that only
@@ -15,7 +15,7 @@ import unittest
 
 from tests.helpers import PROJECT_ROOT, TempFolderCase, needs_real_machine
 
-LAUNCHER = "Student Organizer.command"
+LAUNCHER = "ExpSoftware.command"
 
 FAKE_OSASCRIPT = """#!/bin/sh
 echo "$@" >> "$CALLS"

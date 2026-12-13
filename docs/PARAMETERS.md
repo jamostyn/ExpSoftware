@@ -24,7 +24,7 @@ it has not been guessed.
 | Student time zones | 38 choices | `times.ZONES`, rules in `assets/timezones/` | Common zones. Bundled because Python on Windows has no rules of its own |
 | Time zone check | every minute | `app.CLOCK_MS` | The student's clock shows minutes |
 | Where updates come from | `main` on the clone's `origin` | `updates.BRANCH` | Finished, tested work only |
-| Release files | `StudentOrganizer-mac-arm64.zip`, `StudentOrganizer-windows-x64.exe`, each with `<name>.sha256` | `release_update.MAC_ASSET`, `WINDOWS_ASSET`, `build_mac.sh`, `build_exe.ps1`, `.github/workflows/release.yml` | Names the app looks for in a release. **Four copies**; a test checks they agree |
+| Release files | `ExpSoftware-mac-arm64.zip`, `ExpSoftware-windows-x64.exe`, each with `<name>.sha256`; every release also carries the same bytes as `StudentOrganizer-mac-arm64.zip` / `StudentOrganizer-windows-x64.exe` (+ `.sha256`) for installed 0.2.2 / 0.3.0, which look for those names only | `release_update.MAC_ASSET`, `WINDOWS_ASSET`, `LEGACY_MAC_ASSET`, `LEGACY_WINDOWS_ASSET`, `build_mac.sh`, `build_exe.ps1`, `.github/workflows/release.yml` | Names the app looks for in a release (the legacy pair is only published, never asked for). **Four copies**; a test checks they agree |
 | Public repo the app updates from | `jamostyn/ExpSoftware` | `release_update.REPO` | Where releases are published |
 | Automatic update check | at most once a day, at start-up | `release_update.CHECK_EVERY_S` | GitHub allows 60 anonymous requests an hour; once a day is plenty. The button always checks |
 | Update server wait | 20 seconds per request | `release_update.TIMEOUT_S` | A slow connection; after that, a plain message |

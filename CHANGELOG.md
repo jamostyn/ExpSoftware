@@ -4,7 +4,16 @@ What changed in each release. The newest section's lines appear in the app as "W
 update is offered, so write them for the owner, not for programmers. Each release needs a section
 here before the release script will run.
 
-## Unreleased
+## [Unreleased]
+- The app is now called ExpSoftware instead of Student Organizer: in its window titles, About box, messages,
+  Mac app and menu bar, Windows program and Start menu shortcut. Your students and settings are untouched.
+- If your copy was installed before this, updating keeps its file name (on a Mac it stays "Student Organizer"
+  in Applications, but opens as ExpSoftware). To get the new file name, download the newest release and
+  replace the old copy yourself.
+- If you run the app from a downloaded folder, the old start files ("Student Organizer.command" and
+  ".pyw") still work and just start ExpSoftware.
+
+## [0.3.0] - 2026-12-13
 - Students now have separate First name, Last name and Email boxes. Students you already have are split
   for you (first word is the first name, the rest is the last name) and nothing about them is lost; fix any
   split in the student form. The email box is the student's own email contact, so update emails keep working.

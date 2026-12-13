@@ -5,6 +5,7 @@ is not. See docs/CHANGE_PROTOCOL.md for the list of what must change together.
 """
 
 import ast
+import os
 import re
 import sys
 import unittest
@@ -136,7 +137,7 @@ class TimeZones(TempFolderCase):
 class ProjectRules(unittest.TestCase):
     def source_files(self):
         return sorted(PACKAGE.glob("*.py")) + [PROJECT_ROOT / "run.py",
-                                               PROJECT_ROOT / "Student Organizer.pyw"]
+                                               PROJECT_ROOT / "ExpSoftware.pyw"]
 
     def test_standard_library_only(self):
         """Catches: an import of a package that is not part of Python itself
@@ -241,10 +242,10 @@ class LaunchersAndBuilds(unittest.TestCase):
 
     def test_windows_shortcut_points_at_the_exe_the_build_makes(self):
         """Catches: renaming the Windows build without updating the shortcut script."""
-        self.assertIn("--name StudentOrganizer", self.read("build_exe.ps1"))
-        self.assertIn("dist\\StudentOrganizer.exe",
-                      self.read("install_shortcuts.ps1"))
-        self.assertIn("Student Organizer.pyw", self.read("install_shortcuts.ps1"))
+        self.assertIn("--name ExpSoftware", self.read("build_exe.ps1"))
+        self.assertIn("dist\\ExpSoftware.exe", self.read("install_shortcuts.ps1"))
+        self.assertIn("ExpSoftware.pyw", self.read("install_shortcuts.ps1"))
+        self.assertIn("--name ExpSoftware", self.read("build_mac.sh"))
 
     def test_every_launcher_starts_run_py_or_the_same_main(self):
         """Catches: a launcher or build script pointing at a start file that was
@@ -252,16 +253,57 @@ class LaunchersAndBuilds(unittest.TestCase):
         self.assertTrue((PROJECT_ROOT / "run.py").is_file())
         self.assertIn("run.py", self.read("build_mac.sh"))
         self.assertIn("run.py", self.read("build_exe.ps1"))
-        self.assertIn("run.py", self.read("Student Organizer.command"))
-        for name in ("run.py", "Student Organizer.pyw", "student_organizer/__main__.py"):
+        self.assertIn("run.py", self.read("ExpSoftware.command"))
+        for name in ("run.py", "ExpSoftware.pyw", "student_organizer/__main__.py"):
             self.assertIn("from student_organizer.app import main", self.read(name))
         self.assertTrue(callable(app.main))
 
     def test_mac_scripts_have_unix_line_endings(self):
         """Catches: a shell script saved with Windows line endings (it will not run
         on a Mac)."""
-        for name in ("build_mac.sh", "Student Organizer.command"):
+        for name in ("build_mac.sh", "ExpSoftware.command", "Student Organizer.command"):
             self.assertNotIn(b"\r", (PROJECT_ROOT / name).read_bytes(), name)
+
+    def test_old_launcher_names_still_start_the_app(self):
+        """Catches: an existing shortcut, alias or Dock stack entry for "Student Organizer.command" /
+        ".pyw" going dead after the rename (in a source copy that updates through git)."""
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            tmp = Path(folder)
+            for name in ("Student Organizer.pyw", "Student Organizer.command"):
+                (tmp / name).write_bytes((PROJECT_ROOT / name).read_bytes())
+            (tmp / "ExpSoftware.pyw").write_text(
+                "from pathlib import Path\nPath(__file__).with_name('pyw-ran').write_text(__name__)\n")
+            subprocess.run([sys.executable, str(tmp / "Student Organizer.pyw")], check=True, timeout=30)
+            self.assertEqual((tmp / "pyw-ran").read_text(), "__main__")
+            if os.name == "posix":
+                (tmp / "ExpSoftware.command").write_text('#!/bin/bash\necho "ran $1" > "$(dirname "$0")/cmd-ran"\n')
+                subprocess.run(["/bin/bash", str(tmp / "Student Organizer.command"), "x"], check=True, timeout=30)
+                self.assertEqual((tmp / "cmd-ran").read_text().strip(), "ran x")
+        self.assertTrue(os.access(PROJECT_ROOT / "Student Organizer.command", os.X_OK) or os.name != "posix")
+
+    def test_nobody_sees_the_old_name(self):
+        """Catches: "Student Organizer" left in a title, dialog, launcher or the README after the
+        rename to ExpSoftware. Allowed: the forwarding launchers' own file names, and the lines that
+        explain the old name in the README."""
+        files = [*PACKAGE.glob("*.py"), PROJECT_ROOT / "ExpSoftware.pyw", PROJECT_ROOT / "ExpSoftware.command",
+                 PROJECT_ROOT / "build_mac.sh", PROJECT_ROOT / "build_exe.ps1",
+                 PROJECT_ROOT / ".github" / "workflows" / "release.yml"]
+        for path in files:
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if path.name == "compat.py" and "Student Organizer.app" in line:
+                    continue   # explains why the program inside an old install has another name
+                self.assertNotIn("Student Organizer", line, f"{path.name}:{number}")
+        self.assertEqual(app.APP_TITLE, "ExpSoftware")
+
+    def test_internal_ids_keep_their_old_text(self):
+        """Catches: the settings folder, bundle id or taskbar id being "tidied" to the new name, which
+        would make every installed copy forget its data folder or lose its permissions and taskbar pin."""
+        self.assertEqual(config.APP_NAME, "StudentOrganizer")
+        self.assertIn("--osx-bundle-identifier local.studentorganizer.app", self.read("build_mac.sh"))
+        self.assertIn('"StudentOrganizer.App"', self.read("student_organizer/compat.py"))
+        self.assertIn("Logs/StudentOrganizer", self.read("ExpSoftware.command"))
 
     def test_version_number_looks_like_a_version(self):
         """Catches: the version shown in Help > About being blanked or mangled."""

@@ -28,7 +28,7 @@ from .update_button import CHECK, UpdateButton
 from .rich_box import RichText
 from .widgets import FormDialog, ScrolledText, Table, confirm, first_line
 
-APP_TITLE = "Student Organizer"
+APP_TITLE = config.DISPLAY_NAME
 
 # How often to check whether the computer's time zone changed, and to move on the clock
 # showing the student's time. A minute, because that clock shows minutes.

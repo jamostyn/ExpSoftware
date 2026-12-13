@@ -59,8 +59,9 @@ app.py ──► practice.py ──► importers.py, db.py, times.py, datepicker
 | `app.py` | The main window; connects everything | all of the above | yes |
 
 Start-up files, all of which just call `student_organizer.app.main()`:
-`run.py`, `Student Organizer.pyw` (Windows), `Student Organizer.command`
-(Mac, runs `run.py`), `student_organizer/__main__.py`. The Mac launcher starts
+`run.py`, `ExpSoftware.pyw` (Windows), `ExpSoftware.command`
+(Mac, runs `run.py`), `student_organizer/__main__.py`. The old `Student Organizer.pyw` / `.command` only pass on to the two
+`ExpSoftware.*` launchers (old shortcuts). The Mac launcher starts
 the app separately from Terminal and then closes its own Terminal window; what
 the app prints goes to `~/Library/Logs/StudentOrganizer/launcher.log`.
 Starting `run.py` by hand keeps its output in the terminal, for development.

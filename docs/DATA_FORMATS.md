@@ -32,7 +32,7 @@ the last update; `update-staging/` a download being installed, removed at the ne
 
 | System | Folder |
 |---|---|
-| Windows | `%APPDATA%\StudentOrganizer` |
+| Windows | `%APPDATA%\StudentOrganizer` (the app's old name, kept as an internal id; `config.APP_NAME`) |
 | macOS | `~/Library/Application Support/StudentOrganizer` |
 | Linux | `$XDG_CONFIG_HOME/StudentOrganizer` or `~/.config/StudentOrganizer` |
 
