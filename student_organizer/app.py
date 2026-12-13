@@ -26,6 +26,7 @@ from .name_lists import NameListDialog
 from .times import DATETIME_FMT, normalize_datetime, now_str
 from .update_button import CHECK, UpdateButton
 from .rich_box import RichText
+from .scroll_body import ScrollBody
 from .widgets import (MIN_TABLE_WIDTH, FormDialog, ScrolledText, Table, confirm, first_line,
                       rows_height)
 from .window_fit import ask_small, fit, limit_panes, place_divider, wrap_label
@@ -109,13 +110,15 @@ def _pretty_date(value: str | None) -> str:
 OPENING_SIZE = (1200, 760)
 STAT_CAPTION_WRAP = 90      # pixels: the Overview's number captions wrap ("assignments logged")
 SHORT_TABLE_ROWS = 4        # rows a table asks for; it scrolls, so a window can be short
+PRACTICE_TABLE_ROWS = 2     # the Practice tab has two tables above each other, under two rows of buttons
+LONG_NAME = 40              # characters; a longer name gets a smaller heading instead of several big lines
 LEFT_PANE_WIDTH = 380       # opening width of the student list; it can be dragged narrower
 
 
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.withdraw()     # stays hidden while it is built and measured (shown at the end)
+        self.withdraw()     # stays hidden until main() shows it (tests build it and never do)
         self.title(APP_TITLE)
         set_window_icon(self, resource_path("assets"))
         self._style()
@@ -139,7 +142,6 @@ class App(tk.Tk):
                 pass
         # The smallest size comes from the content (window_fit); 1200x760 is only how big it opens.
         fit(self, size=OPENING_SIZE)
-        self.after(0, self.deiconify)
         self.after(50, self._startup)
 
     # -- setup ----------------------------------------------------------
@@ -157,6 +159,7 @@ class App(tk.Tk):
         style.configure("Treeview", rowheight=26)
         style.configure("Treeview.Heading", font=ui_font(10, "bold"))
         style.configure("Header.TLabel", font=ui_font(16, "bold"))
+        style.configure("LongHeader.TLabel", font=ui_font(10, "bold"))
         style.configure("Sub.TLabel", foreground=MUTED)
         style.configure("Stat.TLabel", font=ui_font(18, "bold"), foreground=ACCENT)
         style.configure("StatCap.TLabel", foreground=MUTED)
@@ -288,8 +291,12 @@ class App(tk.Tk):
         self._build_todo_tab()
 
     def _build_overview_tab(self):
-        tab = self.overview_tab = ttk.Frame(self.tabs, padding=12)
-        self.tabs.add(tab, text="Overview")
+        # It scrolls: it is all text (no buttons), as long as the student's contacts and tags make it.
+        self.overview_tab = ttk.Frame(self.tabs, padding=12)
+        self.tabs.add(self.overview_tab, text="Overview")
+        page = ScrollBody(self.overview_tab)
+        page.pack(fill="both", expand=True)
+        tab = page.inner
         stats = ttk.Frame(tab)
         stats.pack(fill="x")
         self.stat_labels = {}
@@ -446,32 +453,35 @@ class App(tk.Tk):
         show.pack(side="left", padx=4)
         show.bind("<<ComboboxSelected>>", lambda e: self._load_practice())
 
-        bar2 = ttk.Frame(tab)
-        bar2.pack(fill="x", pady=(0, 6))
-        ttk.Label(bar2, text="Selected assignment:").pack(side="left", padx=(0, 6))
-        ttk.Button(bar2, text="+ Log completion",
-                   command=self._log_completion).pack(side="left")
-        ttk.Button(bar2, text="+ Next session",
-                   command=lambda: self._plan_selected("Session")).pack(side="left", padx=4)
-        ttk.Button(bar2, text="+ Homework",
-                   command=lambda: self._plan_selected("Homework")).pack(side="left")
-        ttk.Button(bar2, text="Remove from plan",
-                   command=self._unplan_selected).pack(side="left", padx=4)
-        bar3 = ttk.Frame(tab)       # a row of its own: one long row would be wider than the window
-        bar3.pack(fill="x", pady=(0, 6))
-        ttk.Button(bar3, text="Expand all", command=lambda: self._expand_all(True)).pack(
-            side="left")
-        ttk.Button(bar3, text="Collapse all",
-                   command=lambda: self._expand_all(False)).pack(side="left", padx=4)
+        # Two lines: in one, the buttons would be wider than a small screen on a Mac. Remove from
+        # plan is under the other buttons for the selected assignment; the view's are at the end.
+        actions = ttk.Frame(tab)
+        actions.pack(fill="x", pady=(0, 6))
+        ttk.Label(actions, text="Selected assignment:").grid(row=0, column=0, padx=(0, 6))
+        for column, (text, command) in enumerate((
+                ("+ Log completion", self._log_completion),
+                ("+ Next session", lambda: self._plan_selected("Session")),
+                ("+ Homework", lambda: self._plan_selected("Homework"))), start=1):
+            ttk.Button(actions, text=text, command=command).grid(row=0, column=column, sticky="w",
+                                                                 padx=(0, 4))
+        ttk.Button(actions, text="Remove from plan", command=self._unplan_selected).grid(
+            row=1, column=1, columnspan=2, sticky="w", pady=(4, 0))
+        view = ttk.Frame(actions)
+        view.grid(row=1, column=3, columnspan=2, sticky="e", pady=(4, 0))
+        ttk.Button(view, text="Expand all", command=lambda: self._expand_all(True)).pack(side="left")
+        ttk.Button(view, text="Collapse all", command=lambda: self._expand_all(False)).pack(
+            side="left", padx=(4, 0))
+        actions.columnconfigure(4, weight=1)
 
-        paned = ttk.PanedWindow(tab, orient="vertical")
-        paned.pack(fill="both", expand=True)
-
-        split = ttk.PanedWindow(paned, orient="horizontal")
-        holder = ttk.Frame(split)
+        # The checklist with the history under it, and Up next beside both (so the page is no
+        # taller than a small screen).
+        split = ttk.PanedWindow(tab, orient="horizontal")
+        split.pack(fill="both", expand=True)
+        paned = ttk.PanedWindow(split, orient="vertical")
+        holder = ttk.Frame(paned)
         holder.columnconfigure(0, weight=1)
         holder.rowconfigure(0, weight=1)
-        ask_small(holder, MIN_TABLE_WIDTH, rows_height(holder, SHORT_TABLE_ROWS))
+        ask_small(holder, MIN_TABLE_WIDTH, rows_height(holder, PRACTICE_TABLE_ROWS))
         cols = [("plan", "Planned", 95), ("status", "Status", 90), ("date", "Completed", 100), ("where", "Where", 90),
                 ("result", "Result", 170), ("score", "Score", 70)]
         tree = ttk.Treeview(holder, columns=[c[0] for c in cols], show="tree headings",
@@ -498,10 +508,7 @@ class App(tk.Tk):
         tree.tag_configure("planned", foreground=ACCENT)
         self.checklist = tree
         self._group_iids: dict = {}
-        split.add(holder, weight=3)
-        split.add(self._build_up_next(split), weight=1)
-        paned.add(split, weight=3)
-        limit_panes(split)
+        paned.add(holder, weight=3)
 
         self.check_menu = tk.Menu(self, tearoff=False)
         self.check_menu.add_command(label="Log completion…", command=self._log_completion)
@@ -513,20 +520,25 @@ class App(tk.Tk):
         self.check_menu.add_command(label="Remove from plan", command=self._unplan_selected)
 
         hist = ttk.Frame(paned)
-        top = ttk.Frame(hist)
-        top.pack(fill="x", pady=(8, 2))
-        self.hist_label = ttk.Label(top, text="", font=ui_font(10, "bold"))
-        self.hist_label.pack(side="left")
-        ttk.Button(top, text="Delete", command=self._delete_attempt).pack(side="right")
-        ttk.Button(top, text="Edit", command=self._edit_attempt).pack(side="right", padx=4)
-        ttk.Button(top, text="+ Log completion", command=self._log_completion).pack(side="right")
+        self.hist_label = ttk.Label(hist, text="", font=ui_font(10, "bold"))
+        self.hist_label.pack(fill="x", pady=(8, 2))
+        wrap_label(self.hist_label)
+        btns = ttk.Frame(hist)      # beside the table, so a short window keeps both
+        btns.pack(side="right", anchor="n", padx=(6, 0))
+        for text, command in (("+ Log completion", self._log_completion),
+                              ("Edit", self._edit_attempt), ("Delete", self._delete_attempt)):
+            ttk.Button(btns, text=text, command=command).pack(fill="x", pady=(0, 2))
         self.attempts = Table(hist, [("when", "Completed", 140), ("where", "Where", 90),
                                      ("result", "Result", 170), ("score", "Score", 70),
-                                     ("notes", "Notes", 300)], height=4, stretch_col="notes")
-        self.attempts.pack(fill="both", expand=True)
+                                     ("notes", "Notes", 300)], height=PRACTICE_TABLE_ROWS,
+                              stretch_col="notes")
+        self.attempts.pack(side="left", fill="both", expand=True)
         self.attempts.bind_activate(self._edit_attempt)
         paned.add(hist, weight=1)
         limit_panes(paned)
+        split.add(paned, weight=3)
+        split.add(self._build_up_next(split), weight=1)
+        limit_panes(split)
 
     def _build_up_next(self, master):
         frame = ttk.Frame(master, padding=(8, 0, 0, 0))
@@ -534,11 +546,21 @@ class App(tk.Tk):
         hint = ttk.Label(frame, text="Double-click to log it as done.", style="Sub.TLabel")
         hint.pack(fill="x")
         wrap_label(hint)
+        btns = ttk.Frame(frame)     # packed before the list, so a short window shortens the list
+        btns.pack(fill="x", side="bottom")
+        arrows = ttk.Frame(btns)    # two lines, so the panel can be narrow
+        arrows.pack(fill="x", pady=(0, 2))
+        ttk.Button(arrows, text="↑", width=3,
+                   command=lambda: self._move_plan(-1)).pack(side="left")
+        ttk.Button(arrows, text="↓", width=3,
+                   command=lambda: self._move_plan(1)).pack(side="left", padx=4)
+        ttk.Button(btns, text="Remove", command=self._remove_plan).pack(side="left")
+        ttk.Button(btns, text="Done…", command=self._log_from_plan).pack(side="right", padx=(4, 0))
         holder = ttk.Frame(frame)
         holder.pack(fill="both", expand=True, pady=4)
         holder.columnconfigure(0, weight=1)
         holder.rowconfigure(0, weight=1)
-        ask_small(holder, MIN_TABLE_WIDTH, rows_height(holder, SHORT_TABLE_ROWS))
+        ask_small(holder, MIN_TABLE_WIDTH, rows_height(holder, PRACTICE_TABLE_ROWS))
         tree = ttk.Treeview(holder, columns=("added",), show="tree headings",
                             selectmode="browse")
         tree.heading("#0", text="Assignment")
@@ -554,14 +576,6 @@ class App(tk.Tk):
         tree.bind("<Double-1>", self._up_next_double_click)
         tree.bind("<<TreeviewSelect>>", lambda e: self._up_next_selected())
         self.up_next = tree
-        btns = ttk.Frame(frame)
-        btns.pack(fill="x")
-        ttk.Button(btns, text="↑", width=3,
-                   command=lambda: self._move_plan(-1)).pack(side="left")
-        ttk.Button(btns, text="↓", width=3,
-                   command=lambda: self._move_plan(1)).pack(side="left", padx=4)
-        ttk.Button(btns, text="Remove", command=self._remove_plan).pack(side="left")
-        ttk.Button(btns, text="Done…", command=self._log_from_plan).pack(side="right")
         return frame
 
     # -- data folder ----------------------------------------------------
@@ -789,7 +803,7 @@ class App(tk.Tk):
     def _refresh_student(self):
         has = self.db is not None and self.student_id is not None
         if not has:
-            self.header.configure(text="No student selected" if self.db else "")
+            self.header.configure(text="No student selected" if self.db else "", style="Header.TLabel")
             self.subheader.configure(text="Add a student with “+ New student”." if self.db else "")
             for t in (self.meetings, self.messages, self.attempts):
                 t.load([])
@@ -804,7 +818,9 @@ class App(tk.Tk):
                 lbl.configure(text="—")
             return
         s = self.db.get_student(self.student_id)
-        self.header.configure(text=_display_name(s))
+        name = _display_name(s)
+        self.header.configure(text=name, style="LongHeader.TLabel" if len(name) > LONG_NAME
+                              else "Header.TLabel")
         bits = [year_label(s["grad_date"]),
                 ", ".join(self.db.get_student_subjects(self.student_id)),
                 ", ".join(self.db.get_student_tags(self.student_id)),
@@ -1395,4 +1411,5 @@ def main(argv=None):
         sys.exit(release_install.helper_main(argv[1:]))
     enable_dpi_awareness()
     app = App()
+    app.deiconify()         # built and measured: show it
     app.mainloop()

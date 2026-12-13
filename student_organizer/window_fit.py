@@ -23,7 +23,7 @@ FRAME_ROOM = (20, 50)
 SCREEN_MARGIN = (40, 100)
 REFIT_DELAY_MS = 30         # content often changes several times at once; measure once after
 MIN_WRAP = 60               # a wrapping label never wraps narrower than this many pixels
-SASH_ROOM = 8               # the thickness of one divider
+SASH_ROOM = 10              # at least the thickness of one divider (about 5, but each system draws its own)
 MIN_TABLE_WIDTH = 160        # what a table asks for sideways; it scrolls when columns need more
 MIN_TEXT_COLS = 20          # what a text box asks for (width, in characters) ...
 MIN_TEXT_ROWS = 3           # ... and (height, in lines); it scrolls
@@ -75,8 +75,18 @@ def smallest_size(win: tk.Misc) -> tuple[int, int]:
     win.update_idletasks()
     _wrap_to_width(win)         # a wrapped label's height depends on the width it was given
     win.update_idletasks()
+    for lay_out in getattr(win, "_scroll_areas", ()):
+        lay_out()               # its content may now be taller or wider
+    win.update_idletasks()
+    _ask_for_panes(win)
     max_w, max_h = screen_limit(win)
     return min(win.winfo_reqwidth(), max_w), min(win.winfo_reqheight(), max_h)
+
+
+def add_scroll_area(win: tk.Misc, lay_out) -> None:
+    """``lay_out()`` (scroll_body.py) runs each time this window is measured. A scrolling area's
+    content has a size set by the area, so the area is not told when the content needs more."""
+    win._scroll_areas = [*getattr(win, "_scroll_areas", ()), lay_out]
 
 
 def ask_small(frame: ttk.Frame, width: int, height: int) -> None:
@@ -124,8 +134,7 @@ def refit_now(win: tk.Wm) -> None:
     w, h = smallest_size(win)
     win.minsize(w, h)
     win._fit_size = (w, h)
-    for clamp in getattr(win, "_pane_clamps", ()):
-        clamp()                 # a pane's content may now need more room
+    clamp_panes(win)            # a pane's content may now need more room
     if win.winfo_width() > 1 and (win.winfo_width() < w or win.winfo_height() < h):
         win.geometry(f"{max(win.winfo_width(), w)}x{max(win.winfo_height(), h)}")
 
@@ -179,6 +188,31 @@ def pane_minimum(paned: ttk.PanedWindow, pane: tk.Misc) -> int:
         else pane.winfo_reqheight()
 
 
+def paned_need(along: list[int], across: list[int]) -> tuple[int, int]:
+    """What a divided area needs along its divider's direction, and across it, given what each
+    pane's content needs each way."""
+    return sum(along) + (len(along) - 1) * SASH_ROOM, max(across)
+
+
+def _ask_for_panes(win: tk.Misc) -> None:
+    """Make every divided area ask for what its panes' contents need. Left alone, ttk asks for
+    the sizes the panes have now once a divider has been moved, so the window's smallest size
+    would become the size it happened to have. Innermost first: an outer one holds inner ones."""
+    alive = [p for p in getattr(win, "_paned", ()) if p.winfo_exists()]
+    for paned in sorted(alive, key=lambda p: -str(p).count(".")):
+        panes = [paned.nametowidget(p) for p in paned.panes()]
+        widths = [p.winfo_reqwidth() for p in panes]
+        heights = [p.winfo_reqheight() for p in panes]
+        if str(paned.cget("orient")) == "horizontal":
+            width, height = paned_need(widths, heights)
+        else:
+            height, width = paned_need(heights, widths)
+        if getattr(paned, "_asked", None) != (width, height):
+            paned._asked = width, height
+            paned.configure(width=width, height=height)
+            win.update_idletasks()
+
+
 def place_divider(paned: ttk.PanedWindow, index: int, position: int) -> None:
     """Put a divider at ``position`` pixels when the window is first laid out (a pane that asks
     for little would otherwise open as small as its content allows). Dividers stay draggable."""
@@ -207,8 +241,15 @@ def sash_limits(needs: list[int], total: int) -> list[tuple[int, int]]:
     return limits
 
 
+def clamp_panes(win: tk.Misc) -> None:
+    """Put every divider of this window back inside its limits."""
+    for clamp in getattr(win, "_pane_clamps", ()):
+        clamp()
+
+
 def limit_panes(paned: ttk.PanedWindow) -> None:
-    """No divider can be dragged so far that a pane is smaller than its content needs."""
+    """No divider can be dragged so far that a pane is smaller than its content needs, and the
+    window's smallest size counts what the panes need. Call it once all panes are added."""
 
     def clamp(_event=None):
         try:
@@ -226,6 +267,7 @@ def limit_panes(paned: ttk.PanedWindow) -> None:
             pass
 
     window = paned.winfo_toplevel()
+    window._paned = [*getattr(window, "_paned", ()), paned]
     window._pane_clamps = [*getattr(window, "_pane_clamps", ()), clamp]
     paned.bind("<Configure>", lambda e: paned.after_idle(clamp), add="+")
     paned.bind("<B1-Motion>", lambda e: paned.after_idle(clamp), add="+")

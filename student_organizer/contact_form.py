@@ -71,7 +71,8 @@ class ContactBox(ttk.Frame):
     def _sync(self) -> None:
         """Grey out the boxes while 'No counselor' is ticked; what is typed stays."""
         off = self.has_tick and self.none_var.get()
-        for entry in (*self._entries, self.phone.country_entry, self.phone.number_entry):
+        for entry in (*self._entries, self.phone.country_entry, self.phone.number_entry,
+                      self.phone.remove_button):
             entry.state(["disabled"] if off else ["!disabled"])
 
     def set(self, value) -> None:

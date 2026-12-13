@@ -130,8 +130,8 @@ keep the old address until `git remote set-url` is run in them.
 Build all of it, then place it with `widgets.center_on(win, parent)`: that also sets its smallest
 size from its content (`window_fit.fit`); never type a `minsize`. Pack the button bar first (`side="bottom"`)
 or grid it outside the scrolling part. Tables and text boxes ask for few rows (`Table`, `ScrolledText`
-do), long labels use `window_fit.wrap_label`, every `ttk.PanedWindow` gets `limit_panes`, and a change to
+do), long labels use `window_fit.wrap_label`, every `ttk.PanedWindow` gets `limit_panes` (after its panes are added), and a change to
 the content after the window is built calls `window_fit.refit(win)`. Add the window to
-`test_every_dialog_hides_and_overlaps_nothing_at_its_smallest_size` in `tests/test_app_hidden.py`. Give any widget with an
+`test_every_dialog_hides_and_overlaps_nothing_at_its_smallest_size` in `tests/test_shown_windows.py` (it runs on GitHub only). Give any widget with an
 explicit light background `TEXT_FG` as well. Never call `lift()`,
 `-topmost` or a focus grab that would pull a hidden test window on screen.

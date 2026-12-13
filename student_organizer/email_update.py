@@ -25,6 +25,7 @@ PROBLEM = "#b00020"
 
 
 SESSIONS_HEIGHT = 110     # what the list of sessions asks for (it scrolls; the window opens bigger)
+LIST_WIDTH = 520          # the most the two lists ask for sideways; a long session title scrolls
 CONTACTS_HEIGHT = 80      # what the list of contacts asks for (three rows)
 ADDRESS_WIDTH = 70        # characters; the box stretches with the window
 
@@ -70,7 +71,7 @@ class UpdateWindow(tk.Toplevel):
                            "No update written yet: every past session is ticked."),
                   foreground="#555555").pack(anchor="w")
         self.session_vars = {}
-        listing = ScrollBody(b, ask_height=SESSIONS_HEIGHT)
+        listing = ScrollBody(b, ask_height=SESSIONS_HEIGHT, ask_width=LIST_WIDTH)
         listing.pack(fill="x", pady=(4, 0))
         listing = listing.inner
         for s in sorted(all_sessions, key=lambda s: s["meeting_at"] or "", reverse=True):
@@ -87,7 +88,7 @@ class UpdateWindow(tk.Toplevel):
 
         ttk.Label(b, text="Send to", font=ui_font(10, "bold")).pack(anchor="w", pady=(10, 0))
         self.contact_choices = []           # (contact, the variable holding To / CC / none)
-        people = ScrollBody(b, ask_height=CONTACTS_HEIGHT)
+        people = ScrollBody(b, ask_height=CONTACTS_HEIGHT, ask_width=LIST_WIDTH)
         people.pack(fill="x")
         contacts = self.db.list_contacts(self.sid)
         for row, (c, default) in enumerate(zip(contacts, default_choices(contacts))):

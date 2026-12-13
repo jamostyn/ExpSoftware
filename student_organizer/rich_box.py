@@ -270,14 +270,19 @@ TOOLS = (("B", lambda box: box.toggle("b")), ("I", lambda box: box.toggle("i")),
 
 
 def toolbar(master, box: RichText, paste: bool = True) -> ttk.Frame:
-    """Paste / Clear (if ``paste``) then the formatting buttons, in one row."""
+    """The formatting buttons in a row, under a row with Paste / Clear (if ``paste``): one long
+    row is wider than a small screen on a Mac."""
     bar = ttk.Frame(master)
     if paste:
-        ttk.Button(bar, text="Paste from clipboard", command=box.paste_clipboard).pack(side="left")
-        ttk.Button(bar, text="Clear", command=lambda: box.set("")).pack(side="left", padx=(4, 10))
+        first = ttk.Frame(bar)
+        first.pack(anchor="w", pady=(0, 2))
+        ttk.Button(first, text="Paste from clipboard", command=box.paste_clipboard).pack(side="left")
+        ttk.Button(first, text="Clear", command=lambda: box.set("")).pack(side="left", padx=4)
+    formats = ttk.Frame(bar)
+    formats.pack(anchor="w")
     bar.buttons = {}
     for label, action in TOOLS:
-        b = ttk.Button(bar, text=label, width=len(label) + 2, takefocus=False,
+        b = ttk.Button(formats, text=label, width=len(label) + 2, takefocus=False,
                        command=lambda a=action: a(box))
         b.pack(side="left", padx=1)
         bar.buttons[label] = b

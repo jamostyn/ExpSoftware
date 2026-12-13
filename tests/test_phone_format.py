@@ -85,6 +85,26 @@ class Stored(unittest.TestCase):
             pf.format_stored("1", "555")
         self.assertEqual(pf.display("555-123-4567"), "+1 (555) 123-4567")
 
+    def test_a_saved_phone_is_kept_replaced_or_removed_only_on_purpose(self):
+        """Catches: an odd saved phone (a note, an extension) lost when only the country code or
+        nothing was touched, no way to remove it, or a removed one coming back."""
+        note, empty, full = "call after 5", ("1", ""), ("1", "5551234567")
+        cases = [  # saved, boxes at load, boxes now, Remove clicked -> stored
+            (note, empty, empty, False, note),
+            (note, empty, ("44", ""), False, note),
+            (note, empty, empty, True, ""),
+            (note, empty, full, False, "+1 (555) 123-4567"),
+            (note, empty, full, True, "+1 (555) 123-4567"),
+            ("555-123-4567", full, full, False, "555-123-4567"),
+            ("555-123-4567", full, empty, False, ""),
+        ]
+        for saved, at_load, boxes, remove, stored in cases:
+            with self.subTest(saved=saved, boxes=boxes, remove=remove):
+                self.assertEqual(pf.to_store(saved, at_load, boxes, remove), (stored, ""))
+        text, why = pf.to_store(note, empty, ("1", "555"), False)
+        self.assertEqual(text, "")
+        self.assertIn("10 digits", why)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,13 +1,14 @@
 """How windows get their smallest size: the parts that need no window.
 
 The window checks themselves (every control inside, nothing overlapping, at each window's
-smallest size) are in `test_app_hidden.py`; they skip in the agent sandbox and run on GitHub.
+smallest size) are in `test_shown_windows.py`; they need real windows and run only on GitHub.
 """
 
 import ast
 import unittest
 
-from student_organizer.window_fit import SASH_ROOM, sash_limits
+from student_organizer.scroll_body import arrange
+from student_organizer.window_fit import SASH_ROOM, paned_need, sash_limits
 from tests.helpers import PROJECT_ROOT
 
 PACKAGE = PROJECT_ROOT / "student_organizer"
@@ -31,6 +32,26 @@ class DividerLimits(unittest.TestCase):
         which would make the divider jump back and forth."""
         (low, high), = sash_limits([400, 400], 500)
         self.assertEqual((low, high), (400, 400))
+
+
+    def test_a_divided_area_at_its_smallest_size_has_room_for_every_pane(self):
+        """Catches: a smallest size that forgets a pane or a divider, so the limits cross and
+        the last pane is cut off even though the window is as big as it asked to be."""
+        width, height = paned_need([100, 200, 50], [30, 80, 10])
+        self.assertEqual(height, 80)
+        for low, high in sash_limits([100, 200, 50], width):
+            self.assertEqual(low, high)
+
+
+class ScrollingArea(unittest.TestCase):
+    BAR = 15
+
+    def test_content_fills_the_room_and_scrolls_when_it_needs_more(self):
+        """Catches: wide content cut off with no bar to reach it, or a bar when all fits."""
+        self.assertEqual(arrange((315, 200), (250, 120), self.BAR, self.BAR), (300, 200, False))
+        self.assertEqual(arrange((315, 200), (300, 500), self.BAR, self.BAR), (300, 500, False))
+        self.assertEqual(arrange((315, 200), (301, 120), self.BAR, self.BAR), (301, 185, True))
+        self.assertEqual(arrange((1, 1), (301, 120), self.BAR, self.BAR), (301, 120, False))
 
 
 class SizesComeFromOneModule(unittest.TestCase):

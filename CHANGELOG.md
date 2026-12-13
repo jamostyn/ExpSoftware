@@ -17,7 +17,8 @@ here before the release script will run.
 - Phone numbers have a small country code box (digits, starts at +1) and a ten-digit number box that shows
   (555) 123-4567 as you type; both only take digits, and you can paste "+1 555-123-4567". A number with
   1 to 9 digits is refused. Numbers already saved are not changed unless you edit them; ones that aren't
-  clearly ten digits (an extension, a note) are shown as "Saved as: ..." and kept as they are.
+  clearly ten digits (an extension, a note) are shown as "Saved as: ..." and kept as they are, with a *Remove saved
+  phone* button.
 - **Write update**: each contact with an email is put in **To**, in **CC** or left out (the primary parent
   starts in To). The result shows To and CC as two separate lines, each with its own Copy button; an empty
   CC is greyed out. The parent-message log and the saved update keep To and CC apart (older ones read as To
@@ -26,7 +27,9 @@ here before the release script will run.
 - No window can be made so small that a button or box is hidden or overlaps another (the Edit button under the
   student list used to disappear when the window was short). Each window's smallest size now follows what is in
   it, and the draggable dividers stop before a part would be squeezed out. Long names and texts wrap or scroll
-  instead of widening the window.
+  instead of widening the window. The main window now fits a 1280x720 screen: the Overview scrolls when the window
+  is short, and on the Practice tab the history sits under the checklist with its buttons beside it, and *Up next* is
+  beside both. The formatting buttons of a text box are on their own line under *Paste from clipboard*.
 - The To-do list moved out of the row of tabs under a student's name, because it covers all students: it is now
   a page beside *Students* above that row, so choosing a student doesn't change it. The count of open to-dos
   still shows on its tab.

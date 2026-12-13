@@ -17,7 +17,7 @@ app.py ──► practice.py ──► importers.py, db.py, times.py, datepicker
   ├──► contacts.py ──► contact_roles.py, phone_format.py, db.py   (no window code)
   ├──► phone_box.py ──► phone_format.py, window_fit.py, compat.py
   ├──► update_recipients.py ──► contact_roles.py   (no window code)
-  ├──► scroll_body.py ──► compat.py
+  ├──► scroll_body.py ──► compat.py, window_fit.py
   ├──► datepicker.py ──► times.py, widgets.py, compat.py
   ├──► widgets.py ──► compat.py, window_fit.py, scroll_body.py
   ├──► window_fit.py ──► compat.py
@@ -57,7 +57,7 @@ app.py ──► practice.py ──► importers.py, db.py, times.py, datepicker
 | `importers.py` | Turning an uploaded file into a list of problems | standard library only | no |
 | `db.py` | All storage: tables, upgrades, backups, every query. Converts times to the computer's current zone as they are read | `times`, `school` (upgrade only) | no |
 | `richtext.py` | Formatted text as data: reading pasted HTML, the formatting tags, saving and loading them | standard library only | no |
-| `window_fit.py` | Window sizes: the smallest size of a window measured from its content and capped to the screen (`fit`, `refit`), limits for dragging dividers (`limit_panes`), wrapping labels (`wrap_label`), the first position of a divider | `compat` (never `widgets` or a dialog) | no (acts on windows, opens none) |
+| `window_fit.py` | Window sizes: the smallest size of a window measured from its content and capped to the screen (`fit`, `refit`), what divided areas ask for, limits for dragging dividers (`limit_panes`), wrapping labels (`wrap_label`), the first position of a divider | `compat` (never `widgets` or a dialog) | no (acts on windows, opens none) |
 | `widgets.py` | Reusable window pieces: `ScrolledText`, `Table`, `FormDialog`, `center_on` (places a window and gives it its smallest size), `confirm`, `first_line`, `form_keys` | `compat`, `window_fit` (and `rich_box` for formatted form boxes) | yes |
 | `rich_box.py` | The formatted text box (`RichText`) and its button row | `compat`, `richtext`, `widgets` | yes |
 | `name_lists.py` | The "Subject list" and "Tag list" windows (one class, `kind` = subject or tag) | `compat`, `db`, `widgets` | yes |
@@ -68,7 +68,7 @@ app.py ──► practice.py ──► importers.py, db.py, times.py, datepicker
 | `student_form.py` | The student form's boxes, its starting values and what is saved from it (sections joined into one list of contacts with roles) | `contact_form`, `contacts`, `db`, `school`, `times`, `widgets` | yes |
 | `phone_format.py` | Phone numbers: typing and cursor rules, pasting, reading and writing the stored text | standard library only | no |
 | `phone_box.py` | The country code and number boxes | `phone_format`, `window_fit`, `compat` | yes |
-| `scroll_body.py` | The one scrolling area for a form taller than the screen (asks for little, wheel, focus scrolls into view) | `compat` | yes |
+| `scroll_body.py` | The one scrolling area, for a form, page or list bigger than its room (asks for little, sideways bar when the content is wider, wheel, focus scrolls into view) | `compat`, `window_fit` | yes |
 | `practice.py` | Problem Library window, Log completion window, and the score / result wording (`score_of`, `result_text`, `assignment_label`) | `compat`, `datepicker`, `db`, `importers`, `times`, `widgets` | yes |
 | `app.py` | The main window; connects everything | all of the above | yes |
 
@@ -140,8 +140,9 @@ while a form is open.
 - The test suite passes: `python3 -m unittest discover -s tests -t .`, locally and on
   GitHub (Windows and macOS; `.github/workflows/tests.yml`).
 - The main window builds and fills in for a student (tested hidden).
-- Not covered by tests, must be looked at by a person: anything that needs a
-  visible window (how dialogs look, sizes, dark mode, shortcuts, right-click), the
+- Every window, at its smallest size, shows every control and overlaps nothing (tested on GitHub's
+  machines with the windows on screen, `tests/test_shown_windows.py`).
+- Not covered by tests, must be looked at by a person: how windows look (dark mode, shortcuts, right-click), the
   launchers, and the Mac and Windows builds.
 
 ## Development tools (not part of the app)

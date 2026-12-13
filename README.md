@@ -204,7 +204,7 @@ Control-click.
   Phones are a country code (digits, starts at +1) and a ten-digit number that shows
   (555) 123-4567 as you type; you can paste "+1 555-123-4567". An older number that isn't clearly
   ten digits (an extension, a note) is shown as *Saved as: …* and kept exactly unless you type a new
-  number. The student form scrolls when the screen is small; *Save* and *Cancel* stay in view.
+  number or click *Remove saved phone*. The student form scrolls when the screen is small; *Save* and *Cancel* stay in view.
 - **To-do** page (the tab beside *Students*, above the student's own tabs): everything that needs doing, for all students. Automatic to-dos appear by
   themselves for active students and go away once done: *Send an update* when no parent message
   has been logged for two weeks (double-click it to go to that student's Parent messages tab),

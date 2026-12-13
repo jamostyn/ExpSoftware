@@ -10,8 +10,9 @@ from tkinter import ttk
 
 from . import phone_format as pf
 from .compat import MUTED
-from .window_fit import wrap_label
+from .window_fit import refit, wrap_label
 
+REMOVE = "Remove saved phone"
 COUNTRY_BOX_WIDTH, NUMBER_BOX_WIDTH = 4, 16     # characters (a country code is at most three digits)
 
 
@@ -23,7 +24,8 @@ class Phone(str):
 class PhoneBox(ttk.Frame):
     """``set(stored text)`` shows it; ``get()`` gives the text to store. The text is the original,
     byte for byte, unless a box was changed. A stored value that is not clearly a country code and
-    ten digits is shown as 'Saved as: ...' under empty boxes and kept unless a number is typed."""
+    ten digits is shown as 'Saved as: ...' under empty boxes and kept unless a number is typed
+    or the button under it (shown only then) removes it."""
 
     def __init__(self, master):
         super().__init__(master)
@@ -37,6 +39,8 @@ class PhoneBox(ttk.Frame):
         self.note = ttk.Label(self, foreground=MUTED)      # always placed, so the layout never jumps
         self.note.grid(row=1, column=0, columnspan=3, sticky="we")
         wrap_label(self.note)
+        self.remove_button = ttk.Button(self, text=REMOVE, command=self._remove)
+        self._removing = False
         self.country.trace_add("write", self._country_typed)
         self.number.trace_add("write", self._number_typed)
         for entry in (self.country_entry, self.number_entry):
@@ -80,6 +84,14 @@ class PhoneBox(ttk.Frame):
         self.number_entry.icursor("end")
         return "break"
 
+    def _remove(self) -> None:
+        """Drop the saved text that the boxes can't show. Nothing is stored until the form is
+        saved, so Cancel keeps it."""
+        self._removing = True
+        self.remove_button.grid_remove()
+        self.note.configure(text="The saved phone will be removed when you save.")
+        refit(self.winfo_toplevel())
+
     # -- value ---------------------------------------------------------------------------
     def _boxes(self) -> tuple[str, str]:
         return pf.limit_country(self.country.get()) or pf.DEFAULT_COUNTRY, pf.digits(self.number.get())
@@ -94,15 +106,19 @@ class PhoneBox(ttk.Frame):
         self._write(self.number, shown)
         self._last_number = shown
         self._boxes_at_load = self._boxes()
-        self.note.configure(text="" if parsed or not text.strip() else
-                            f"Saved as: {text.strip()}  (kept unless you type a new number)")
+        odd = not parsed and bool(text.strip())     # saved, but the boxes can't show it
+        self._removing = False
+        self.note.configure(text=f"Saved as: {text.strip()}  (kept unless you type a new number)"
+                            if odd else "")
+        if odd:
+            self.remove_button.grid(row=2, column=0, columnspan=3, sticky="w", pady=(2, 0))
+        else:
+            self.remove_button.grid_remove()
 
     def get(self) -> Phone:
-        if self._boxes() == self._boxes_at_load:
-            return Phone(self._loaded)              # untouched: exactly what was stored
-        country, number = self._boxes()
-        message = pf.problem(country, number)
-        result = Phone("" if message or not number else pf.format_stored(country, number))
+        text, message = pf.to_store(self._loaded, self._boxes_at_load, self._boxes(),
+                                    self._removing)
+        result = Phone(text)
         result.error = message
         return result
 

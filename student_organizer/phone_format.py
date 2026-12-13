@@ -3,7 +3,8 @@
 A phone is stored as text in ``contacts.phone``, the one home: '+1 (555) 123-4567'. Older copies of
 the app show that text as it is. A stored value that is not clearly a country code and ten digits
 (an extension, a short number, a note like 'call after 5') is never parsed, changed or cut: the
-form shows it as it is and saves it back unchanged unless a new number is typed.
+form shows it as it is and saves it back unchanged unless a new number is typed or the saved one
+is removed with its button.
 """
 
 from __future__ import annotations
@@ -117,6 +118,17 @@ def format_stored(country: str, number: str) -> str:
     if message := problem(country, number):
         raise ValueError(message)
     return f"+{limit_country(country) or DEFAULT_COUNTRY} {format_number(number)}"
+
+
+def to_store(saved: str, at_load: tuple[str, str], boxes: tuple[str, str],
+             remove: bool) -> tuple[str, str]:
+    """(the text to store, why it can't be saved or ''). ``at_load`` and ``boxes`` are the country
+    code and number digits when the form opened and now. Boxes left alone, or still without a
+    number, keep the ``saved`` text exactly; ``remove`` (the Remove button) drops it instead."""
+    if boxes == at_load or not (boxes[1] or at_load[1]):
+        return "" if remove else saved, ""
+    message = problem(*boxes)
+    return "" if message else format_stored(*boxes), message
 
 
 def display(text: str | None) -> str:

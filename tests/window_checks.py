@@ -1,19 +1,26 @@
 """Checks that a window, at its smallest size, hides and overlaps nothing.
 
-Used by the window tests (hidden windows, never shown). A hidden window still lays out its
-contents when ``update_idletasks`` runs, so the sizes read here are the ones a person would see.
+Used by test_shown_windows.py on windows that are really on screen, on GitHub's machines only.
+A hidden window can't be measured: on Windows and newer Macs it is never laid out and reports
+1x1 or an old size.
 """
 
 from __future__ import annotations
 
+import time
 import tkinter as tk
 from tkinter import ttk
 
-from student_organizer.window_fit import refit_now
+from student_organizer.window_fit import REFIT_DELAY_MS, SCREEN_MARGIN, clamp_panes, refit_now
 
 # A table's columns can be wider than the table (it scrolls sideways), so its asked-for
 # width is not something it must be given.
 SCROLLS = (ttk.Treeview,)
+SMALL_LAPTOP = (1280, 720)      # the smallest screen every window must fit (the app's own rule)
+
+LAYOUT_LIMIT_S = 5              # a window that is still changing after this long never settles
+QUIET_S = 4 * REFIT_DELAY_MS / 1000     # no change for this long: the delayed measuring is done too
+DONT_WAIT = 2                   # Tcl's TCL_DONT_WAIT: handle one waiting event, or return at once
 
 
 def descendants(widget):
@@ -22,40 +29,71 @@ def descendants(widget):
         yield from descendants(child)
 
 
+def settle(win) -> bool:
+    """Handle events until the window is on screen and nothing in it has changed size for a
+    moment. False if that has not happened in LAYOUT_LIMIT_S: the window never appeared, or
+    its parts keep resizing each other. One event at a time, because ``update()`` itself never
+    comes back from parts that set each other off."""
+    if not hasattr(win, "_size_changes"):
+        win._size_changes = 0
+
+        def changed(_event):            # every widget's size change also reaches its window
+            win._size_changes += 1
+        win.bind("<Configure>", changed, add="+")
+    end = time.monotonic() + LAYOUT_LIMIT_S
+    seen, quiet_since = -1, time.monotonic()
+    while time.monotonic() < end:
+        worked = win.tk.dooneevent(DONT_WAIT)
+        now = time.monotonic()
+        if win._size_changes != seen or not win.winfo_viewable():
+            seen, quiet_since = win._size_changes, now
+        elif now - quiet_since >= QUIET_S:
+            return True
+        if not worked:
+            time.sleep(0.005)
+    return False
+
+
 def placed(widget) -> bool:
     return widget.winfo_manager() in ("pack", "grid", "place")
 
 
 def showing(widget, win) -> bool:
-    """False for anything on a notebook page that is not the one on top (it is not laid out)."""
+    """False for anything inside a part that is put away on purpose (not packed or gridded, like
+    the Earlier notes of a student who has none) or on a notebook page that is not on top. A
+    control squeezed out of sight still counts as showing: that is what the checks look for."""
     node = widget
     while node is not win:
         parent = node.master
+        if not node.winfo_manager():
+            return False
         if isinstance(parent, ttk.Notebook) and parent.select() != str(node):
             return False
         node = parent
     return True
 
 
-def squeeze_to_smallest(win) -> tuple[int, int]:
-    """Make the window its smallest size and lay it out again; returns that size."""
-    for _ in range(3):          # wrapped labels change height when the width changes
+def squeeze_to_smallest(win) -> bool:
+    """Make the window its smallest size, as dragging its corner would. Returns whether it
+    settled (see ``settle``)."""
+    for _ in range(4):          # narrower means wrapped labels get taller, so the smallest size can grow
         refit_now(win)
-    w, h = win.wm_minsize()
-    win.geometry(f"{w}x{h}")
-    for _ in range(3):
-        refit_now(win)
-    return win.wm_minsize()
+        smallest = win.wm_minsize()
+        win.geometry(f"{smallest[0]}x{smallest[1]}")
+        if not settle(win):
+            return False
+        if win.wm_minsize() == smallest:
+            break
+    return True
 
 
 def problems(win, label: str = "") -> list[str]:
     """What is wrong with the window as it is now (empty list: nothing hidden or overlapping)."""
     found = []
-    win.update_idletasks()
     minw, minh = win.wm_minsize()
     if (win.winfo_width(), win.winfo_height()) != (minw, minh):
         found.append(f"{label}: the window reports {win.winfo_width()}x{win.winfo_height()}, "
-                     f"not its smallest size {minw}x{minh} (a hidden window must report real sizes)")
+                     f"not its smallest size {minw}x{minh}")
         return found
     for widget in descendants(win):
         if not placed(widget) or not showing(widget, win):
@@ -63,6 +101,9 @@ def problems(win, label: str = "") -> list[str]:
         name = f"{label}: {widget.winfo_class()} {widget}"
         master = widget.master
         width, height = widget.winfo_width(), widget.winfo_height()
+        if not widget.winfo_ismapped():
+            found.append(f"{name} has no room and is not shown")
+            continue
         if (widget.winfo_x() < 0 or widget.winfo_y() < 0
                 or widget.winfo_x() + width > master.winfo_width()
                 or widget.winfo_y() + height > master.winfo_height()):
@@ -73,7 +114,7 @@ def problems(win, label: str = "") -> list[str]:
                          f"{widget.winfo_reqwidth()}x{widget.winfo_reqheight()} it needs")
     for parent in (win, *descendants(win)):
         kids = [k for k in parent.winfo_children() if placed(k) and showing(k, win)
-                and k.winfo_width() > 1 and k.winfo_height() > 1]
+                and k.winfo_ismapped()]
         for i, a in enumerate(kids):
             for b in kids[i + 1:]:
                 across = min(a.winfo_x() + a.winfo_width(), b.winfo_x() + b.winfo_width()) \
@@ -82,6 +123,31 @@ def problems(win, label: str = "") -> list[str]:
                     - max(a.winfo_y(), b.winfo_y())
                 if across > 0 and down > 0:
                     found.append(f"{label}: {a.winfo_class()} {a} overlaps {b.winfo_class()} {b}")
+    return found
+
+
+def too_big_for_a_laptop(win, label: str = "") -> list[str]:
+    """Whether the smallest size leaves no room for the title bar and menu bar or taskbar on a
+    SMALL_LAPTOP screen (the test machine's own screen may be bigger)."""
+    most = tuple(side - margin for side, margin in zip(SMALL_LAPTOP, SCREEN_MARGIN))
+    width, height = win.wm_minsize()
+    if width <= most[0] and height <= most[1]:
+        return []
+    return [f"{label}: its smallest size {width}x{height} is over the {most[0]}x{most[1]} a "
+            f"{SMALL_LAPTOP[0]}x{SMALL_LAPTOP[1]} screen has room for"]
+
+
+def buttons_that_scroll_away(win, label: str, names) -> list[str]:
+    """Buttons with these texts that sit inside a scrolling area, where they can be out of sight."""
+    found = []
+    for widget in descendants(win):
+        if widget.winfo_class() == "TButton" and widget.cget("text") in names:
+            node = widget
+            while node is not win:
+                node = node.master
+                if isinstance(node, tk.Canvas):
+                    found.append(f"{label}: the {widget.cget('text')} button scrolls out of sight")
+                    break
     return found
 
 
@@ -101,9 +167,10 @@ def drag_dividers_to_both_ends(win, label: str = "") -> list[str]:
         for target in (0, total):
             for i in range(len(paned.panes()) - 1):
                 paned.sashpos(i, target)
-            for clamp in win._pane_clamps:
-                clamp()
-            win.update_idletasks()
+            clamp_panes(win)
+            if not settle(win):
+                found.append(f"{label}: never settles with the divider dragged to {target}")
+                return found
             for name in paned.panes():
                 pane = paned.nametowidget(name)
                 size = pane.winfo_width() if horizontal else pane.winfo_height()
@@ -112,6 +179,18 @@ def drag_dividers_to_both_ends(win, label: str = "") -> list[str]:
                     found.append(f"{label}: a pane of {paned} is {size}, needs {need}, with "
                                  f"the divider dragged to {target}")
     return found
+
+
+def sizes_that_never_settle(win, label: str, step: int, steps: int) -> list[str]:
+    """Resize the window from its smallest size, ``step`` pixels wider and taller at a time, and
+    back. Every size must settle: parts that keep resizing each other freeze the app, often only
+    at the few widths where a text wraps or a scrollbar appears."""
+    width, height = win.wm_minsize()
+    for i in (*range(steps), *reversed(range(steps))):
+        win.geometry(f"{width + i * step}x{height + i * step}")
+        if not settle(win):
+            return [f"{label}: never settles at about {width + i * step}x{height + i * step}"]
+    return []
 
 
 LINE_CHARS = 150        # one finding, cut to this many characters

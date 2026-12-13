@@ -6,9 +6,6 @@ from the hidden window with wait_window() replaced by a script that fills them i
 so they stay hidden and never wait for a person. If this computer has no usable Tk, these tests are skipped.
 """
 
-import shutil
-import tempfile
-import tkinter as tk
 import unittest
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -18,72 +15,33 @@ from student_organizer import app as appm
 from student_organizer import todos
 from student_organizer.contact_roles import ROLE_COUNSELOR, ROLE_PRIMARY
 from student_organizer.contacts import SELF
-from student_organizer.datepicker import CalendarPopup
-from student_organizer.email_templates import TemplatesDialog
-from student_organizer.email_update import UpdateWindow
-from student_organizer.practice import CompletionDialog, ProblemLibrary
+from student_organizer.practice import CompletionDialog
 from student_organizer.widgets import FormDialog, form_keys
-from tests import window_checks as wc
-from tests.helpers import IN_SANDBOX, INDIA,LOS_ANGELES, NEW_YORK, computer_in, write_outline
+from tests.app_case import AppCase
+from tests.helpers import INDIA, LOS_ANGELES, NEW_YORK, computer_in
+from tests.window_checks import descendants
+
+REAL_STARTUP = appm.App._startup        # AppCase replaces it
+TIMERS, DONT_WAIT = 8, 2                # Tcl's TCL_TIMER_EVENTS and TCL_DONT_WAIT
 
 
-REAL_STARTUP = appm.App._startup        # setUpClass replaces it
+class StartingTheApp(unittest.TestCase):
+    def test_the_window_is_shown_once_it_is_built(self):
+        """Catches: the app starting with no window at all. App() stays hidden (so tests can
+        build it unseen), and only main() shows it."""
+        with mock.patch.object(appm, "App") as app, mock.patch.object(appm, "enable_dpi_awareness"):
+            appm.main([])
+        self.assertEqual([c[0] for c in app.mock_calls], ["", "().deiconify", "().mainloop"])
 
 
-class HiddenApp(unittest.TestCase):
+class HiddenApp(AppCase):
     @classmethod
     def setUpClass(cls):
-        # The start-up prompt runs on a timer. On some Macs (Tk 8.6 with Python 3.10)
-        # merely opening a form sets the timer off, and the prompt waits for a click.
-        startup = mock.patch.object(appm.App, "_startup", lambda self: None)
-        startup.start()
-        cls.addClassCleanup(startup.stop)
-        if IN_SANDBOX:
-            raise unittest.SkipTest("needs window")
-        try:
-            with mock.patch.object(appm.updates, "is_dev_copy", return_value=True):
-                cls.app = appm.App()
-        except tk.TclError as exc:
-            raise unittest.SkipTest(f"Tk is not usable here: {exc}") from None
-        cls.app.withdraw()
-        cls.tmp = Path(tempfile.mkdtemp(prefix="so-app-test-"))
-        assert cls.app._open_db(cls.tmp / "data")
-        db = cls.db = cls.app.db
-
-        cls.sid = db.add_student(name="Made-up Ana", preferred_name="Annie",
-                                 grad_date="2028", active=1)
-        db.add_subject("Subject A")
-        db.set_student_subjects(cls.sid, ["Subject A"])
-        db.set_student_contacts(cls.sid, [
-            {"relationship": SELF, "email": "ana@example.com"},
-            {"relationship": "Mother", "name": "Pat", "email": "pat@example.com",
-             "role": ROLE_PRIMARY}])
-        db.add_meeting(cls.sid, meeting_at="2026-11-15 16:30", duration_min=90,
-                       title="Algebra", ai_summary="made-up summary", subject="Subject A")
-        db.add_message(cls.sid, sent_at="2026-11-16 10:00", recipient="Pat",
-                       channel="Email", subject="Update", body="made-up message")
-
-        from student_organizer import importers
-        rows, _ = importers.parse_problem_file(write_outline(cls.tmp / "outline.csv"))
-        cls.set_id = db.add_problem_set("Made-up Set")
-        db.add_problems_bulk(cls.set_id, rows)
-        cls.pids = [p["id"] for p in db.list_problems(cls.set_id)]
-        p1, p2, p3, p4, _p5 = cls.pids
-        # p1: exactly 80% (4 of 5)   p2: 75% (3 of 4)   p3: planned   p4: done, no count
-        db.add_attempt(cls.sid, problem_id=p1, attempted_at="2026-11-15 16:30",
-                       context="Session", num_questions=5, num_missed=1)
-        db.add_attempt(cls.sid, problem_id=p2, attempted_at="2026-11-15 16:30",
-                       context="Homework", num_questions=4, num_missed=1)
-        db.add_plan_item(cls.sid, p3, "Homework")
-        db.add_attempt(cls.sid, problem_id=p4, attempted_at="2026-11-15 16:30")
-
-        cls.app.student_id = cls.sid
-        cls.app._load_students()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.app._quit()
-        shutil.rmtree(cls.tmp, ignore_errors=True)
+        # Whatever the app does, its window can't come up on the owner's screen here.
+        shown = mock.patch.object(appm.App, "deiconify")
+        cls.shown = shown.start()
+        cls.addClassCleanup(shown.stop)
+        super().setUpClass()
 
     def setUp(self):
         self.app.show_var.set("All")
@@ -100,7 +58,11 @@ class HiddenApp(unittest.TestCase):
 
     # -- the window itself ---------------------------------------------------
     def test_window_stays_hidden(self):
-        """Catches: a change that makes the tests pop a window onto the owner's screen."""
+        """Catches: a change that makes the tests pop a window onto the owner's screen, such as
+        App() showing itself on a timer: on some Macs opening a form sets timers off."""
+        for _ in range(50):
+            self.app.tk.dooneevent(TIMERS | DONT_WAIT)
+        self.shown.assert_not_called()
         self.assertEqual(self.app.winfo_viewable(), 0)
 
     def test_tabs_group_like_with_like(self):
@@ -142,93 +104,6 @@ class HiddenApp(unittest.TestCase):
                          ["Edit student…", "Log session…", "Log parent message…",
                           "Write update…", "Log assignment completion…", "Delete student…"])
 
-    # -- no window is small enough to hide or overlap anything ------------------
-    def open_windows(self, action, kind=FormDialog):
-        """The windows of this kind that action() opens, left open (their wait is skipped)."""
-        seen = []
-        with mock.patch.object(kind, "wait_window", lambda win, _w=None: seen.append(win)):
-            action()
-        return seen
-
-    def check_smallest(self, win, label):
-        """Squeeze a window to its smallest size and return what is hidden or overlapping."""
-        wc.squeeze_to_smallest(win)
-        return wc.problems(win, label) + wc.drag_dividers_to_both_ends(win, label)
-
-    def test_main_window_hides_and_overlaps_nothing_at_its_smallest_size(self):
-        """Catches: a short or narrow window hiding a button (the Edit button under the student
-        list used to be pushed out), or a divider dragged to either end hiding a pane's controls.
-        Every tab of the student's row and both pages above it are checked, with a very long
-        student name (the header wraps instead of widening the window)."""
-        app, found = self.app, []
-        long_name = "Made-up " + "Longnamed " * 14
-        sid = self.db.add_student(name=long_name.strip())
-        try:
-            app._show_student(sid)
-            app.todo_tab.reload()
-            for page in (app.students_page, app.todo_tab):
-                app.main_tabs.select(page)
-                tabs = list(app.tabs.tabs()) if page is app.students_page else [None]
-                for tab in tabs:
-                    if tab:
-                        app.tabs.select(tab)
-                    label = f"{app.main_tabs.tab(page, 'text')}/{tab and app.tabs.tab(tab, 'text')}"
-                    found += self.check_smallest(app, label)
-        finally:
-            self.db.delete_student(sid)
-            app.student_id = self.sid
-            app._load_students()
-            app.main_tabs.select(app.students_page)
-            app.tabs.select(app.overview_tab)
-        if found:
-            self.fail(wc.report(found))
-        self.assertLessEqual(app.wm_minsize()[0], app.winfo_screenwidth())
-        self.assertLessEqual(app.wm_minsize()[1], app.winfo_screenheight())
-
-    def test_every_dialog_hides_and_overlaps_nothing_at_its_smallest_size(self):
-        """Catches: any dialog or pop-up window that can be made small enough to hide or overlap
-        a control (forms, lists, completion, library, write update, templates, settings,
-        calendar), or whose smallest size is bigger than the screen."""
-        app, db, found = self.app, self.db, []
-        problem = db.list_problems(self.set_id)[0]
-        windows = {}
-        windows["student form"] = self.open_windows(app._add_student)
-        windows["session form"] = self.open_windows(app._add_meeting)
-        windows["message form"] = self.open_windows(app._add_message)
-        windows["tag list"] = self.open_windows(lambda: app._edit_list("tag"),
-                                                appm.NameListDialog)
-        windows["completion"] = self.open_windows(
-            lambda: CompletionDialog(app, db, problem), CompletionDialog)
-        windows["settings"] = self.open_windows(
-            lambda: appm.SettingsDialog(app, lambda: self.tmp, lambda: None, lambda: None,
-                                        "16:30", lambda t: None), appm.SettingsDialog)
-        windows["calendar"] = self.open_windows(
-            lambda: CalendarPopup(app, date(2027, 1, 1)),
-            CalendarPopup)
-        windows["library"] = [ProblemLibrary(app, db)]
-        windows["templates"] = [TemplatesDialog(app, db)]
-        update = UpdateWindow(app, db, self.sid)
-        windows["write update, step 1"] = [update]
-        try:
-            for label, opened in windows.items():
-                self.assertTrue(opened, f"{label} did not open")
-                for win in opened:
-                    found += self.check_smallest(win, label)
-            for child in update.body.winfo_children():
-                child.destroy()
-            update._result("a@example.com", "", "made-up email text", Path("Made-up update.pdf"))
-            found += self.check_smallest(update, "write update, step 2")
-            for win in (w for opened in windows.values() for w in opened):
-                self.assertLessEqual(win.wm_minsize()[0], win.winfo_screenwidth())
-                self.assertLessEqual(win.wm_minsize()[1], win.winfo_screenheight())
-        finally:
-            for opened in windows.values():
-                for win in opened:
-                    if win.winfo_exists():
-                        win.destroy()
-        if found:
-            self.fail(wc.report(found))
-
     def test_message_form_matches_what_the_database_saves(self):
         """Catches: a box added to the parent-message form that is silently never saved."""
         fields, _people = self.app._message_fields()
@@ -260,8 +135,8 @@ class HiddenApp(unittest.TestCase):
         info = {k: v.get() for k, v in self.app.info_vars.items()}
         self.assertEqual(info["up_next"], "Homework: Linear Equations › Hard 1")
         self.assertEqual(info["grad"], "Class of 2028")
-        self.assertEqual(info["contacts"], f"Annie ({SELF})  ·  ana@example.com\n"
-                                           "Pat (Mother)  ·  pat@example.com")
+        self.assertEqual(info["contacts"], "Pat (Mother)  ·  pat@example.com\n"    # primary parent first
+                                           f"Annie ({SELF})  ·  ana@example.com")
 
     def test_message_goes_to_a_parent_before_the_student(self):
         """Catches: 'Log parent message' defaulting to the student, or the To box
@@ -294,9 +169,11 @@ class HiddenApp(unittest.TestCase):
             states.append((form.title(), form.wm_state(), form.winfo_viewable(),
                            form.winfo_toplevel().master.winfo_viewable()
                            if form.winfo_toplevel().master else None))
-            pending.pop(0)(form)
-            if form.winfo_exists():
-                form.destroy()
+            try:
+                pending.pop(0)(form)
+            finally:        # a form left open keeps the grab, and later tests fail for no reason
+                if form.winfo_exists():
+                    form.destroy()
         with mock.patch.object(kind, "wait_window", fill):
             action()
         self.assertEqual(pending, [], "a form never opened")
@@ -330,9 +207,10 @@ class HiddenApp(unittest.TestCase):
             form._ok()
 
         # Forms open in this order: student, then the three contact forms inside it.
-        self.run_forms(self.app._add_student, new_student, add_mother, add_self, cancel)
-        sid = self.app.student_id
+        before = {r["id"] for r in self.db.list_students(include_inactive=True)}
         try:
+            self.run_forms(self.app._add_student, new_student, add_mother, add_self, cancel)
+            sid = self.app.student_id
             self.assertNotEqual(sid, self.sid)
             self.assertEqual(self.db.get_student(sid)["preferred_name"], "Bobby")
             self.assertEqual([tuple(c)[2:] for c in self.db.list_contacts(sid)],
@@ -358,8 +236,9 @@ class HiddenApp(unittest.TestCase):
             self.assertEqual([tuple(c)[2:] for c in self.db.list_contacts(sid)],
                              [(SELF, "", "", "555-0199", "")])
         finally:
-            if sid != self.sid:
-                self.db.delete_student(sid)
+            for r in self.db.list_students(include_inactive=True):
+                if r["id"] not in before:
+                    self.db.delete_student(r["id"])
             self.app.student_id = self.sid
             self.app._load_students()
 
@@ -633,11 +512,11 @@ class HiddenApp(unittest.TestCase):
                      "phone": "555-0102"})
             box.none_var.set(True)
             box._sync()
-            self.assertEqual(str(box.phone.number_entry.cget("state")), "disabled")
+            self.assertTrue(box.phone.number_entry.instate(["disabled"]))
             self.assertEqual(box.get()["name"], "Ann")          # still there while greyed
             form._ok()
-        self.run_forms(self.app._edit_student, tick)
         try:
+            self.run_forms(self.app._edit_student, tick)
             kept = [(c["relationship"], c["name"], c["role"]) for c in self.db.list_contacts(self.sid)]
             self.assertIn(("School counselor", "Ann", ROLE_COUNSELOR), kept)
             self.assertEqual(self.db.get_student(self.sid)["no_counselor"], 1)
@@ -648,7 +527,7 @@ class HiddenApp(unittest.TestCase):
                 self.assertEqual(box.get()["name"], "Ann")
                 box.none_var.set(False)
                 box._sync()
-                self.assertEqual(str(box.phone.number_entry.cget("state")), "normal")
+                self.assertTrue(box.phone.number_entry.instate(["!disabled"]))
                 form._ok()
             self.run_forms(self.app._edit_student, untick)
             self.assertEqual(self.db.get_student(self.sid)["no_counselor"], 0)
@@ -662,7 +541,7 @@ class HiddenApp(unittest.TestCase):
     def test_primary_parent_and_counselor_boxes_save_with_their_marks(self):
         """Catches: the Primary parent or Counselor box not saving, the marks lost when the
         student is saved again for another reason, a half phone number being saved, or an old
-        phone note being cut when only the name changed."""
+        phone note being cut when only the name changed or impossible to remove."""
         def fill(form):
             form._widgets["primary_parent"][1].set({"relationship": "Stepmother", "name": "Joy",
                                                     "email": "joy@example.com",
@@ -671,8 +550,8 @@ class HiddenApp(unittest.TestCase):
             box.set({"name": "Ann", "email": "ann@example.com"})
             box.phone.number.set("5551234567")
             form._ok()
-        self.run_forms(self.app._edit_student, fill)
         try:
+            self.run_forms(self.app._edit_student, fill)
             rows = {c["role"]: c for c in self.db.list_contacts(self.sid)}
             self.assertEqual((rows[ROLE_PRIMARY]["relationship"], rows[ROLE_PRIMARY]["phone"]),
                              ("Stepmother", "call after 5"))
@@ -687,6 +566,16 @@ class HiddenApp(unittest.TestCase):
             self.assertEqual(again[ROLE_PRIMARY]["phone"], "call after 5")
             self.assertEqual(again[ROLE_COUNSELOR]["phone"], "+1 (555) 123-4567")
 
+            def remove_note(form):
+                primary = form._widgets["primary_parent"][1].phone
+                self.assertEqual(primary.remove_button.winfo_manager(), "grid")
+                self.assertEqual(form._widgets["counselor"][1].phone.remove_button.winfo_manager(), "")
+                primary.remove_button.invoke()
+                form._ok()
+            self.run_forms(self.app._edit_student, remove_note)
+            again = {c["role"]: c for c in self.db.list_contacts(self.sid)}
+            self.assertEqual(again[ROLE_PRIMARY]["phone"], "")
+
             def half_number(form):
                 form._widgets["counselor"][1].phone.number.set("555")
                 form._ok()
@@ -700,25 +589,6 @@ class HiddenApp(unittest.TestCase):
                 {"relationship": "Mother", "name": "Pat", "email": "pat@example.com",
                  "role": ROLE_PRIMARY}])
             self.app._after_change()
-
-    def test_student_form_scrolls_and_keeps_save_and_cancel_in_view(self):
-        """Catches: the taller student form being cut off on a small screen: its smallest size
-        must fit a 1280x720 screen with the Save and Cancel buttons fully inside the window."""
-        form = self.open_windows(self.app._add_student)[0]
-        try:
-            wc.squeeze_to_smallest(form)
-            width, height = form.wm_minsize()
-            self.assertLessEqual((width, height), (1280, 720))
-            buttons = [w for w in wc.descendants(form) if isinstance(w, tk.Misc) and
-                       w.winfo_class() == "TButton" and w.cget("text") in ("Save", "Cancel")]
-            self.assertEqual(len(buttons), 2)
-            for b in buttons:
-                self.assertLessEqual(b.winfo_rooty() + b.winfo_height(),
-                                     form.winfo_rooty() + form.winfo_height())
-            if wc.problems(form, "student form"):
-                self.fail(wc.report(wc.problems(form, "student form")))
-        finally:
-            form.destroy()
 
     def test_write_update_puts_people_in_to_or_cc_and_keeps_them_apart(self):
         """Catches: a CC person landing in To (or the stored update and the parent-message log
@@ -768,13 +638,13 @@ class HiddenApp(unittest.TestCase):
         win = email_update.UpdateWindow(self.app, self.db, self.sid)
         try:
             win._result("pat@example.com", "", "text", Path("Made-up.pdf"))
-            labels = [w for w in wc.descendants(win.body) if w.winfo_class() == "TLabel"
+            labels = [w for w in descendants(win.body) if w.winfo_class() == "TLabel"
                       and w.cget("text") == "Nobody is CC'd"]
             self.assertEqual(len(labels), 1)
             self.assertNotEqual(str(labels[0].cget("foreground")), email_update.PROBLEM)
-            copies = [w for w in wc.descendants(win.body) if w.winfo_class() == "TButton"
+            copies = [w for w in descendants(win.body) if w.winfo_class() == "TButton"
                       and w.cget("text") == "Copy"]
-            self.assertEqual(sorted(str(c.cget("state")) for c in copies), ["disabled", "normal"])
+            self.assertEqual([c.instate(["disabled"]) for c in copies], [False, True])    # To, CC
         finally:
             win.destroy()
 
@@ -976,8 +846,8 @@ class HiddenApp(unittest.TestCase):
             self.type_in(form, first_name="Made-up Anna", last_name="Example",
                          email="new@example.com")
             form._ok()
-        self.run_forms(self.app._edit_student, shows)
         try:
+            self.run_forms(self.app._edit_student, shows)
             row = self.db.get_student(self.sid)
             self.assertEqual((row["name"], row["first_name"], row["last_name"]),
                              ("Made-up Anna Example", "Made-up Anna", "Example"))
@@ -1215,8 +1085,8 @@ class HiddenApp(unittest.TestCase):
         def leave_alone(form):
             self.assertTrue(form._widgets["tags"][1]["vars"]["Before Software"].get())
             form._ok()
-        self.run_forms(self.app._edit_student, tick)
         try:
+            self.run_forms(self.app._edit_student, tick)
             self.run_forms(self.app._edit_student, leave_alone)  # editing keeps the tag
             self.assertEqual(self.db.get_student_tags(self.sid), ["Before Software"])
             self.assertIn("Before Software", self.app.subheader.cget("text"))

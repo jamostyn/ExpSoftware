@@ -22,9 +22,11 @@ it has not been guessed.
 | Main window size | opens at 1200×760 (never bigger than the screen); smallest size measured from its content | `app.OPENING_SIZE`, `window_fit.fit` | A typed-in minimum can be too big for a laptop or too small for the content (the Edit button was hidden) |
 | Student list opening width | 380 px, draggable down to what its buttons need | `app.LEFT_PANE_WIDTH` | Roomy enough for the four columns |
 | Rows a table asks for | 4 (it scrolls; shows more when the window is taller) | `app.SHORT_TABLE_ROWS`, `widgets.Table` | The window's smallest height follows controls, not how many rows could be shown |
+| Rows a Practice table asks for | 2 | `app.PRACTICE_TABLE_ROWS` | Two tables sit above each other there; more rows would not fit a 1280x720 screen |
+| Long student name | over 40 characters | `app.LONG_NAME` | Gets a smaller heading, so it doesn't fill the window with big lines |
 | What a table / text box asks for sideways | 160 px / 20 characters, 3 lines | `window_fit.MIN_TABLE_WIDTH`, `MIN_TEXT_COLS`, `MIN_TEXT_ROWS` | Wider columns scroll sideways; a text box opens bigger (`ScrolledText.wanted`) when there is room |
 | Screen room kept back | 20×50 px frame (Windows: of the monitor's work area); 40×100 px elsewhere | `window_fit.FRAME_ROOM`, `SCREEN_MARGIN` | Title bar, frame, taskbar / Dock and menu bar; a window's smallest size is capped to what remains |
-| Divider thickness assumed | 8 px | `window_fit.SASH_ROOM` | Keeps a dragged divider from squeezing a pane by its own thickness |
+| Divider thickness assumed | 10 px | `window_fit.SASH_ROOM` | At least what any system draws (about 5). Keeps a dragged divider from squeezing a pane by its own thickness |
 | Wait before measuring again | 30 ms | `window_fit.REFIT_DELAY_MS` | Content often changes several times at once; measure once |
 | Narrowest a wrapped label wraps | 60 px | `window_fit.MIN_WRAP` | Stops a one-letter-wide column |
 | Window never limited below | 200 px | `window_fit.FLOOR` | Guards a screen size that cannot be read |
@@ -47,6 +49,9 @@ it has not been guessed.
 | Contacts every student needs | a primary parent and a counselor, each with an email or phone | `contacts.REQUIRED_CONTACTS` | The owner (2026-12-10). Read from the contact's saved role; the counselor is not asked for when the student is marked *No counselor*. Only the version 14 upgrade reads the relationship words (`contact_roles.PARENT_WORDS`, `COUNSELOR_WORDS`) |
 | Phone number | country code 1 to 3 digits (starts at 1), number 10 digits, stored as `+1 (555) 123-4567` | `phone_format.DEFAULT_COUNTRY`, `COUNTRY_DIGITS`, `NUMBER_DIGITS` | The owner. A stored number is only changed when its boxes are edited |
 | Form scroll area asks for | 200 px high | `scroll_body.ASK_HEIGHT` | Small enough that any form can shrink to a laptop screen; it opens at its content's height |
+| Scroll area: room kept beside it | 80 px | `scroll_body.BESIDE_ROOM` | Its scrollbar and the window's padding, so a window with one still fits the screen |
+| Scroll area: one wheel step | 20 px | `scroll_body.LINE_PIXELS` | About one line of text |
+| Write update's lists ask for at most | 520 px wide | `email_update.LIST_WIDTH` | A long session title scrolls sideways instead of making the window's smallest size wider |
 | AI summary due | 2 hours after a session ends | `sessions.SUMMARY_DELAY` | The owner: AI notes arrive about two hours after a session (2026-12-09). Sets the *Needs AI summary* flag |
 | Assumed session length | 60 minutes | `sessions.DEFAULT_LENGTH_MIN` | For a session logged with no length, to find when it ended; matches the new-session default |
 | Address separator | `; ` | `update_recipients.ADDRESS_SEPARATOR` | What Outlook puts between addresses, so a pasted line splits into separate recipients |
@@ -62,7 +67,8 @@ it has not been guessed.
 | Setting | Value | Where | Why |
 |---|---|---|---|
 | Stuck-test limit | 120 seconds for each test | `tests/__init__.py` (`STUCK_AFTER_S`) | Stops a hung test and prints where. Per test, not per run: the whole run takes 40 to 105 seconds on GitHub's Windows machines, and slow ones went over 120. GitHub's own limit caps the run |
+| Window must settle within | 5 seconds | `tests/window_checks.py` (`LAYOUT_LIMIT_S`) | A window still changing size after that has parts that keep resizing each other |
 
-No switches: every test runs with the window hidden, so there is nothing to turn on
-or off. The tests redirect the settings folder to a throwaway location in
+No switches: tests run with the window hidden, except `tests/test_shown_windows.py`, which shows windows and runs only
+where `GITHUB_ACTIONS` is set (GitHub's machines). The tests redirect the settings folder to a throwaway location in
 `tests/__init__.py`.

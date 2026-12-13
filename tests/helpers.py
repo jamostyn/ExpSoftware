@@ -22,6 +22,8 @@ IN_SANDBOX = bool(os.environ.get("SANDBOX_RUNTIME"))
 # GitHub's test machines set CI=true. Tests that drive other Mac apps (osascript, Terminal) skip there
 # too; the run summary lists them as "Mac only" (.github/workflows/tests.yml).
 IN_CI = os.environ.get("CI", "").lower() == "true"
+# Only GitHub's machines set this one. Real windows may be shown there and nowhere else.
+ON_GITHUB = bool(os.environ.get("GITHUB_ACTIONS")) and not IN_SANDBOX
 needs_real_mac_apps = unittest.skipIf(
     IN_SANDBOX or IN_CI, "Mac only: drives other Mac apps (osascript); not in the sandbox or on GitHub")
 # The sandbox also stops git from making a repository (its hooks folder is protected) and stops
