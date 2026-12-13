@@ -13,6 +13,7 @@ from tkinter import messagebox, ttk
 from .db import collapse, first_last
 from .times import DATETIME_FMT
 from .widgets import ScrolledText, center_on
+from .window_fit import wrap_label
 
 UPDATE = "My update"
 # Every slot, in the order the editor offers them: (name, what it becomes).
@@ -87,7 +88,7 @@ def load(db, parent=None) -> list[dict]:
     try:
         return db.get_templates() or [dict(t) for t in DEFAULT_TEMPLATES]
     except ValueError as exc:
-        messagebox.showerror("Update email templates", f"{exc}\n\nUsing the starting "
+        messagebox.showerror("Email templates", f"{exc}\n\nUsing the starting "
                              "template for now; your file has not been changed.", parent=parent)
         return [dict(t) for t in DEFAULT_TEMPLATES]
 
@@ -98,7 +99,7 @@ class TemplatesDialog(tk.Toplevel):
 
     def __init__(self, parent, db, on_save=lambda templates: None):
         super().__init__(parent)
-        self.title("Update email templates")
+        self.title("Email templates")
         self.transient(parent)
         self.db, self.on_save = db, on_save
         self.templates = load(db, parent)
@@ -107,20 +108,24 @@ class TemplatesDialog(tk.Toplevel):
         side = ttk.Frame(self, padding=(12, 12, 6, 12))
         side.pack(side="left", fill="y")
         ttk.Label(side, text="Templates").pack(anchor="w")
-        self.listbox = tk.Listbox(side, height=12, width=22, exportselection=False)
+        ttk.Button(side, text="Delete", command=self.delete).pack(side="bottom", fill="x")
+        ttk.Button(side, text="New", command=self.new).pack(side="bottom", fill="x", pady=(6, 2))
+        self.listbox = tk.Listbox(side, height=6, width=22, exportselection=False)
         self.listbox.pack(fill="y", expand=True)
         self.listbox.bind("<<ListboxSelect>>", lambda e: self._show(self._picked()))
-        ttk.Button(side, text="New", command=self.new).pack(fill="x", pady=(6, 2))
-        ttk.Button(side, text="Delete", command=self.delete).pack(fill="x")
 
         main = ttk.Frame(self, padding=(6, 12, 12, 12))
         main.pack(side="left", fill="both", expand=True)
+        bar = ttk.Frame(main)           # packed first: a short window squeezes the text, not Save
+        bar.pack(side="bottom", anchor="e", pady=(8, 0))
+        ttk.Button(bar, text="Save", command=self.save).pack(side="left", padx=4)
+        ttk.Button(bar, text="Cancel", command=self.destroy).pack(side="left")
         row = ttk.Frame(main)
         row.pack(fill="x")
         ttk.Label(row, text="Name").pack(side="left")
         self.name_var = tk.StringVar()
         ttk.Entry(row, textvariable=self.name_var, width=30).pack(side="left", padx=6)
-        self.box = ScrolledText(main, height=16, width=70)
+        self.box = ScrolledText(main, height=8, width=70)
         self.box.pack(fill="both", expand=True, pady=(6, 4))
         ttk.Label(main, text="Insert at the cursor (filled in for each email):").pack(anchor="w")
         slots = ttk.Frame(main)
@@ -128,12 +133,10 @@ class TemplatesDialog(tk.Toplevel):
         for n, (slot, _) in enumerate(SLOTS):
             ttk.Button(slots, text=f"[{slot}]", command=lambda s=slot: self.insert(s)).grid(
                 row=n // 3, column=n % 3, sticky="w", padx=(0, 4), pady=1)
-        ttk.Label(main, wraplength=520, foreground="#555555", text="  ".join(
-            f"[{slot}]: {meaning}." for slot, meaning in SLOTS)).pack(anchor="w", pady=(4, 0))
-        bar = ttk.Frame(main)
-        bar.pack(anchor="e", pady=(8, 0))
-        ttk.Button(bar, text="Save", command=self.save).pack(side="left", padx=4)
-        ttk.Button(bar, text="Cancel", command=self.destroy).pack(side="left")
+        meanings = ttk.Label(main, foreground="#555555", text="  ".join(
+            f"[{slot}]: {meaning}." for slot, meaning in SLOTS))
+        meanings.pack(fill="x", pady=(4, 0))
+        wrap_label(meanings)
 
         self._refresh_list()
         self._show(0)
@@ -193,13 +196,13 @@ class TemplatesDialog(tk.Toplevel):
         self._keep()
         names_ = [t["name"].lower() for t in self.templates]
         if any(not n for n in names_) or len(set(names_)) != len(names_):
-            messagebox.showwarning("Update email templates",
+            messagebox.showwarning("Email templates",
                                    "Give every template its own name.", parent=self)
             return
         try:
             self.db.set_templates(self.templates)
         except OSError as exc:
-            messagebox.showerror("Update email templates",
+            messagebox.showerror("Email templates",
                                  f"Couldn't save the templates:\n\n{exc}", parent=self)
             return
         self.on_save(self.templates)

@@ -16,8 +16,12 @@ from unittest import mock
 
 from student_organizer import app as appm
 from student_organizer.contacts import SELF
-from student_organizer.practice import CompletionDialog
+from student_organizer.datepicker import CalendarPopup
+from student_organizer.email_templates import TemplatesDialog
+from student_organizer.email_update import UpdateWindow
+from student_organizer.practice import CompletionDialog, ProblemLibrary
 from student_organizer.widgets import FormDialog, form_keys
+from tests import window_checks as wc
 from tests.helpers import IN_SANDBOX, INDIA,LOS_ANGELES, NEW_YORK, computer_in, write_outline
 
 
@@ -96,14 +100,129 @@ class HiddenApp(unittest.TestCase):
         """Catches: a change that makes the tests pop a window onto the owner's screen."""
         self.assertEqual(self.app.winfo_viewable(), 0)
 
-    def test_tab_order(self):
-        """Catches: tabs being reordered while app.py still switches to them by
-        number (select(1) = Sessions, select(2) = Parent Messages, select(3) = Practice,
-        App.TODO_TAB = To-do). The To-do title carries a count, e.g. "To-do (3)"."""
-        tabs = self.app.tabs
-        self.assertEqual([tabs.tab(i, "text").split(" (")[0] for i in range(tabs.index("end"))],
-                         ["Overview", "Sessions", "Parent Messages", "Practice", "To-do"])
-        self.assertEqual(tabs.tab(self.app.TODO_TAB, "text").split(" (")[0], "To-do")
+    def test_tabs_group_like_with_like(self):
+        """Catches: the To-do list (all students) going back into the row of tabs that
+        belong to one student, or those tabs changing with the selection. The row for the
+        chosen student is Overview / Sessions / Parent messages / Practice; the row above it
+        is Students / To-do, and choosing another student leaves that row as it was."""
+        app = self.app
+        names = lambda nb: [nb.tab(i, "text").split(" (")[0] for i in range(nb.index("end"))]
+        self.assertEqual(names(app.tabs), ["Overview", "Sessions", "Parent messages", "Practice"])
+        self.assertEqual(names(app.main_tabs), ["Students", "To-do"])
+        before = [app.main_tabs.tab(i, "text") for i in range(app.main_tabs.index("end"))]
+        other = self.db.add_student(name="Made-up Cy")
+        try:
+            app._show_student(other)
+            self.assertEqual([app.main_tabs.tab(i, "text") for i in
+                              range(app.main_tabs.index("end"))][0], before[0])
+            self.assertEqual(names(app.tabs), ["Overview", "Sessions", "Parent messages",
+                                               "Practice"])
+        finally:
+            self.db.delete_student(other)
+            app.student_id = self.sid
+            app._load_students()
+
+    def test_menus_group_like_with_like(self):
+        """Catches: a menu mixing what covers every student with what is done to the chosen
+        one (the subject and tag lists, problem library and email templates once sat under
+        Student; the Practice menu held only the library)."""
+        menubar = self.app.nametowidget(self.app.cget("menu"))
+        menus = {menubar.entrycget(i, "label"): menubar.nametowidget(menubar.entrycget(i, "menu"))
+                 for i in range(menubar.index("end") + 1)}
+        labels = lambda m: [m.entrycget(i, "label") for i in range(m.index("end") + 1)
+                            if m.type(i) == "command"]
+        self.assertEqual(list(menus), ["File", "All students", "Selected student", "Help"])
+        self.assertEqual(labels(menus["All students"]),
+                         ["New student…", "Subject list…", "Tag list…", "Problem library…",
+                          "Email templates…"])
+        self.assertEqual(labels(menus["Selected student"]),
+                         ["Edit student…", "Log session…", "Log parent message…",
+                          "Write update…", "Log assignment completion…", "Delete student…"])
+
+    # -- no window is small enough to hide or overlap anything ------------------
+    def open_windows(self, action, kind=FormDialog):
+        """The windows of this kind that action() opens, left open (their wait is skipped)."""
+        seen = []
+        with mock.patch.object(kind, "wait_window", lambda win, _w=None: seen.append(win)):
+            action()
+        return seen
+
+    def check_smallest(self, win, label):
+        """Squeeze a window to its smallest size and return what is hidden or overlapping."""
+        wc.squeeze_to_smallest(win)
+        return wc.problems(win, label) + wc.drag_dividers_to_both_ends(win, label)
+
+    def test_main_window_hides_and_overlaps_nothing_at_its_smallest_size(self):
+        """Catches: a short or narrow window hiding a button (the Edit button under the student
+        list used to be pushed out), or a divider dragged to either end hiding a pane's controls.
+        Every tab of the student's row and both pages above it are checked, with a very long
+        student name (the header wraps instead of widening the window)."""
+        app, found = self.app, []
+        long_name = "Made-up " + "Longnamed " * 14
+        sid = self.db.add_student(name=long_name.strip())
+        try:
+            app._show_student(sid)
+            app.todo_tab.reload()
+            for page in (app.students_page, app.todo_tab):
+                app.main_tabs.select(page)
+                tabs = list(app.tabs.tabs()) if page is app.students_page else [None]
+                for tab in tabs:
+                    if tab:
+                        app.tabs.select(tab)
+                    label = f"{app.main_tabs.tab(page, 'text')}/{tab and app.tabs.tab(tab, 'text')}"
+                    found += self.check_smallest(app, label)
+        finally:
+            self.db.delete_student(sid)
+            app.student_id = self.sid
+            app._load_students()
+            app.main_tabs.select(app.students_page)
+            app.tabs.select(app.overview_tab)
+        self.assertEqual(found, [])
+        self.assertLessEqual(app.wm_minsize()[0], app.winfo_screenwidth())
+        self.assertLessEqual(app.wm_minsize()[1], app.winfo_screenheight())
+
+    def test_every_dialog_hides_and_overlaps_nothing_at_its_smallest_size(self):
+        """Catches: any dialog or pop-up window that can be made small enough to hide or overlap
+        a control (forms, lists, completion, library, write update, templates, settings,
+        calendar), or whose smallest size is bigger than the screen."""
+        app, db, found = self.app, self.db, []
+        problem = db.list_problems(self.set_id)[0]
+        windows = {}
+        windows["student form"] = self.open_windows(app._add_student)
+        windows["session form"] = self.open_windows(app._add_meeting)
+        windows["message form"] = self.open_windows(app._add_message)
+        windows["tag list"] = self.open_windows(lambda: app._edit_list("tag"),
+                                                appm.NameListDialog)
+        windows["completion"] = self.open_windows(
+            lambda: CompletionDialog(app, db, problem), CompletionDialog)
+        windows["settings"] = self.open_windows(
+            lambda: appm.SettingsDialog(app, lambda: self.tmp, lambda: None, lambda: None,
+                                        "16:30", lambda t: None), appm.SettingsDialog)
+        windows["calendar"] = self.open_windows(
+            lambda: CalendarPopup(app, date(2027, 1, 1)),
+            CalendarPopup)
+        windows["library"] = [ProblemLibrary(app, db)]
+        windows["templates"] = [TemplatesDialog(app, db)]
+        update = UpdateWindow(app, db, self.sid)
+        windows["write update, step 1"] = [update]
+        try:
+            for label, opened in windows.items():
+                self.assertTrue(opened, f"{label} did not open")
+                for win in opened:
+                    found += self.check_smallest(win, label)
+            for child in update.body.winfo_children():
+                child.destroy()
+            update._result("a@example.com", "made-up email text", Path("Made-up update.pdf"))
+            found += self.check_smallest(update, "write update, step 2")
+            for win in (w for opened in windows.values() for w in opened):
+                self.assertLessEqual(win.wm_minsize()[0], win.winfo_screenwidth())
+                self.assertLessEqual(win.wm_minsize()[1], win.winfo_screenheight())
+        finally:
+            for opened in windows.values():
+                for win in opened:
+                    if win.winfo_exists():
+                        win.destroy()
+        self.assertEqual(found, [])
 
     def test_message_form_matches_what_the_database_saves(self):
         """Catches: a box added to the parent-message form that is silently never saved."""
@@ -475,7 +594,7 @@ class HiddenApp(unittest.TestCase):
 
     def test_todo_tab_lists_and_opens_where_the_work_is(self):
         """Catches: automatic to-dos not reaching the tab (or its count); opening an
-        update to-do not landing on that student's Parent Messages tab; or a hand-added
+        update to-do not landing on that student's Parent messages tab; or a hand-added
         to-do not being saved."""
         app = self.app
         other = self.db.add_student(name="Made-up Ben")
@@ -485,12 +604,13 @@ class HiddenApp(unittest.TestCase):
             rows = {(t.student, t.text) for t in tab.items.values()}
             self.assertIn(("Made-up Ben", "Send an update (nothing sent yet)"), rows)
             self.assertIn(("Made-up Ben", "Add a parent contact and a counselor contact"), rows)
-            self.assertEqual(app.tabs.tab(app.TODO_TAB, "text"), f"To-do ({len(tab.items)})")
+            self.assertEqual(app.main_tabs.tab(app.todo_tab, "text"), f"To-do ({len(tab.items)})")
             iid = next(i for i, t in tab.items.items()
                        if t.student == "Made-up Ben" and t.go == "messages")
             tab.tree.selection_set(iid)
             tab.open_selected()
-            self.assertEqual((app.student_id, app.tabs.index("current")), (other, 2))
+            self.assertEqual((app.student_id, app.main_tabs.select(), app.tabs.select()),
+                             (other, str(app.students_page), str(app.messages_tab)))
 
             def fill(form):
                 form._widgets["text"][1].set("Print the practice sheet")
@@ -506,7 +626,8 @@ class HiddenApp(unittest.TestCase):
             app.student_id = self.sid
             app._load_students()
             app._after_change()
-            app.tabs.select(0)
+            app.main_tabs.select(app.students_page)
+            app.tabs.select(app.overview_tab)
 
     def test_session_subject_is_automatic_with_one_and_chosen_with_several(self):
         """Catches: a one-subject student's session not getting that subject; a session
@@ -924,21 +1045,21 @@ class HiddenApp(unittest.TestCase):
             self.app.student_id = self.sid
             self.app._load_students()
 
-    def test_student_menu_opens_the_tag_list(self):
-        """Catches: Student → Edit tag list… missing, or opening the subject list."""
+    def test_all_students_menu_opens_the_tag_list(self):
+        """Catches: All students → Tag list… missing, or opening the subject list."""
         menubar = self.app.nametowidget(self.app.cget("menu"))
         student = next(m for m in menubar.winfo_children()
-                       if any(m.type(i) == "command" and m.entrycget(i, "label") == "New student…"
+                       if any(m.type(i) == "command" and m.entrycget(i, "label") == "Tag list…"
                               for i in range(m.index("end") + 1)))
         labels = {student.entrycget(i, "label"): i for i in range(student.index("end") + 1)
                   if student.type(i) == "command"}
         with mock.patch.object(self.app, "_edit_list") as edit:
-            student.invoke(labels["Edit tag list…"])
-            student.invoke(labels["Edit subject list…"])
+            student.invoke(labels["Tag list…"])
+            student.invoke(labels["Subject list…"])
         self.assertEqual([c.args for c in edit.call_args_list], [("tag",), ("subject",)])
 
     def test_tag_list_editor_works_on_tags_not_subjects(self):
-        """Catches: Student → Edit tag list… opening (or changing) the subject list."""
+        """Catches: All students → Tag list… opening (or changing) the subject list."""
         def add(dialog):
             self.assertEqual(dialog.title(), "Tag list")
             self.assertEqual(dialog.listbox.get(0, "end"), ("Before Software",))

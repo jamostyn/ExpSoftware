@@ -92,9 +92,12 @@ Put it in `compat.py` and import it. Guarded by
 
 ## Reorder or add a tab
 
-`app.py` switches tabs by position: `tabs.select(1)` Sessions,
-`tabs.select(2)` Parent Messages, `tabs.select(3)` Practice (two places).
-Guard: `test_tab_order`.
+Two rows of tabs: `main_tabs` (Students, To-do: views across all students) and, inside the Students
+page, `tabs` (Overview, Sessions, Parent messages, Practice: views of the selected student). A tab
+that covers all students goes in `main_tabs`; one about the selected student goes in `tabs`
+(`code-standards`: menus and tabs group like with like). Tabs are switched by widget
+(`App._show_tab(self.sessions_tab)`), never by position. Menus follow the same split (File | All students |
+Selected student | Help). Guards: `test_tabs_group_like_with_like`, `test_menus_group_like_with_like`.
 
 ## Rename the app, an icon, or a build output
 
@@ -122,6 +125,11 @@ keep the old address until `git remote set-url` is run in them.
 
 ## Open a new window
 
-Place it with `widgets.center_on(win, parent)`. Give any widget with an
+Build all of it, then place it with `widgets.center_on(win, parent)`: that also sets its smallest
+size from its content (`window_fit.fit`); never type a `minsize`. Pack the button bar first (`side="bottom"`)
+or grid it outside the scrolling part. Tables and text boxes ask for few rows (`Table`, `ScrolledText`
+do), long labels use `window_fit.wrap_label`, every `ttk.PanedWindow` gets `limit_panes`, and a change to
+the content after the window is built calls `window_fit.refit(win)`. Add the window to
+`test_every_dialog_hides_and_overlaps_nothing_at_its_smallest_size` in `tests/test_app_hidden.py`. Give any widget with an
 explicit light background `TEXT_FG` as well. Never call `lift()`,
 `-topmost` or a focus grab that would pull a hidden test window on screen.

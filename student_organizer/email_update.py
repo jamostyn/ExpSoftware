@@ -15,6 +15,7 @@ from . import email_templates, notes_pdf, sessions
 from .compat import FILE_MANAGER, open_path, ui_font
 from .contacts import SELF, contact_name, describe_contact, email_line
 from .widgets import ScrolledText, center_on
+from .window_fit import refit, wrap_label
 
 
 def pdf_name(folder, when: datetime) -> str:
@@ -45,6 +46,11 @@ class UpdateWindow(tk.Toplevel):
     # -- step 1: choose --------------------------------------------------------
     def _choose(self):
         b = self.body
+        # The buttons are packed first, so a short window squeezes the lists, never the buttons.
+        bar = ttk.Frame(b)
+        bar.pack(side="bottom", fill="x", pady=(10, 0))
+        ttk.Button(bar, text="Cancel", command=self.destroy).pack(side="right")
+        ttk.Button(bar, text="Write update", command=self.write).pack(side="right", padx=4)
         all_sessions = self.db.list_meetings(self.sid)
         last = self.db.last_update_at(self.sid)
         new = sessions.since(all_sessions, last)
@@ -53,7 +59,7 @@ class UpdateWindow(tk.Toplevel):
                            "No update written yet: every past session is ticked."),
                   foreground="#555555").pack(anchor="w")
         self.session_vars = {}
-        listing = self._scroll_list(b, height=170)
+        listing = self._scroll_list(b, height=110)
         for s in sorted(all_sessions, key=lambda s: s["meeting_at"] or "", reverse=True):
             flags = [w for w in ("new since last update" if s["id"] in new else "",
                                  sessions.status(s).lower()) if w]
@@ -81,7 +87,7 @@ class UpdateWindow(tk.Toplevel):
 
         ttk.Label(b, text="Your update (in your own words)", font=ui_font(10, "bold")).pack(
             anchor="w", pady=(10, 2))
-        self.update_box = ScrolledText(b, height=8, width=70)
+        self.update_box = ScrolledText(b, height=5, width=70)
         self.update_box.pack(fill="both", expand=True)
         row = ttk.Frame(b)
         row.pack(fill="x", pady=(6, 0))
@@ -90,16 +96,12 @@ class UpdateWindow(tk.Toplevel):
         self.template_combo = ttk.Combobox(row, textvariable=self.template_var,
                                            state="readonly", width=30)
         self.template_combo.pack(side="left", padx=6)
-        ttk.Button(row, text="Edit templates…", command=lambda: email_templates.TemplatesDialog(
+        ttk.Button(row, text="Email templates…", command=lambda: email_templates.TemplatesDialog(
             self, self.db, on_save=self._set_templates)).pack(side="left")
         self._set_templates(email_templates.load(self.db, self))
         self.log_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(b, variable=self.log_var,
                         text="Also log it under Parent messages").pack(anchor="w", pady=(6, 0))
-        bar = ttk.Frame(b)
-        bar.pack(fill="x", pady=(10, 0))
-        ttk.Button(bar, text="Cancel", command=self.destroy).pack(side="right")
-        ttk.Button(bar, text="Write update", command=self.write).pack(side="right", padx=4)
 
     def _scroll_list(self, master, height):
         """A scrolling area for a long list of tick boxes."""
@@ -171,6 +173,12 @@ class UpdateWindow(tk.Toplevel):
     # -- step 3: copy ----------------------------------------------------------
     def _result(self, to: str, body: str, path):
         b = self.body
+        bar = ttk.Frame(b)
+        bar.pack(side="bottom", fill="x", pady=(6, 0))
+        ttk.Button(bar, text="Open PDF", command=lambda: open_path(path)).pack(side="left")
+        ttk.Button(bar, text=f"Show in {FILE_MANAGER}",
+                   command=lambda: open_path(path.parent)).pack(side="left", padx=4)
+        ttk.Button(bar, text="Done", command=self.destroy).pack(side="right")
         ttk.Label(b, text="To", font=ui_font(10, "bold")).pack(anchor="w")
         row = ttk.Frame(b)
         row.pack(fill="x")
@@ -184,7 +192,7 @@ class UpdateWindow(tk.Toplevel):
                       foreground="#b00020").pack(anchor="w")
 
         ttk.Label(b, text="Email", font=ui_font(10, "bold")).pack(anchor="w", pady=(10, 2))
-        self.email_box = ScrolledText(b, height=14, width=70)
+        self.email_box = ScrolledText(b, height=8, width=70)
         self.email_box.pack(fill="both", expand=True)
         self.email_box.set(body)
         ttk.Button(b, text="Copy email", command=lambda: self.copy(self.email_box.get())).pack(
@@ -192,13 +200,10 @@ class UpdateWindow(tk.Toplevel):
 
         ttk.Label(b, text="Notes PDF (attach it)", font=ui_font(10, "bold")).pack(
             anchor="w", pady=(10, 2))
-        ttk.Label(b, text=str(path), wraplength=520).pack(anchor="w")
-        bar = ttk.Frame(b)
-        bar.pack(fill="x", pady=(6, 0))
-        ttk.Button(bar, text="Open PDF", command=lambda: open_path(path)).pack(side="left")
-        ttk.Button(bar, text=f"Show in {FILE_MANAGER}",
-                   command=lambda: open_path(path.parent)).pack(side="left", padx=4)
-        ttk.Button(bar, text="Done", command=self.destroy).pack(side="right")
+        where = ttk.Label(b, text=str(path))
+        where.pack(fill="x")
+        wrap_label(where)
+        refit(self)
 
     def copy(self, text: str):
         self.clipboard_clear()

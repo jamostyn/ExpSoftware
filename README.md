@@ -174,6 +174,14 @@ Control-click.
 
 ## Using it
 
+- **Windows and menus**: no window can be made so small that a button or box is hidden or overlaps
+  another; the smallest size follows what is inside (and never exceeds the screen: long text wraps or
+  scrolls). The row of tabs under a student's name (Overview, Sessions, Parent messages, Practice) is
+  only about that student; the page above it switches between *Students* and *To-do*, which covers all
+  students and does not change when you pick a student. Menus follow the same split: **File**,
+  **All students** (new student, subject and tag lists, problem library, email templates),
+  **Selected student** (edit, log, write update, delete) and **Help**.
+
 - **Students**: *+ New student* (Ctrl+N, or Cmd+N on a Mac). Untick *Active student* to hide someone without
   deleting their history. Use *Show inactive students* to see them again.
 - **First name, Last name and the student's own email**: the student form has a box for each. First
@@ -192,9 +200,9 @@ Control-click.
   next to them and their header says what's missing. (Any relationship containing *parent*,
   *mother*, *father*, *guardian*, *mom* or *dad* counts as a parent; *counselor* or *counsellor*
   as a counselor, so "Stepmother" and "School counselor" work.)
-- **To-do** tab: everything that needs doing, for all students. Automatic to-dos appear by
+- **To-do** page (the tab beside *Students*, above the student's own tabs): everything that needs doing, for all students. Automatic to-dos appear by
   themselves for active students and go away once done: *Send an update* when no parent message
-  has been logged for two weeks (double-click it to go to that student's Parent Messages tab),
+  has been logged for two weeks (double-click it to go to that student's Parent messages tab),
   *Add a … contact* (opens the student's form), and *Add the AI summary* for sessions flagged
   *Needs AI summary* (opens that session). *+ Add to-do* adds your own, optionally about a
   student (the selected one is filled in); *Done* ticks it off, *Show done* shows ticked ones
@@ -205,11 +213,11 @@ Control-click.
   list, under their name, and on the Overview tab. It updates by itself each school year
   (school years run July 1 to June 30).
 - **Subjects**: the list starts empty; add the subjects you tutor. Tick every subject you tutor the student in on their New/Edit form. Click
-  *Edit list…* there (or use **Student → Edit subject list…**) to add, rename, reorder or
+  *Edit list…* there (or use **All students → Subject list…**) to add, rename, reorder or
   delete subjects. Renaming a subject updates every student who has it. The box under the
   search bar shows only the students in one subject.
 - **Tags**: labels of your own for students. The list starts with *Before Software*. Tick tags on
-  a student's New/Edit form; *Edit list…* there (or **Student → Edit tag list…**) adds, renames,
+  a student's New/Edit form; *Edit list…* there (or **All students → Tag list…**) adds, renames,
   reorders or deletes them. The second box under the search bar shows only students with one tag.
 - **Sessions tab**: *+ Log session* (Ctrl+M). Paste the AI summary with *Paste from clipboard*.
   Double-click a session to edit it. A session's **Subject** is filled in for you when the
@@ -217,24 +225,24 @@ Control-click.
   Unticking a subject on a student only means they no longer take it: past sessions keep it.
   The *Status* column says **Upcoming** for a session that
   hasn't started and **Needs AI summary** once a session ended over two hours ago with no summary.
-- **Write update** (Sessions tab, or **Student → Write update…**): tick the sessions to include
+- **Write update** (Sessions tab, or **Selected student → Write update…**): tick the sessions to include
   (those since your last update start ticked), tick who it goes to, and write your update in
   your own words. *Write update* then gives you the addresses on one line and the finished email,
   each with a *Copy* button for pasting into Outlook, and saves a PDF of the sessions' AI
   summaries (contents page first, one section per session) in `updates/<student>/` in the data
   folder, ready to attach. It is also logged under Parent messages unless you untick that.
-  Pick which template to use in the window. Write templates in **File → Update email
-  templates…** (or *Edit templates…* in the window): add as many as you like, each with a name.
+  Pick which template to use in the window. Write templates in **All students → Email
+  templates…** (or *Email templates…* in the window): add as many as you like, each with a name.
   Buttons insert the slots that get filled in for each email: `[Preferred name]` (first name if
   none), `[First name]`, `[Last name]`, `[Full name]`, `[Sessions]` (the dates, each with the session's
   subject, e.g. "Dec 1 (Subject A) and Dec 8 (Subject B)") and `[My update]`. Templates are kept in your data folder, not with the
   program, so they never reach GitHub.
-- **Parent Messages tab**: *+ Log message* (Ctrl+P). The *To* box suggests the names,
+- **Parent messages tab**: *+ Log parent message* (Ctrl+P). The *To* box suggests the names,
   emails and phones of the student's contacts.
 - **Practice tab**: a checklist of every assignment for the selected student, grouped
   Section → Topic → assignment (Easy 1, Medium 2…). Each topic and section shows "x/y done"
   and the average score.
-  - First time: click *Problem library…* → *Upload problem file…* and choose your
+  - First time: open **All students → Problem library…** → *Upload problem file…* and choose your
     assignment sheet (CSV). Only the first column is read. Any score columns in the sheet are
     ignored.
   - Double-click an assignment (or select it and click *+ Log completion*) to record:

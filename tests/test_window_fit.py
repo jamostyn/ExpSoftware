@@ -1,0 +1,69 @@
+"""How windows get their smallest size: the parts that need no window.
+
+The window checks themselves (every control inside, nothing overlapping, at each window's
+smallest size) are in `test_app_hidden.py`; they skip in the agent sandbox and run on GitHub.
+"""
+
+import ast
+import unittest
+
+from student_organizer.window_fit import SASH_ROOM, sash_limits
+from tests.helpers import PROJECT_ROOT
+
+PACKAGE = PROJECT_ROOT / "student_organizer"
+
+
+class DividerLimits(unittest.TestCase):
+    def test_a_divider_keeps_room_for_the_panes_on_both_sides(self):
+        """Catches: a divider that can be dragged until the pane before it, or the panes after
+        it, are smaller than their controls (the button row vanishing)."""
+        (low, high), = sash_limits([300, 500], 1000)
+        self.assertEqual((low, high), (300, 1000 - 500 - SASH_ROOM))
+
+    def test_each_divider_counts_every_pane_and_divider_around_it(self):
+        """Catches: the second of three panes being allowed to squash the first or third."""
+        first, second = sash_limits([100, 200, 50], 600)
+        self.assertEqual(first, (100, 600 - 250 - 2 * SASH_ROOM))
+        self.assertEqual(second, (300 + SASH_ROOM, 600 - 50 - SASH_ROOM))
+
+    def test_when_there_is_not_enough_room_the_earlier_panes_keep_theirs(self):
+        """Catches: limits that cross (low above high) in a window too small for everything,
+        which would make the divider jump back and forth."""
+        (low, high), = sash_limits([400, 400], 500)
+        self.assertEqual((low, high), (400, 400))
+
+
+class SizesComeFromOneModule(unittest.TestCase):
+    def sources(self):
+        return {p.name: p.read_text(encoding="utf-8") for p in PACKAGE.glob("*.py")}
+
+    def test_nothing_else_types_in_a_smallest_size(self):
+        """Catches: a window given a typed-in `minsize(...)` again (the old 900 x 560), which
+        can be too big for a laptop or too small for the content."""
+        offenders = [name for name, text in self.sources().items()
+                     if name != "window_fit.py" and ".minsize(" in text]
+        self.assertEqual(offenders, [])
+
+    def test_every_window_class_gets_its_size_from_center_on(self):
+        """Catches: a new dialog (a tk.Toplevel) that never calls center_on, so it has no
+        smallest size and can be shrunk until its buttons hide."""
+        missing = []
+        for name, text in self.sources().items():
+            for node in ast.walk(ast.parse(text)):
+                if isinstance(node, ast.ClassDef) and any(
+                        ast.unparse(base) == "tk.Toplevel" for base in node.bases):
+                    if "center_on(" not in ast.get_source_segment(text, node):
+                        missing.append(f"{name}: {node.name}")
+        self.assertEqual(missing, [])
+
+    def test_window_fit_depends_on_no_window_code(self):
+        """Catches: window_fit importing widgets or a dialog, which would make a loop
+        (widgets and every dialog use window_fit)."""
+        imported = {n.module for n in ast.walk(ast.parse(
+            (PACKAGE / "window_fit.py").read_text(encoding="utf-8")))
+            if isinstance(n, ast.ImportFrom) and n.level}
+        self.assertLessEqual(imported, {"compat"})
+
+
+if __name__ == "__main__":
+    unittest.main()

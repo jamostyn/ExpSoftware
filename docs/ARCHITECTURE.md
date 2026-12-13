@@ -14,7 +14,8 @@ app.py ──► practice.py ──► importers.py, db.py, times.py, datepicker
   ├──► name_lists.py ──► db.py, widgets.py, compat.py
   ├──► contacts.py ──► db.py, widgets.py
   ├──► datepicker.py ──► times.py, widgets.py, compat.py
-  ├──► widgets.py ──► compat.py
+  ├──► widgets.py ──► compat.py, window_fit.py
+  ├──► window_fit.py ──► compat.py
   ├──► school.py
   ├──► config.py ──► compat.py
   ├──► compat.py
@@ -45,12 +46,13 @@ app.py ──► practice.py ──► importers.py, db.py, times.py, datepicker
 | `notes_pdf.py` | Laying out the session-notes PDF: contents page, one section per session | `pdf`, `richtext`, `times` | no |
 | `email_templates.py` | Update email templates: their slots, filling them in, and the templates window | `times`, `widgets` | yes |
 | `todos.py` | The to-do list's contents: automatic to-dos worked out from the data (update due, missing contacts, overdue summaries) and the hand-added ones | `contacts`, `sessions`, `times` | no |
-| `todo_tab.py` | The To-do tab: the list, opening a to-do, adding/editing/ticking off your own | `todos`, `widgets` | yes |
+| `todo_tab.py` | The To-do page (beside Students, above the student's own tabs): the list, opening a to-do, adding/editing/ticking off your own | `todos`, `widgets` | yes |
 | `email_update.py` | The Write update window: choosing sessions and contacts, writing the email and PDF | `compat`, `contacts`, `email_templates`, `notes_pdf`, `sessions`, `widgets` | yes |
 | `importers.py` | Turning an uploaded file into a list of problems | standard library only | no |
 | `db.py` | All storage: tables, upgrades, backups, every query. Converts times to the computer's current zone as they are read | `times`, `school` (upgrade only) | no |
 | `richtext.py` | Formatted text as data: reading pasted HTML, the formatting tags, saving and loading them | standard library only | no |
-| `widgets.py` | Reusable window pieces: `ScrolledText`, `Table`, `FormDialog`, `center_on`, `confirm`, `first_line`, `form_keys` | `compat` (and `rich_box` for formatted form boxes) | yes |
+| `window_fit.py` | Window sizes: the smallest size of a window measured from its content and capped to the screen (`fit`, `refit`), limits for dragging dividers (`limit_panes`), wrapping labels (`wrap_label`), the first position of a divider | `compat` (never `widgets` or a dialog) | no (acts on windows, opens none) |
+| `widgets.py` | Reusable window pieces: `ScrolledText`, `Table`, `FormDialog`, `center_on` (places a window and gives it its smallest size), `confirm`, `first_line`, `form_keys` | `compat`, `window_fit` (and `rich_box` for formatted form boxes) | yes |
 | `rich_box.py` | The formatted text box (`RichText`) and its button row | `compat`, `richtext`, `widgets` | yes |
 | `name_lists.py` | The "Subject list" and "Tag list" windows (one class, `kind` = subject or tag) | `compat`, `db`, `widgets` | yes |
 | `datepicker.py` | Pop-up calendar, and the date-and-time box that uses it (`DateTimeField`) | `compat`, `times`, `widgets` | yes |
@@ -71,7 +73,7 @@ Build files: `build_mac.sh`, `build_exe.ps1`, `install_shortcuts.ps1`,
 
 ## Dependency rules
 
-1. **The eight files marked "no" under "Opens windows?" must not import
+1. **Every file marked "no" under "Opens windows?" (except `window_fit.py`, which only acts on windows) must not import
    Tkinter at the top of the file** (`compat.py` imports it only inside
    functions). This is what lets the storage, import and date logic be
    tested without a window.
@@ -84,6 +86,9 @@ Build files: `build_mac.sh`, `build_exe.ps1`, `install_shortcuts.ps1`,
    `practice._preview_problem` and `practice._edit_problem` (fetch one problem). They read only.
 5. **Windows never talk to each other directly.** A dialog returns a
    `result`; `app.py` saves it and refreshes.
+6. **`window_fit.py` imports no window code** (not `widgets.py`, not a dialog) and **no other file calls
+   `minsize()`**: every window gets its smallest size from `center_on` (dialogs) or `window_fit.fit`
+   (the main window). Guarded by `tests/test_window_fit.py`.
 
 ## How a save travels (example: logging a meeting)
 

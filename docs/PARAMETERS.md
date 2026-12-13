@@ -19,7 +19,16 @@ it has not been guessed.
 | Section detection | ALL CAPS, at most 3 words | `importers._is_section` | Matches the owner's tracking sheet (`MATH`, `READING`) |
 | Mac font size shift | +3 points | `compat.ui_font` | Stated in `compat.py`: macOS draws the same size smaller; its normal UI text is 13 pt |
 | Text colours | `#111111` on `#ffffff` / `#f7f7f7` | `compat.TEXT_FG`, `TEXT_BG`, `TEXT_BG_READONLY` | Stated in `compat.py`: keeps text readable in macOS dark mode |
-| Main window size | 1200×760, minimum 900×560 | `app.App.__init__` | Why: not recorded |
+| Main window size | opens at 1200×760 (never bigger than the screen); smallest size measured from its content | `app.OPENING_SIZE`, `window_fit.fit` | A typed-in minimum can be too big for a laptop or too small for the content (the Edit button was hidden) |
+| Student list opening width | 380 px, draggable down to what its buttons need | `app.LEFT_PANE_WIDTH` | Roomy enough for the four columns |
+| Rows a table asks for | 4 (it scrolls; shows more when the window is taller) | `app.SHORT_TABLE_ROWS`, `widgets.Table` | The window's smallest height follows controls, not how many rows could be shown |
+| What a table / text box asks for sideways | 160 px / 20 characters, 3 lines | `window_fit.MIN_TABLE_WIDTH`, `MIN_TEXT_COLS`, `MIN_TEXT_ROWS` | Wider columns scroll sideways; a text box opens bigger (`ScrolledText.wanted`) when there is room |
+| Screen room kept back | 20×50 px frame (Windows: of the monitor's work area); 40×100 px elsewhere | `window_fit.FRAME_ROOM`, `SCREEN_MARGIN` | Title bar, frame, taskbar / Dock and menu bar; a window's smallest size is capped to what remains |
+| Divider thickness assumed | 8 px | `window_fit.SASH_ROOM` | Keeps a dragged divider from squeezing a pane by its own thickness |
+| Wait before measuring again | 30 ms | `window_fit.REFIT_DELAY_MS` | Content often changes several times at once; measure once |
+| Narrowest a wrapped label wraps | 60 px | `window_fit.MIN_WRAP` | Stops a one-letter-wide column |
+| Window never limited below | 200 px | `window_fit.FLOOR` | Guards a screen size that cannot be read |
+| Stat caption wrap | 90 px | `app.STAT_CAPTION_WRAP` | "assignments logged" wraps instead of widening the Overview |
 | Version | 0.1.0 | `student_organizer/__init__.py` | Shown in Help → About and compared with the newest release by the updater. `tools/release.py` writes it; the release workflow refuses a tag that differs |
 | Student time zones | 38 choices | `times.ZONES`, rules in `assets/timezones/` | Common zones. Bundled because Python on Windows has no rules of its own |
 | Time zone check | every minute | `app.CLOCK_MS` | The student's clock shows minutes |

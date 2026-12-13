@@ -26,7 +26,9 @@ from .name_lists import NameListDialog
 from .times import DATETIME_FMT, normalize_datetime, now_str
 from .update_button import CHECK, UpdateButton
 from .rich_box import RichText
-from .widgets import FormDialog, ScrolledText, Table, confirm, first_line
+from .widgets import (MIN_TABLE_WIDTH, FormDialog, ScrolledText, Table, confirm, first_line,
+                      rows_height)
+from .window_fit import ask_small, fit, limit_panes, place_divider, wrap_label
 
 APP_TITLE = config.DISPLAY_NAME
 
@@ -130,12 +132,17 @@ def _pretty_date(value: str | None) -> str:
     return f"{when}  ({rel})"
 
 
+OPENING_SIZE = (1200, 760)
+STAT_CAPTION_WRAP = 90      # pixels: the Overview's number captions wrap ("assignments logged")
+SHORT_TABLE_ROWS = 4        # rows a table asks for; it scrolls, so a window can be short
+LEFT_PANE_WIDTH = 380       # opening width of the student list; it can be dragged narrower
+
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
+        self.withdraw()     # stays hidden while it is built and measured (shown at the end)
         self.title(APP_TITLE)
-        self.geometry("1200x760")
-        self.minsize(900, 560)
         set_window_icon(self, resource_path("assets"))
         self._style()
         self.db: Database | None = None
@@ -156,6 +163,9 @@ class App(tk.Tk):
                 self.createcommand("tk::mac::ShowPreferences", self._open_settings)  # Cmd+,
             except tk.TclError:
                 pass
+        # The smallest size comes from the content (window_fit); 1200x760 is only how big it opens.
+        fit(self, size=OPENING_SIZE)
+        self.after(0, self.deiconify)
         self.after(50, self._startup)
 
     # -- setup ----------------------------------------------------------
@@ -180,21 +190,28 @@ class App(tk.Tk):
 
     def _build_menu(self):
         menubar = tk.Menu(self, tearoff=False)
+        # One menu per kind of thing: File (the app), All students (things that cover every
+        # student), Selected student (things done to the student chosen in the list).
         filem = tk.Menu(menubar, tearoff=False)
         filem.add_command(label="Settings…", command=self._open_settings)
-        filem.add_command(label="Update email templates…", command=self._edit_templates)
         filem.add_command(label="Change data folder…", command=self._choose_folder)
         filem.add_command(label=f"Open data folder in {FILE_MANAGER}", command=self._open_folder)
         filem.add_separator()
         filem.add_command(label="Exit", command=self._quit)
         menubar.add_cascade(label="File", menu=filem)
 
+        allm = tk.Menu(menubar, tearoff=False)
+        allm.add_command(label="New student…", command=self._add_student,
+                         accelerator=f"{MOD_LABEL}+N")
+        allm.add_separator()
+        allm.add_command(label="Subject list…", command=lambda: self._edit_list("subject"))
+        allm.add_command(label="Tag list…", command=lambda: self._edit_list("tag"))
+        allm.add_command(label="Problem library…", command=self._open_library)
+        allm.add_command(label="Email templates…", command=self._edit_templates)
+        menubar.add_cascade(label="All students", menu=allm)
+
         studentm = tk.Menu(menubar, tearoff=False)
-        studentm.add_command(label="New student…", command=self._add_student,
-                             accelerator=f"{MOD_LABEL}+N")
         studentm.add_command(label="Edit student…", command=self._edit_student)
-        studentm.add_command(label="Edit subject list…", command=lambda: self._edit_list("subject"))
-        studentm.add_command(label="Edit tag list…", command=lambda: self._edit_list("tag"))
         studentm.add_separator()
         studentm.add_command(label="Log session…", command=lambda: self._add_meeting(),
                              accelerator=f"{MOD_LABEL}+M")
@@ -202,14 +219,11 @@ class App(tk.Tk):
                              accelerator=f"{MOD_LABEL}+P")
         studentm.add_command(label="Write update…", command=lambda: self._write_update())
         studentm.add_command(label="Log assignment completion…",
-                             command=lambda: (self.tabs.select(3), self._log_completion()))
+                             command=lambda: (self._show_tab(self.practice_tab),
+                                              self._log_completion()))
         studentm.add_separator()
         studentm.add_command(label="Delete student…", command=self._delete_student)
-        menubar.add_cascade(label="Student", menu=studentm)
-
-        practicem = tk.Menu(menubar, tearoff=False)
-        practicem.add_command(label="Problem library…", command=self._open_library)
-        menubar.add_cascade(label="Practice", menu=practicem)
+        menubar.add_cascade(label="Selected student", menu=studentm)
 
         helpm = tk.Menu(menubar, tearoff=False)
         if self.update_backend:
@@ -233,13 +247,25 @@ class App(tk.Tk):
             self.update_button.pack(side="right", padx=4, pady=2)
         self.status = ttk.Label(bottom, text="", relief="sunken", anchor="w", padding=(8, 2))
         self.status.pack(side="left", fill="x", expand=True)
+        wrap_label(self.status, margin=16)   # its own padding is 8 on each side
 
-        paned = ttk.PanedWindow(self, orient="horizontal")
+        # Two pages, both about every student: the Students page (the list, and the tabs of the
+        # student chosen in it) and the To-do list. Choosing a student never changes this row.
+        self.main_tabs = ttk.Notebook(self)
+        self.main_tabs.pack(fill="both", expand=True)
+        self.students_page = ttk.Frame(self.main_tabs)
+        self.main_tabs.add(self.students_page, text="Students")
+        paned = ttk.PanedWindow(self.students_page, orient="horizontal")
         paned.pack(fill="both", expand=True)
 
         # Left: student list
         left = ttk.Frame(paned, padding=(10, 10, 4, 10))
         ttk.Label(left, text="Students", font=ui_font(12, "bold")).pack(anchor="w")
+        # The buttons are packed before the list, so a short window shortens the list, not the buttons.
+        bar = ttk.Frame(left)
+        bar.pack(fill="x", side="bottom", pady=(6, 0))
+        ttk.Button(bar, text="+ New student", command=self._add_student).pack(side="left")
+        ttk.Button(bar, text="Edit", command=self._edit_student).pack(side="left", padx=4)
         self.search_var = tk.StringVar()
         self.search_var.trace_add("write", lambda *_: self._load_students())
         search = ttk.Entry(left, textvariable=self.search_var)
@@ -259,24 +285,22 @@ class App(tk.Tk):
                         command=self._load_students).pack(anchor="w", pady=(0, 4))
         self.students = Table(left, [("name", "Name", 135), ("year", "Year", 75),
                                      ("last", "Last session", 95), ("flag", "⚠", 28)],
-                              height=20, stretch_col="name")
+                              height=SHORT_TABLE_ROWS, stretch_col="name")
         self.students.pack(fill="both", expand=True)
         self.students.bind_select(self._on_student_select)
         self.students.bind_activate(self._edit_student)
-        bar = ttk.Frame(left)
-        bar.pack(fill="x", pady=(6, 0))
-        ttk.Button(bar, text="+ New student", command=self._add_student).pack(side="left")
-        ttk.Button(bar, text="Edit", command=self._edit_student).pack(side="left", padx=4)
         paned.add(left, weight=0)
 
-        # Right: details
+        # Right: the chosen student's tabs
         right = ttk.Frame(paned, padding=(4, 10, 10, 10))
         head = ttk.Frame(right)
         head.pack(fill="x")
         self.header = ttk.Label(head, text="", style="Header.TLabel")
-        self.header.pack(anchor="w")
+        self.header.pack(fill="x")
+        wrap_label(self.header)
         self.subheader = ttk.Label(head, text="", style="Sub.TLabel")
-        self.subheader.pack(anchor="w")
+        self.subheader.pack(fill="x")
+        wrap_label(self.subheader)
 
         self.tabs = ttk.Notebook(right)
         self.tabs.pack(fill="both", expand=True, pady=(8, 0))
@@ -284,11 +308,13 @@ class App(tk.Tk):
         self._build_meetings_tab()
         self._build_messages_tab()
         self._build_practice_tab()
-        self._build_todo_tab()
         paned.add(right, weight=1)
+        limit_panes(paned)
+        place_divider(paned, 0, LEFT_PANE_WIDTH)
+        self._build_todo_tab()
 
     def _build_overview_tab(self):
-        tab = ttk.Frame(self.tabs, padding=12)
+        tab = self.overview_tab = ttk.Frame(self.tabs, padding=12)
         self.tabs.add(tab, text="Overview")
         stats = ttk.Frame(tab)
         stats.pack(fill="x")
@@ -297,11 +323,12 @@ class App(tk.Tk):
                                         ("messages", "parent messages"),
                                         ("attempts", "assignments logged"),
                                         ("accuracy", "accuracy")]):
-            box = ttk.Frame(stats, padding=(0, 0, 30, 0))
-            box.grid(row=0, column=i, sticky="w")
+            box = ttk.Frame(stats, padding=(0, 0, 14, 0))
+            box.grid(row=0, column=i, sticky="nw")
             lbl = ttk.Label(box, text="—", style="Stat.TLabel")
             lbl.pack(anchor="w")
-            ttk.Label(box, text=cap, style="StatCap.TLabel").pack(anchor="w")
+            ttk.Label(box, text=cap, style="StatCap.TLabel", wraplength=STAT_CAPTION_WRAP).pack(
+                anchor="w")
             self.stat_labels[key] = lbl
 
         info = ttk.Frame(tab, padding=(0, 16, 0, 0))
@@ -318,8 +345,11 @@ class App(tk.Tk):
             ttk.Label(info, text=label + ":", font=ui_font(10, "bold")).grid(
                 row=r, column=0, sticky="nw", padx=(0, 12), pady=2)
             var = tk.StringVar()
-            ttk.Label(info, textvariable=var).grid(row=r, column=1, sticky="w", pady=2)
+            value = ttk.Label(info, textvariable=var)
+            value.grid(row=r, column=1, sticky="we", pady=2)
+            wrap_label(value)       # a long list of contacts wraps instead of widening the window
             self.info_vars[key] = var
+        info.columnconfigure(1, weight=1)
 
         # Notes typed before the Notes box left the student form. Shown only for
         # students who have some (see _show_old_notes), so nothing is lost.
@@ -348,7 +378,7 @@ class App(tk.Tk):
             ttk.Button(bar, text=label, command=command).pack(side="left", padx=(12, 0))
         paned = ttk.PanedWindow(tab, orient="vertical")
         paned.pack(fill="both", expand=True)
-        table = Table(paned, columns, height=8, stretch_col=stretch)
+        table = Table(paned, columns, height=SHORT_TABLE_ROWS, stretch_col=stretch)
         paned.add(table, weight=1)
         holder = ttk.Frame(paned)
         ttk.Label(holder, text=preview_label, font=ui_font(10, "bold")).pack(
@@ -357,10 +387,11 @@ class App(tk.Tk):
         preview.pack(fill="both", expand=True)
         paned.add(holder, weight=2)
         table.bind_activate(edit)
-        return table, preview
+        limit_panes(paned)
+        return table, preview, tab
 
     def _build_meetings_tab(self):
-        self.meetings, self.meeting_preview = self._build_list_tab(
+        self.meetings, self.meeting_preview, self.sessions_tab = self._build_list_tab(
             "Sessions",
             [("when", "Date / time", 150), ("theirs", "Student's time", 130),
              ("len", "Minutes", 70), ("status", "Status", 130), ("subject", "Subject", 120),
@@ -371,26 +402,30 @@ class App(tk.Tk):
         self.meetings.bind_select(self._preview_meeting)
 
     def _build_messages_tab(self):
-        self.messages, self.message_preview = self._build_list_tab(
-            "Parent Messages",
+        self.messages, self.message_preview, self.messages_tab = self._build_list_tab(
+            "Parent messages",
             [("when", "Sent", 150), ("channel", "Via", 90), ("to", "To", 160),
              ("subject", "Subject", 380)],
-            "subject", ("Log message", self._add_message), self._edit_message,
+            "subject", ("Log parent message", self._add_message), self._edit_message,
             self._delete_message, "Message")
         self.messages.bind_select(self._preview_message)
 
-    TODO_TAB = 4      # tabs are switched by position: Overview, Sessions, Messages, Practice, To-do
-
     def _build_todo_tab(self):
         self.todo_tab = TodoTab(
-            self.tabs, db_of=lambda: self.db,
+            self.main_tabs, db_of=lambda: self.db,
             load_todos=lambda done: todos.everything(self.db, done, name_of=_display_name),
             students=lambda: [(s["id"], _display_name(s)) for s in self.db.list_students()],
             current_student=lambda: self.student_id, on_open=self._open_todo,
-            on_change=lambda n: self.tabs.tab(self.todo_tab, text=f"To-do ({n})" if n else "To-do"))
-        self.tabs.add(self.todo_tab, text="To-do")
-        self.tabs.bind("<<NotebookTabChanged>>", lambda e: self.tabs.index("current") ==
-                       self.TODO_TAB and self.todo_tab.reload(), add="+")
+            on_change=lambda n: self.main_tabs.tab(self.todo_tab,
+                                                   text=f"To-do ({n})" if n else "To-do"))
+        self.main_tabs.add(self.todo_tab, text="To-do")
+        self.main_tabs.bind("<<NotebookTabChanged>>", lambda e: self.main_tabs.select() ==
+                            str(self.todo_tab) and self.todo_tab.reload(), add="+")
+
+    def _show_tab(self, tab) -> None:
+        """Show one of the selected student's tabs (and the Students page that holds them)."""
+        self.main_tabs.select(self.students_page)
+        self.tabs.select(tab)
 
     def _show_student(self, sid: int) -> None:
         """Select a student, clearing the list's filters if they hide them."""
@@ -409,37 +444,33 @@ class App(tk.Tk):
             return
         self._show_student(todo.student_id)
         if todo.go == todos.GO_MESSAGES:
-            self.tabs.select(2)
+            self._show_tab(self.messages_tab)
         elif todo.go == todos.GO_SESSION:
-            self.tabs.select(1)
+            self._show_tab(self.sessions_tab)
             self.meetings.select(todo.item_id)
             self._preview_meeting()
         elif todo.go == todos.GO_STUDENT:
-            self.tabs.select(0)
+            self._show_tab(self.overview_tab)
             self._edit_student()
         else:
-            self.tabs.select(0)
+            self._show_tab(self.overview_tab)
 
     def _build_practice_tab(self):
-        tab = ttk.Frame(self.tabs, padding=12)
+        tab = self.practice_tab = ttk.Frame(self.tabs, padding=12)
         self.tabs.add(tab, text="Practice")
         bar = ttk.Frame(tab)
         bar.pack(fill="x", pady=(0, 6))
         ttk.Label(bar, text="Curriculum:").pack(side="left")
         self.curr_var = tk.StringVar()
-        self.curr_combo = ttk.Combobox(bar, textvariable=self.curr_var, state="readonly", width=26)
+        self.curr_combo = ttk.Combobox(bar, textvariable=self.curr_var, state="readonly", width=22)
         self.curr_combo.pack(side="left", padx=(4, 12))
         self.curr_combo.bind("<<ComboboxSelected>>", lambda e: self._curriculum_changed())
         ttk.Label(bar, text="Show:").pack(side="left")
         self.show_var = tk.StringVar(value="All")
-        show = ttk.Combobox(bar, textvariable=self.show_var, state="readonly", width=17,
+        show = ttk.Combobox(bar, textvariable=self.show_var, state="readonly", width=16,
                             values=["All", "Not done yet", "Done", "Needs work (<80%)", "Planned"])
         show.pack(side="left", padx=4)
         show.bind("<<ComboboxSelected>>", lambda e: self._load_practice())
-        ttk.Button(bar, text="Problem library…", command=self._open_library).pack(side="right")
-        ttk.Button(bar, text="Collapse all",
-                   command=lambda: self._expand_all(False)).pack(side="right", padx=4)
-        ttk.Button(bar, text="Expand all", command=lambda: self._expand_all(True)).pack(side="right")
 
         bar2 = ttk.Frame(tab)
         bar2.pack(fill="x", pady=(0, 6))
@@ -452,6 +483,12 @@ class App(tk.Tk):
                    command=lambda: self._plan_selected("Homework")).pack(side="left")
         ttk.Button(bar2, text="Remove from plan",
                    command=self._unplan_selected).pack(side="left", padx=4)
+        bar3 = ttk.Frame(tab)       # a row of its own: one long row would be wider than the window
+        bar3.pack(fill="x", pady=(0, 6))
+        ttk.Button(bar3, text="Expand all", command=lambda: self._expand_all(True)).pack(
+            side="left")
+        ttk.Button(bar3, text="Collapse all",
+                   command=lambda: self._expand_all(False)).pack(side="left", padx=4)
 
         paned = ttk.PanedWindow(tab, orient="vertical")
         paned.pack(fill="both", expand=True)
@@ -460,6 +497,7 @@ class App(tk.Tk):
         holder = ttk.Frame(split)
         holder.columnconfigure(0, weight=1)
         holder.rowconfigure(0, weight=1)
+        ask_small(holder, MIN_TABLE_WIDTH, rows_height(holder, SHORT_TABLE_ROWS))
         cols = [("plan", "Planned", 95), ("status", "Status", 90), ("date", "Completed", 100), ("where", "Where", 90),
                 ("result", "Result", 170), ("score", "Score", 70)]
         tree = ttk.Treeview(holder, columns=[c[0] for c in cols], show="tree headings",
@@ -489,6 +527,7 @@ class App(tk.Tk):
         split.add(holder, weight=3)
         split.add(self._build_up_next(split), weight=1)
         paned.add(split, weight=3)
+        limit_panes(split)
 
         self.check_menu = tk.Menu(self, tearoff=False)
         self.check_menu.add_command(label="Log completion…", command=self._log_completion)
@@ -513,16 +552,19 @@ class App(tk.Tk):
         self.attempts.pack(fill="both", expand=True)
         self.attempts.bind_activate(self._edit_attempt)
         paned.add(hist, weight=1)
+        limit_panes(paned)
 
     def _build_up_next(self, master):
         frame = ttk.Frame(master, padding=(8, 0, 0, 0))
         ttk.Label(frame, text="Up next", font=ui_font(11, "bold")).pack(anchor="w")
-        ttk.Label(frame, text="Double-click to log it as done.", style="Sub.TLabel").pack(
-            anchor="w")
+        hint = ttk.Label(frame, text="Double-click to log it as done.", style="Sub.TLabel")
+        hint.pack(fill="x")
+        wrap_label(hint)
         holder = ttk.Frame(frame)
         holder.pack(fill="both", expand=True, pady=4)
         holder.columnconfigure(0, weight=1)
         holder.rowconfigure(0, weight=1)
+        ask_small(holder, MIN_TABLE_WIDTH, rows_height(holder, SHORT_TABLE_ROWS))
         tree = ttk.Treeview(holder, columns=("added",), show="tree headings",
                             selectmode="browse")
         tree.heading("#0", text="Assignment")
@@ -901,7 +943,7 @@ class App(tk.Tk):
                          validate=lambda v: _validate_meeting(v, choices))
         if dlg.result:
             mid = self.db.add_meeting(self.student_id, **dlg.result)
-            self.tabs.select(1)
+            self._show_tab(self.sessions_tab)
             self._load_meetings()
             self.meetings.select(mid)
             self._after_change()
@@ -992,7 +1034,7 @@ class App(tk.Tk):
                          validate=_validate_message)
         if dlg.result:
             mid = self.db.add_message(self.student_id, **dlg.result)
-            self.tabs.select(2)
+            self._show_tab(self.messages_tab)
             self._load_messages()
             self.messages.select(mid)
             self._after_change()

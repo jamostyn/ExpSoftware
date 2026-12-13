@@ -8,7 +8,8 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from . import todos
-from .widgets import FormDialog, confirm
+from .widgets import FormDialog, Table, confirm
+from .window_fit import wrap_label
 
 NO_STUDENT = "(none)"
 
@@ -28,31 +29,25 @@ class TodoTab(ttk.Frame):
 
         bar = ttk.Frame(self)
         bar.pack(fill="x", pady=(0, 6))
+        # Same order as the list tabs: add, edit, delete, then the rest.
         ttk.Button(bar, text="+ Add to-do", command=self.add).pack(side="left")
-        ttk.Button(bar, text="Open", command=self.open_selected).pack(side="left", padx=(4, 0))
+        ttk.Button(bar, text="Edit", command=self.edit).pack(side="left", padx=4)
+        ttk.Button(bar, text="Delete", command=self.delete).pack(side="left")
+        ttk.Button(bar, text="Open", command=self.open_selected).pack(side="left", padx=(12, 0))
         ttk.Button(bar, text="Done", command=self.toggle_done).pack(side="left", padx=4)
-        ttk.Button(bar, text="Edit", command=self.edit).pack(side="left")
-        ttk.Button(bar, text="Delete", command=self.delete).pack(side="left", padx=4)
         self.show_done = tk.BooleanVar(value=False)
         ttk.Checkbutton(bar, text="Show done", variable=self.show_done,
                         command=self.reload).pack(side="right")
-        ttk.Label(self, style="Sub.TLabel", text=(
+        hint = ttk.Label(self, style="Sub.TLabel", text=(
             "Automatic to-dos come from your data and go away once done (send the update, "
-            "add the contact or summary). Double-click one to go there.")).pack(anchor="w")
+            "add the contact or summary). Double-click one to go there."))
+        hint.pack(fill="x")
+        wrap_label(hint)
 
-        holder = ttk.Frame(self)
-        holder.pack(fill="both", expand=True, pady=(6, 0))
-        self.tree = ttk.Treeview(holder, columns=("what", "student", "kind"), show="headings",
-                                 selectmode="browse")
-        for key, heading, width, stretch in (("what", "To do", 380, True),
-                                             ("student", "Student", 180, False),
-                                             ("kind", "Type", 90, False)):
-            self.tree.heading(key, text=heading)
-            self.tree.column(key, width=width, stretch=stretch, anchor="w")
-        bar2 = ttk.Scrollbar(holder, orient="vertical", command=self.tree.yview)
-        self.tree.configure(yscrollcommand=bar2.set)
-        self.tree.pack(side="left", fill="both", expand=True)
-        bar2.pack(side="right", fill="y")
+        table = Table(self, [("what", "To do", 380), ("student", "Student", 180),
+                             ("kind", "Type", 90)], height=4, stretch_col="what")
+        table.pack(fill="both", expand=True, pady=(6, 0))
+        self.tree = table.tree
         self.tree.tag_configure("done", foreground="#888888")
         self.tree.bind("<Double-1>", lambda e: self.open_selected())
         self.tree.bind("<Return>", lambda e: self.open_selected())

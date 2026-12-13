@@ -5,6 +5,16 @@ update is offered, so write them for the owner, not for programmers. Each releas
 here before the release script will run.
 
 ## [Unreleased]
+- No window can be made so small that a button or box is hidden or overlaps another (the Edit button under the
+  student list used to disappear when the window was short). Each window's smallest size now follows what is in
+  it, and the draggable dividers stop before a part would be squeezed out. Long names and texts wrap or scroll
+  instead of widening the window.
+- The To-do list moved out of the row of tabs under a student's name, because it covers all students: it is now
+  a page beside *Students* above that row, so choosing a student doesn't change it. The count of open to-dos
+  still shows on its tab.
+- Menus now group by what they act on: **File**, **All students** (new student, subject and tag lists, problem
+  library, email templates), **Selected student** (edit, log, write update, delete) and **Help**. The tab is now
+  called *Parent messages*, its button *+ Log parent message*, and the templates window *Email templates*.
 - The app is now called ExpSoftware instead of Student Organizer: in its window titles, About box, messages,
   Mac app and menu bar, Windows program and Start menu shortcut. Your students and settings are untouched.
 - If your copy was installed before this, updating keeps its file name (on a Mac it stays "Student Organizer"

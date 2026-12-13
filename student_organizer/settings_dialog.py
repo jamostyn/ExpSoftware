@@ -9,6 +9,7 @@ from tkinter import messagebox, ttk
 from .compat import FILE_MANAGER
 from .times import format_time, normalize_time
 from .widgets import center_on
+from .window_fit import refit
 
 WRAP = 440  # pixels: long folder paths wrap instead of widening the window
 
@@ -77,3 +78,4 @@ class SettingsDialog(tk.Toplevel):
         folder = self._folder()
         self.path.configure(text=str(folder) if folder else "None chosen")
         self.show_button.state(["!disabled"] if folder else ["disabled"])
+        refit(self)             # a longer path wraps onto more lines
