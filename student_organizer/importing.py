@@ -13,11 +13,12 @@ import json
 import os
 import shutil
 import sqlite3
+import unicodedata
 import uuid
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from . import convert, exchange, merge, merge_check, merge_data, recording
 from .db import (BACKUPS_DIR, DB_FILENAME, RECORDED, TEMPLATES_FILENAME, _needs_conversion,
@@ -35,6 +36,12 @@ PARTS = {"ai_summary": "AI summary", "meeting_at": "Date and time", "sent_at": "
          "source_file": "File", "num_questions": "Questions", "num_missed": "Missed", "done_at": "Ticked off",
          "time_spent_min": "Minutes spent", "role": "Primary parent / counselor", "no_parent": "No parent",
          "no_counselor": "No counselor"}
+
+
+LONGEST_PATH = 220                  # a whole path: Windows stops at 259, and our own names beside it need some
+SHORTEST_NAME = 50                  # room a file's name must have left, else its folders are left out
+# Names that mean a device on Windows, with any ending.
+DEVICES = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", *(f"{d}{n}" for d in ("COM", "LPT") for n in "0123456789¹²³")}
 
 
 @dataclass
@@ -62,44 +69,67 @@ class Done:
 # -- files ----------------------------------------------------------------------------------------
 def _file_places(data_dir: Path, files: dict[str, Path]) -> tuple[dict, dict]:
     """Where each of their files is, or goes, here: ({their path: path here}, {path here: file to add}).
-    A file that is here already (same contents, in the same main folder) is used; a name that is taken by
-    another file gets a mark made from the contents, the same on every computer."""
-    here: dict = {}
+    A file that is here already (same contents, in the same main folder) is used. A new one keeps its name where
+    both systems can have it; a name that is taken, also in other capitals, gets a mark made from the contents."""
+    here, taken, folders = {}, set(), set()         # (taken, folders: as ``_alike`` writes them)
+
+    def take(name: str) -> None:
+        taken.add(_alike(name))
+        folders.update(_alike(p.as_posix()) for p in PurePosixPath(name).parents)
     for top in exchange.FOLDERS:
         for p in sorted((data_dir / top).rglob("*")):
-            if p.is_file() and not p.name.startswith("."):
+            name = p.relative_to(data_dir).as_posix()
+            if p.is_dir():
+                folders.add(_alike(name))
+                continue
+            take(name)
+            if not p.name.startswith("."):
                 with p.open("rb") as f:
-                    here.setdefault((top, exchange.digest(f)), p.relative_to(data_dir).as_posix())
+                    here.setdefault((top, exchange.digest(f)), name)
     places, new = {}, {}
     for name, source in files.items():
         if name in exchange.WORDS_FILES:
             continue
         with source.open("rb") as f:
-            print_ = exchange.digest(f)
+            size, sha = exchange.digest(f)
         top = name.split("/")[0]
-        safe = "/".join(_safe(part) for part in name.split("/"))
-        there = data_dir / safe
-        if there.is_file():
-            with there.open("rb") as f:
-                same = exchange.digest(f) == print_
-        else:
-            same = False
-        if same:
-            places[name] = safe
-        elif (top, print_) in here:
-            places[name] = here[top, print_]
-        else:
-            if there.exists() or safe.casefold() in {n.casefold() for n in new}:
-                stem, dot, end = safe.rpartition(".")
-                safe = f"{stem} ({print_[1][:6]}).{end}" if dot and "/" not in end else f"{safe} ({print_[1][:6]})"
-            places[name] = here[top, print_] = safe
-            new[safe] = source
+        found = here.get((top, (size, sha)))
+        if found is None:
+            for mark in ("", f" ({sha[:6]})", f" ({sha})"):
+                found = _fitting(data_dir, name, mark, taken)
+                if _alike(found) not in taken | folders:
+                    break
+            take(found)
+            new[found] = source
+            here[top, (size, sha)] = found
+        places[name] = found
     return places, new
+
+
+def _alike(name: str) -> str:
+    """The same for names that are one file on Windows or a Mac: other capitals, accents stored in another way."""
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFC", name).casefold())
+
+
+def _fitting(data_dir: Path, name: str, mark: str, taken: set) -> str:
+    """Their path as one that both systems accept, with ``mark`` before the ending. Directly in its main folder where
+    the folders between can't be made: too long, or a file has that name."""
+    top, *between, last = (_safe(part) for part in name.split("/"))
+    folder = PurePosixPath(top, *between)
+    if LONGEST_PATH - len(str(data_dir / folder)) < SHORTEST_NAME or any(
+            _alike(p.as_posix()) in taken for p in (folder, *folder.parents)):
+        folder = PurePosixPath(top)
+    stem, ending = PurePosixPath(last).stem, PurePosixPath(last).suffix[:12]
+    room = max(LONGEST_PATH - len(str(data_dir / folder)) - 1, SHORTEST_NAME)
+    if len(stem) + len(mark) + len(ending) > room:
+        stem = stem[:max(room - len(mark) - len(ending), 1)].rstrip(" .") or "_"
+    return (folder / f"{stem}{mark}{ending}").as_posix()
 
 
 def _safe(part: str) -> str:
     """A file or folder name that both Windows and Macs accept."""
-    return "".join("_" if c in '<>:"|?*' or ord(c) < 32 else c for c in part).rstrip(" .") or "_"
+    part = "".join("_" if c in '<>:"|?*' or ord(c) < 32 else c for c in part).rstrip(" .") or "_"
+    return f"_{part}" if part.split(".")[0].strip().upper() in DEVICES else part
 
 
 def _add_files(data_dir: Path, new: dict[str, Path]) -> list[Path]:

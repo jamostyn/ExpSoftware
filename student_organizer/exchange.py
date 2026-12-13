@@ -78,7 +78,8 @@ def _wanted(data_dir: Path) -> dict[str, Path]:
     for top in FOLDERS:
         for p in sorted((data_dir / top).rglob("*")):
             if p.is_file() and not p.name.startswith("."):
-                found[p.relative_to(data_dir).as_posix()] = p
+                # (A Mac allows \ in a name; everywhere in the app, and on Windows, it stands between folders.)
+                found.setdefault(p.relative_to(data_dir).as_posix().replace("\\", "/"), p)
     return found
 
 
@@ -86,7 +87,8 @@ def missing_files(db: Database) -> list[str]:
     """Files the data names that aren't on this computer (moved, or taken off it by iCloud)."""
     named = [r[0] for t, c in (("problem_sets", "source_file"), ("updates", "pdf_file"))
              for r in db.conn.execute(f"SELECT DISTINCT {c} FROM {t} WHERE COALESCE({c}, '') <> ''")]
-    return sorted(n for n in named if not db.problem_file_path(n).is_file())
+    there = _wanted(db.data_dir)
+    return sorted(n for n in named if n.replace("\\", "/") not in there and not db.problem_file_path(n).is_file())
 
 
 def export(db: Database, target: Path) -> None:

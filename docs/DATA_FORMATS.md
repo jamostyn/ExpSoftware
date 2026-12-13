@@ -250,8 +250,9 @@ of our own in `exchange-<random>/` in the data folder, removed afterwards.
 ## Import
 
 `importing.py` (the steps), `merge.py` (the rules, on `merge_data.py`), `merge_check.py` (the check, its own code). Nothing is changed until the person
-says Import; then: files are added (never overwritten: a taken name gets a mark made from the contents, names are made safe for
-Windows), a checked copy is kept as `backups/before-import-<when>.db` (with `...-update_templates.json` and `...-update_words.json`;
+says Import; then: files are added (never overwritten: a taken name gets a mark made from the contents. Names are made ones that
+Windows and Macs both accept, and that differ in more than capitals or the way an accent is stored: characters, endings and device names
+that Windows refuses are changed, a path stays under `LONGEST_PATH`; the entries point to the new name), a checked copy is kept as `backups/before-import-<when>.db` (with `...-update_templates.json` and `...-update_words.json`;
 never pruned), the merge is done on another copy, checked against both originals, and put in place in one step. Email templates are
 added after that; ours are never changed.
 

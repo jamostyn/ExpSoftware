@@ -1,10 +1,14 @@
 """Combining two computers' data (merge.py, merge_check.py, importing.py). All data is made up."""
 
+import hashlib
 import json
 import shutil
 import sqlite3
+import unicodedata
 import unittest
+import zipfile
 from contextlib import closing
+from pathlib import PurePosixPath
 from unittest import mock
 
 from student_organizer import convert, exchange, importing, merge, merge_check, merge_data
@@ -455,18 +459,97 @@ class Files(Case):
         self.edit(self.a, add("a's", "new.csv"))
         self.edit(self.b, add("b's", "new.csv"))
         self.edit(self.b, add("one", "sheet copy.csv"))
-        self.edit(self.b, add("odd", 'what? "x".csv'))
+        # What the second "new.csv" would be called is taken as well.
+        mark = hashlib.sha256(b"b's").hexdigest()
+        (self.a / "problem_files" / f"new ({mark[:6]}).csv").write_bytes(b"mine")
         self.bring(self.a, self.b)
         with closing(dbm.Database(self.a)) as db:
             found = {r["name"]: (r["source_file"], db.problem_file_path(r["source_file"]).read_text())
                      for r in db.conn.execute("SELECT * FROM problem_sets")}
-        self.assertEqual({n: text for n, (_, text) in found.items()}, {"Sheet": "one", "a's": "a's", "b's": "b's", "one": "one",
-                                                                      "odd": "odd"})
+        self.assertEqual({n: text for n, (_, text) in found.items()}, {"Sheet": "one", "a's": "a's", "b's": "b's", "one": "one"})
         self.assertEqual(found["one"][0], "problem_files/sheet.csv")
-        self.assertEqual(found["odd"][0], "problem_files/what_ _x_.csv")
-        self.assertRegex(found["b's"][0], r"^problem_files/new \([0-9a-f]{6}\)\.csv$")
+        self.assertEqual(found["b's"][0], f"problem_files/new ({mark}).csv")
+        self.assertEqual((self.a / "problem_files" / f"new ({mark[:6]}).csv").read_bytes(), b"mine")
         self.both_ways()                                # (names differ; what they hold doesn't double)
         self.assertEqual(len(list((self.a / "problem_files").iterdir())), 4)
+
+    def export_with_names(self, names: list[str]):
+        """b's export as another computer could have made it: with files of these names, which may not be possible
+        on the disk of this one. Each file holds its own number."""
+        def add(d):
+            for n in range(len(names)):
+                (self.b / "problem_files" / f"made-up-{n}.csv").write_bytes(str(n).encode())
+                d.add_problem_set(f"set {n}", source_file=f"problem_files/made-up-{n}.csv")
+        self.edit(self.b, add)
+        other = self.tmp / f"names{exchange.SUFFIX}"
+        with zipfile.ZipFile(self.export(self.b)) as z, zipfile.ZipFile(other, "w") as to:
+            data = {n: z.read(n) for n in z.namelist()}
+            about = json.loads(data.pop(exchange.CONTENTS))
+            database = self.tmp / "renamed.db"
+            database.write_bytes(data["organizer.db"])
+            with closing(sqlite3.connect(database)) as conn:
+                for n, name in enumerate(names):
+                    conn.execute("UPDATE problem_sets SET source_file = ? WHERE name = ?", (name, f"set {n}"))
+                    data[name] = data.pop(f"problem_files/made-up-{n}.csv")
+                conn.commit()
+            data["organizer.db"] = database.read_bytes()
+            about["files"] = [{"name": n, "size": len(d), "sha256": hashlib.sha256(d).hexdigest()} for n, d in data.items()]
+            for n, d in {**data, exchange.CONTENTS: json.dumps(about).encode()}.items():
+                to.writestr(n, d)
+        return other
+
+    def test_names_the_other_system_allows(self):
+        """Catches: an import that fails on Windows, or a file put over another one, because a Mac allows names that
+        Windows refuses, changes, or takes for the same; on every system, as a folder may be carried on."""
+        top = "problem_files/"
+        kept = {'what? "x".csv': "what_ _x_.csv", "CON.csv": "_CON.csv", "nul": "_nul", "aux.tar.gz": "_aux.tar.gz",
+                "COM1 .txt": "_COM1 .txt", "console.csv": "console.csv", "ends with a dot.": "ends with a dot",
+                "ends with a space ": "ends with a space", "a:b|c.csv": "a_b_c.csv", "Case.csv": "Case.csv",
+                "sub./in a folder.csv": "sub/in a folder.csv", "both": "both"}
+        others = ["case.csv", "SHEET.csv", "caf\u00e9.csv", "cafe\u0301.csv", "both /in it.csv", "Sub", "what_ _x_.csv", "a ..b. .",
+                  "long " * 45 + ".csv", "long " * 45 + "2.csv", f"{'deep ' * 24}/{'deeper ' * 20}/x.csv", "new\nline.csv"]
+        names = [top + n for n in (*kept, *others)]
+        prepared = importing.prepare(self.a, self.export_with_names(names))
+        importing.carry_out(prepared).holder.close()
+        prepared.close()
+        places = dict(self.rows(self.a, "problem_sets", "name, source_file")[1:])
+        for n, wanted in enumerate(kept.values()):
+            self.assertEqual(places[f"set {n}"], top + wanted)
+        for n, name in enumerate(names):
+            with self.subTest(name):
+                path = places[f"set {n}"]
+                self.assertEqual((self.a / path).read_bytes(), str(n).encode())
+                self.assertLess(len(str(self.a / path)), 221)
+                for part in path.split("/"):
+                    self.assertNotRegex(part, r'[<>:"|?*\x00-\x1f\\]|[ .]$')
+                    self.assertNotRegex(part, r"(?i)^(con|prn|aux|nul|com\d|lpt\d) *(\.|$)")
+        alike = {unicodedata.normalize("NFC", p).casefold() for p in places.values()}
+        self.assertEqual(len(alike), len(names))
+        self.assertEqual((self.a / "problem_files" / "sheet.csv").read_text(), "one")
+        again = importing.prepare(self.a, self.export_with_names(names[:1]))    # (nothing of it is added twice)
+        again.close()
+        self.assertEqual(len(again.new_files), 0, again.new_files)
+
+    def test_a_backslash_in_a_name_does_not_stop_the_export(self):
+        """Catches: no export at all because of one file whose name only a Mac allows. (Made up in the list of files:
+        Windows can't have it.)"""
+        real = self.b / "problem_files" / "plain.csv"
+        real.write_bytes(b"x")
+
+        class Odd(type(real)):
+            def relative_to(self, *_):
+                return PurePosixPath("problem_files/odd\\name.csv")
+        self.edit(self.b, lambda d: d.add_problem_set("odd", source_file="problem_files/odd\\name.csv"))
+        listed = type(real).rglob
+        with mock.patch.object(type(real), "rglob", lambda p, pattern: [
+                Odd(x) if x.name == "plain.csv" else x for x in listed(p, pattern)]):
+            file = self.export(self.b)
+            self.assertEqual(self.edit(self.b, exchange.missing_files), [])
+        prepared = importing.prepare(self.a, file)
+        importing.carry_out(prepared).holder.close()
+        prepared.close()
+        self.assertIn(("problem_files/odd/name.csv",), self.rows(self.a, "problem_sets", "source_file"))
+        self.assertEqual((self.a / "problem_files/odd/name.csv").read_bytes(), b"x")
 
     def test_templates(self):
         """Catches: a wording lost or overwritten, or added again at every import."""
