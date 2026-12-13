@@ -116,7 +116,7 @@ def describe_missing(missing: list[str]) -> str:
 
 def as_dicts(rows) -> list[dict]:
     """Database rows -> plain contacts the form can edit."""
-    return [{k: r[k] for k in Database.CONTACT_COLUMNS} for r in rows]
+    return [{k: r[k] for k in ("id", *Database.CONTACT_COLUMNS)} for r in rows]
 
 
 # -- the primary parent, the counselor and the others -----------------------------------
@@ -133,7 +133,7 @@ def _typed(section: dict, relationship: str, role: str) -> list[dict]:
         return []
     return [{"relationship": (section.get("relationship") or "").strip() or relationship,
              "name": section["name"], "email": section["email"], "phone": str(section["phone"]),
-             "role": role}]
+             "role": role, **({"id": section["id"]} if section.get("id") else {})}]
 
 
 def join_contacts(primary: dict, counselor: dict, others: list[dict]) -> list[dict]:

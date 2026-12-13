@@ -1,9 +1,10 @@
 """A note in the data folder saying which computer has it open.
 
-Two computers sharing a synced folder (Google Drive, OneDrive, iCloud) must not have
-the app open at the same time: the sync service keeps one copy and quietly drops the
-other's changes. The note lets the second computer warn before that happens. It is
-only a warning, because a crash or a computer switched off leaves the note behind.
+Each computer is meant to have its own folder. If two do share one (a network drive, or a
+service such as iCloud that keeps folders the same), they must not have the app open at the
+same time: one computer's changes would be lost. The note lets the second computer warn
+before that happens. It is only a warning, because a crash, a computer switched off or a folder
+copied while the app was open leaves the note behind.
 """
 
 from __future__ import annotations

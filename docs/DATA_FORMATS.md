@@ -71,6 +71,30 @@ relies on `PRAGMA foreign_keys = ON` being set at connect time.
 | `todos` | a to-do the tutor added by hand (since version 12; automatic to-dos are worked out each time, never stored) | `student_id` (empty if not about one student; deleted with the student); `text`; `created_at`; `done_at` (when ticked off, empty while still to do); `due` (since version 14: the deadline as `YYYY-MM-DD`, a date with no time; empty = none; only hand-added to-dos have one; written only after `todos.parse_due` / `db._stored_date` checked it; a stored value that is not a valid date reads as no deadline) |
 | `updates` | an update written to a student's contacts (since version 10) | `created_at` (a time, with `utc_offset`); `body` (the finished email); `recipients` (the To addresses, `; `-separated; the name is older than CC), `cc` (the CC addresses, since version 14; empty on older rows, which read as To only); `meeting_ids` (comma-separated session ids in the PDF); `pdf_file` (relative to the data folder). The newest one decides which sessions start ticked next time |
 | `plan_items` | an assignment queued in Up next | `kind` ('Session' or 'Homework'), `position`, `done_attempt_id` (empty = still open) |
+| `writers` | one opening of the app that changed something | `uid` (random, new at every opening), `computer` (network name, only for people to read), `started` (UTC), `last` (the highest number it has given out; stored, never worked out again) |
+| `identity` | who a row of any table above is, deleted rows too | `uid` (random, permanent); `tbl`, `row_key` (the row's id, `student,subject` or `student,tag` for a link); `writer`, `n`, `at`: who made it, with which number, when (all empty: older than these records); `deleted_writer`, `deleted_n`, `deleted_at` (empty text in the last: gone before these records began, or deleted by a program that doesn't record); `old_key`, `old_at`, `old_print`: of an older row, its id, `created_at` and fingerprint when it got its identity |
+| `field_changes` | the latest change of one part of a row | `record` (-> `identity.id`), `part`, `writer`, `n`, `at`; `base`: of an older row, the fingerprint of what the part held before its first change. Removed when the row is deleted |
+
+### Who is who and what changed (`recording.py`, inside version 14)
+
+Meant for combining the data of two computers later; nothing in the app reads it yet. A row's id is only a counter of this
+one file, so every row also has a random identity. **The database does the recording itself**: at every opening
+`recording.start` makes triggers for every table in `db.RECORDED` (all but the three above) from its columns as they are.
+They belong to the connection and are not in the file. They also see rows deleted because their student was, and are part
+of the same save, so an undone save leaves no record. A change to the same value records nothing.
+
+- **Writers.** One opening is one writer, not one computer. So a copied folder, a restored backup and an app that was open
+  twice can never give out the same (writer, number) for different changes, and nothing has to notice that a folder was
+  copied. Identities and records from before the copy are the same in both, which is what makes them comparable.
+- **Parts.** Each column is recorded on its own, except those that only make sense together (`recording.PARTS`: a text and its
+  formatting, a time and its zone, the three names).
+- **Fingerprints** (`fingerprint`, of the columns in `recording.PRINTED`): the same for the same row on every computer,
+  whichever version converted it. The list is frozen: a later column never joins it.
+- **Not allowed:** `INSERT OR REPLACE` (its deletion isn't reported), changing an id (refused), deleting and adding again a
+  row that stays.
+- **Size:** one line per row ever made, one per part ever changed of a row that is still there, one per opening that changed
+  something. Measured with a made-up year (30 students, 1,000 sessions, 1,000 messages, 2,000 completions, 730 openings):
+  about 1 MB beside 5.4 MB of data.
 
 Formatted text (`*_rich` columns, `richtext.dump` / `load`): the plain text stays in its own
 column, which is what everything else reads (lists, search, copying). The `_rich` column holds JSON
@@ -119,18 +143,21 @@ Converting stored data never loses any. How that is met (`convert.py`, used by `
    Missing or empty data where there are signs of some (the app's other files, `organizer*`, iCloud's `.<name>.icloud`
    stubs) is refused, never replaced by a new database, and so is data from a newer version or that can't be read.
 2. `must_convert()`: is anything not in today's form? That is an older version number, a missing table, column or index, a
-   time without `utc_offset`, or a first / last name that doesn't say what `name` says. If not, opening writes nothing
+   time without `utc_offset`, or a first / last name that doesn't say what `name` says, a row
+   without an identity or an identity without its row (written by a copy of the app that doesn't record). If not, opening writes nothing
    to the database (it only makes the usual backup). If so, the app asks the person first.
 3. The database is locked against writing, SQLite checks it, and a copy is made and compared with it in every value:
    `backups/before-v14.db`, or `before-v14-2.db` and so on when a different one has that name. Never overwritten or pruned.
 4. `Database._upgrade()` runs on a second copy (`converting-<random>.db` in the data folder): missing tables (`SCHEMA`) →
    `_migrate()` adds missing columns → `_fill_names()` → `_fill_offsets()` → `DEFAULT_TAGS` only if the `tags` table did
-   not exist before → if the `contacts` table did not exist before, the version 6 conversion → roles (version 14) → stamp
-   `user_version`.
+   not exist before → if the `contacts` table did not exist before, the version 6 conversion → roles (version 14) →
+   `recording.identify` (an identity for every row without one; rows that others still name but are gone get one marked
+   deleted) → stamp `user_version`.
 5. That copy is compared with the original: every table, column, index and row still there, no row added to an old table,
    every old value the same in content and kind, except what `db._intended_changes` lists, each with the exact value it
    must get (times that had no zone, first and last names, contact roles below version 14, an old grade or an old first
-   and last name added under the notes). New columns are checked too: by the same list, or else for their default. Rows that already belonged to
+   and last name added under the notes). New columns are checked too: by the same list, or else for their default. So is every identity
+   (the right row, id, time and fingerprint). Last, step 2 is asked of the copy: nothing may be left to do. Rows that already belonged to
    nothing are kept; no new ones may appear.
 6. Only then one rename puts it in the original's place. On any problem before that the original is untouched and the
    person is told why (`NotConverted`). Leftover `converting-*` / `unchecked-*` files of an app that was stopped are
@@ -148,8 +175,9 @@ corrected by hand, and a name stored with double spaces, are left alone, and a `
 What the first and last name said before then goes under `notes` ("Earlier notes" on the Overview tab): `(First and last name before: … / …)`.
 
 The student form's Email box is not a column: it is the email of the first "Student themself" contact that has one
-(`contacts.own_email` / `merge_own_email`). Nothing refers to a contact's id (checked: no table or code has a column or
-variable pointing at `contacts.id`), so saving contacts as new rows is safe.
+(`contacts.own_email` / `merge_own_email`). `set_student_contacts` writes only differences: a contact keeps its row
+(and so its identity) by its id, which the student form carries along, or by being the same in every detail; never because
+the role or the name fits.
 
 `_fill_offsets()` gives every time without a `utc_offset` (saved before version 7, or
 since by an older copy of the app) the offset this computer's zone had on that date.

@@ -9,7 +9,6 @@ the repair, and then repairs, leaves the leftover out, or (``Unsettled``) has th
 
 from __future__ import annotations
 
-import filecmp
 import shutil
 import sqlite3
 import struct
@@ -119,16 +118,28 @@ def _keep(files: list[Path], backups: Path) -> Path:
     names = {p.name for p in files}
     for folder in backups.glob(f"{KEPT}*"):
         if folder.is_dir() and {p.name for p in folder.iterdir()} == names and all(
-                filecmp.cmp(p, folder / p.name, shallow=False) for p in files):
+                _same_bytes(p, folder / p.name) for p in files):
             return folder
     folder = backups / f"{KEPT}{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
     folder.mkdir(parents=True)
     for p in files:
         shutil.copy2(p, folder / p.name)
         save_to_disk(folder / p.name)
-        if not filecmp.cmp(p, folder / p.name, shallow=False):
+        if not _same_bytes(p, folder / p.name):
             raise OSError("the copy did not come out the same")
     return folder
+
+
+def _same_bytes(a: Path, b: Path) -> bool:
+    """Read, not asked for the size first (as filecmp does): while a virus scanner has a new file
+    open, Windows can still give an old size for it."""
+    with a.open("rb") as one, b.open("rb") as other:
+        while True:
+            x, y = one.read(1 << 20), other.read(1 << 20)
+            if x != y:
+                return False
+            if not x:
+                return True
 
 
 def _whole(path: Path) -> bool:

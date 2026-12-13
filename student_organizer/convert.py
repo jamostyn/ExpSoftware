@@ -16,6 +16,7 @@ opened with ``open()`` here (on a Mac, closing it again would drop SQLite's lock
 from __future__ import annotations
 
 import errno
+import inspect
 import os
 import shutil
 import sqlite3
@@ -35,6 +36,9 @@ WAL_MAGIC = (bytes.fromhex("377f0682"), bytes.fromhex("377f0683"))
 UNCHECKED, WORKING = "unchecked-", "converting-"   # our own files until they are done
 
 
+ADDED = "+"               # see Intended
+
+
 class NotConverted(Exception):
     """The data was left exactly as it was; the text says why, for the person."""
 
@@ -43,7 +47,8 @@ class Intended(NamedTuple):
     """One change that is meant to happen. ``when`` is SQL about the old row (o) and the new row (n)
     (and the old tables, ``old.<table>``); a changed value it doesn't hold for stops the conversion.
     For a column the old table doesn't have, it must hold for every row; a new column without an
-    entry must hold its default in every row."""
+    entry must hold its default in every row. Column ADDED is about whole rows: rows added to this
+    table (all of them, if the table is new) are fine if it holds for each."""
     table: str
     column: str
     when: str
@@ -97,7 +102,8 @@ def differences(old: Path, new: Path, intended: list[Intended] | None = None,
     found = []
     with closing(_connect(new)) as conn:
         for name, function in (functions or {}).items():
-            conn.create_function(name, function.__code__.co_argcount, function)
+            any_number = function.__code__.co_flags & inspect.CO_VARARGS
+            conn.create_function(name, -1 if any_number else function.__code__.co_argcount, function)
         conn.execute("ATTACH ? AS old", (str(old),))
         before, after = _objects(conn, "old"), _objects(conn, "main")
         if exact:
@@ -114,6 +120,11 @@ def differences(old: Path, new: Path, intended: list[Intended] | None = None,
                 found.append(f"the {kind} {name} is different")
         for table in (name for kind, name in before if kind == "table" and (kind, name) in after):
             found += _table_differences(conn, table, exact, intended or [])
+        for table, column, when in intended or []:
+            if column == ADDED and ("table", table) not in before:
+                wrong = _count(conn, f"main.{_q(table)} n WHERE NOT COALESCE(({when}), 0)")
+                if wrong:
+                    found.append(f"{table}: {wrong} new row(s) not as they should be")
     return found
 
 
@@ -127,7 +138,10 @@ def _table_differences(conn, table: str, exact: bool, intended: list[Intended]) 
         found.append(f"{table}: {gone} row(s) missing")
     # sqlite_sequence is SQLite's own list of the last id used per table: new tables add rows.
     if _count(conn, f"main.{t}") > _count(conn, f"old.{t}") and (exact or table != "sqlite_sequence"):
-        found.append(f"{table}: rows were added")
+        fine = next((i.when for i in intended if (i.table, i.column) == (table, ADDED)), "0")
+        if _count(conn, f"main.{t} n WHERE NOT EXISTS (SELECT 1 FROM old.{t} o WHERE o.rowid = n.rowid) "
+                        f"AND NOT COALESCE(({fine}), 0)"):
+            found.append(f"{table}: rows were added")
     for column, kind in was.items():
         if now.get(column) != kind:
             found.append(f"{table}.{column} is missing or of another kind")
@@ -282,11 +296,12 @@ def _swap(work: Path, path: Path, keep: Path, holder, before: tuple) -> None:
 
 def safely(path: Path, backups: Path, label: str, needed: Callable, change: Callable[[Path], None],
            intended: Callable[..., tuple[list[Intended], dict[str, Callable]]]):
-    """Convert the database at ``path``. ``needed(conn)`` is asked again once nobody else can
-    write; ``change(file)`` converts a copy; ``intended(conn)`` lists the changes that are meant to
-    happen, and the functions their SQL uses. Returns (kept copy, connection): keep the connection until the data
-    is closed. It holds the lock on the replaced file, so another copy of the app that still has that
-    file open is told the data is locked instead of saving into a file that is gone."""
+    """Convert the database at ``path``. ``needed(conn)`` is asked again once nobody else can write, and
+    of the converted copy (then it must be False); ``change(file)`` converts a copy; ``intended(conn)``
+    lists the changes that are meant to happen, and the functions their SQL uses. Returns (kept copy,
+    connection): keep the connection until the data is closed. It holds the lock on the replaced file,
+    so another copy of the app that still has that file open is told the data is locked instead of
+    saving into a file that is gone."""
     if path.is_symlink():
         path = path.resolve()           # replace the data, not the shortcut to it
     work = path.with_name(f"{WORKING}{uuid.uuid4().hex}.db")
@@ -312,6 +327,9 @@ def safely(path: Path, backups: Path, label: str, needed: Callable, change: Call
         change(work)
         shutil.copymode(path, work)
         _check(path, work, *intended(holder))
+        with closing(_connect(work)) as done:
+            if needed(done):
+                raise NotConverted("The conversion did not do everything it should.")
         save_to_disk(work)
         _swap(work, path, keep, holder, before)
     except BaseException as exc:

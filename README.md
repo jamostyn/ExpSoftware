@@ -43,13 +43,18 @@ Mac) and click **Change…**. **File → Change data folder…** does the same. 
 Settings also sets the **start time of a new session** (5:00 PM to begin with). It is kept on each
 computer, so set it on both if you change it.
 
-**Moving between Windows and Mac:** the data folder works on both. Copy the whole folder to the
-other computer (or keep it on a USB drive), open the app there, and choose that folder. If you
-keep it in a synced folder such as Google Drive, OneDrive, iCloud Drive or Dropbox, only have the
-app open on one computer at a time and let the sync finish before opening it on the other, or one
-computer's changes can be lost. Make the folder available offline on both computers. If the app is
-still open on the other computer (or it closed unexpectedly there), the app warns you and asks
-before opening the data. That warning depends on the sync, so it can come late.
+**Carrying on on another computer (Windows or Mac):** each computer keeps its own data folder, and the
+folder works on both systems.
+
+1. Close the app on the computer you are leaving.
+2. Copy the **whole** data folder to the other computer, for example with a USB stick (**File → Open data
+   folder** shows it). It holds your students' personal information, so delete copies you no longer need.
+3. On the other computer, update the app, then choose the copied folder with **File → Change data folder…**.
+
+The copy takes the place of what that computer had; the two are not combined. If both have changes you
+need, keep both folders and don't copy one over the other. Don't let two computers use one shared or
+synced folder: changes made on one can be lost. If the app finds that another computer has the folder
+open, it warns you and asks first.
 
 ## Development copy (updates itself)
 
@@ -333,6 +338,7 @@ student_organizer/
     app.py                  main window
     db.py                   SQLite storage, schema, upgrades, backups
     convert.py              converting older data: checked copy, compare, switch in one step
+    recording.py            who is who and what changed, recorded by the database itself
     unfinished.py           an unfinished save found beside the data: keep, repair, leave out or ask
     practice.py             problem library + log-completion dialog
     updates.py              updates for a development copy (git); picks the right updater

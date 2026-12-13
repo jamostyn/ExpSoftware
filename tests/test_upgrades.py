@@ -137,9 +137,27 @@ V14_MID_TABLES = V14_EARLY_TABLES + """
 ALTER TABLE students ADD COLUMN no_parent INTEGER NOT NULL DEFAULT 0;
 """
 
-# What version 14 is now (frozen 2026-12-13). DO NOT edit, for the same reason.
-V14_TABLES = V14_MID_TABLES + """
+# What version 14 was next (frozen 2026-12-13): with deadlines, before the records of who is who and
+# what changed. DO NOT edit, for the same reason.
+V14_LATE_TABLES = V14_MID_TABLES + """
 ALTER TABLE todos ADD COLUMN due TEXT DEFAULT '';
+"""
+
+# What version 14 is now (frozen 2026-12-13). DO NOT edit, for the same reason.
+V14_TABLES = V14_LATE_TABLES + """
+CREATE TABLE writers (
+    id INTEGER PRIMARY KEY, uid TEXT NOT NULL UNIQUE, computer TEXT DEFAULT '', started TEXT NOT NULL,
+    last INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE identity (
+    id INTEGER PRIMARY KEY, uid TEXT NOT NULL UNIQUE, tbl TEXT NOT NULL, row_key,
+    writer INTEGER REFERENCES writers(id), n INTEGER, at TEXT,
+    deleted_writer INTEGER REFERENCES writers(id), deleted_n INTEGER, deleted_at TEXT,
+    old_key, old_at TEXT, old_print TEXT);
+CREATE UNIQUE INDEX idx_identity_row ON identity(tbl, row_key) WHERE deleted_at IS NULL;
+CREATE TABLE field_changes (
+    id INTEGER PRIMARY KEY, record INTEGER NOT NULL REFERENCES identity(id), part TEXT NOT NULL,
+    writer INTEGER NOT NULL REFERENCES writers(id), n INTEGER NOT NULL, at TEXT NOT NULL, base TEXT,
+    UNIQUE (record, part));
 """
 
 # The earliest shape the upgrade code knows about: before graduation dates,
@@ -227,8 +245,12 @@ class Upgrades(TempFolderCase):
     def test_version_14_folder_ends_up_identical_to_a_new_one(self):
         """Catches: the same mistake for folders made since contact roles, CC and the
         'No counselor' and 'No parent' marks and to-do deadlines."""
-        upgraded = self.open_db(self.make_old_folder(V14_TABLES))
-        self.assertEqual(shape(upgraded.conn), self.fresh_shape())
+        for tables in (V14_LATE_TABLES, V14_TABLES):
+            folder = self.make_old_folder(tables)
+            upgraded = self.open_db(folder)
+            self.assertEqual(shape(upgraded.conn), self.fresh_shape())
+            upgraded.close()
+            shutil.rmtree(folder)
 
     def test_a_version_14_folder_without_deadlines_gets_the_column_and_keeps_its_to_dos(self):
         """Catches: a folder a development copy upgraded to 14 before to-dos had a deadline (and

@@ -163,9 +163,8 @@ class Saving(TempFolderCase):
         self.other = self.db.add_student(name="Made-up Ben")
 
     def test_marks_survive_saving_and_come_back_primary_counselor_others(self):
-        """Catches: the marks lost when contacts are saved again (they are deleted and
-        inserted), the order of the list following the order typed, or one student's marks
-        landing on another."""
+        """Catches: the marks lost when contacts are saved again, the order of the list following the
+        order typed, or one student's marks landing on another."""
         mom, lee = row("Mother", "Pat", "pat@example.com"), row("Father", "Lee")
         ben = row("Counselor", "Sam", "sam@example.com")
         self.db.set_student_contacts(self.sid, [

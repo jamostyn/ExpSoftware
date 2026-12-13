@@ -35,7 +35,8 @@ class ContactBox(ttk.Frame):
     Primary parent ("No parent") and the Counselor ("No counselor") sections.
 
     ``set(value)`` takes a dict (or None); ``get()`` gives a dict with relationship, name, email
-    and phone, and ``none_key`` (True / False) when there is a tick box. Without a
+    and phone, ``none_key`` (True / False) when there is a tick box, and the ``id`` it was set with
+    (so saving changes that contact instead of making a new one). Without a
     Relationship box the stored relationship ("School counselor") is kept as it was."""
 
     def __init__(self, master, relationships: list[str] | None = None,
@@ -44,6 +45,7 @@ class ContactBox(ttk.Frame):
         super().__init__(master)
         self.default_relationship = default_relationship
         self._kept_relationship = default_relationship
+        self._kept_id = None            # which stored contact the boxes show
         self.vars = {k: tk.StringVar() for k in ("relationship", "name", "email")}
         self.none_var = tk.BooleanVar(value=False)
         self.has_tick = none_label is not None
@@ -83,6 +85,7 @@ class ContactBox(ttk.Frame):
 
     def set(self, value) -> None:
         value = value or {}
+        self._kept_id = value.get("id")
         for key, var in self.vars.items():
             var.set(value.get(key) or "")
         self.phone.set(value.get("phone"))
@@ -102,6 +105,8 @@ class ContactBox(ttk.Frame):
             got["relationship"] = self._kept_relationship
         if self.has_tick:
             got[self.none_key] = bool(self.none_var.get())
+        if self._kept_id:
+            got["id"] = self._kept_id
         return got
 
     def focus_set(self) -> None:
@@ -112,6 +117,8 @@ def edit_contact(parent, contact: dict | None = None) -> dict | None:
     """Open the contact form. Returns the contact, or None if cancelled."""
     dlg = FormDialog(parent, "Edit contact" if contact else "Add contact", CONTACT_FIELDS,
                      initial=contact, validate=validate_contact)
+    if dlg.result and contact and contact.get("id"):
+        return {**dlg.result, "id": contact["id"]}      # still the same contact, whatever changed
     return dlg.result
 
 

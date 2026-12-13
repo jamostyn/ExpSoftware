@@ -147,14 +147,14 @@ class EveryVersion(Case):
 
 
 # Runs the app's opening in a program of its own and ends that program, without any tidying up, at
-# the moment asked for: the n-th time a function of convert.py or db.py starts or returns.
+# the moment asked for: the n-th time a function of convert.py, db.py or recording.py starts or returns.
 CHILD = """
 import os, sys
 sys.path.insert(0, sys.argv[1])
-from student_organizer import convert, db
+from student_organizer import convert, db, recording
 db._todays_shape()
 stop, seen, count = int(sys.argv[3]), [], 0
-ours = {convert.__file__, db.__file__}
+ours = {convert.__file__, db.__file__, recording.__file__}
 def watch(frame, event, arg):
     global count
     if event in ("call", "return") and frame.f_code.co_filename in ours:
@@ -265,7 +265,7 @@ class Refused(Case):
             "after a NUL": "UPDATE meetings SET notes = 'a' WHERE CAST(notes AS BLOB) = x'610062'",
             "another kind": "UPDATE meetings SET notes = CAST(notes AS BLOB)",
             "empty for NULL": "UPDATE meetings SET notes = '' WHERE notes IS NULL",
-            "a lost column": "ALTER TABLE problem_sets DROP COLUMN notes",
+            "a lost column": "ALTER TABLE messages DROP COLUMN cc",
             "a lost index": "DROP INDEX my_index",
             "a zone that was known": "UPDATE meetings SET utc_offset = 0 WHERE utc_offset = -300",
             "a name that was right": "UPDATE students SET first_name = 'Other' WHERE id = 3",
@@ -450,7 +450,7 @@ class Refused(Case):
         for _ in range(2):                          # missing, then empty
             with self.assertRaises(convert.NotConverted) as caught:
                 dbm.Database(folder)
-            self.assertIn("let it", str(caught.exception))
+            self.assertIn("copy the whole folder again", str(caught.exception))
             self.assertFalse(path.exists() and path.stat().st_size)
             path.write_bytes(b"")
 

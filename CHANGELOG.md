@@ -57,11 +57,16 @@ here before the release script will run.
 - **Your data is converted once, safely.** The first time this version opens your existing data it asks you, then makes
   a copy and checks it (kept for good in the backups folder as `before-v14.db`), converts a second copy, and compares
   every entry with your original. Only if everything is there does the converted copy take its place. If anything goes
-  wrong, your data stays exactly as it was and you are told why. Before you say yes, close the app on your other
-  computers and let Google Drive (or your other sync app) finish.
+  wrong, your data stays exactly as it was and you are told why. Before you say yes, close the app everywhere else it
+  has this data open.
+- **Each computer keeps its own data.** The app no longer suggests a folder shared through Google Drive or a similar
+  service. To carry on on another computer: close the app, copy the whole data folder there, and choose the copy (the
+  README has the steps). Copying replaces what that computer had; it does not combine the two.
+- Getting ready for combining the data of two computers in a later version: the app now remembers, inside your data,
+  which entries are the same ones and what was changed or deleted when. Nothing looks different yet.
 - If the app or the computer stopped in the middle of a save, the app now says so when it opens your data, keeps a copy
   of everything as it was, and asks you when it can't tell whether the unfinished save belongs to this data.
-- A data folder whose main file is missing (moved, or not downloaded yet by iCloud or another sync app) no longer gets a
+- A data folder whose main file is missing (moved, only partly copied, or taken off the computer by iCloud) no longer gets a
   new, empty one: the app tells you what it found and changes nothing.
 - Phone numbers have a small country code box (digits, starts at +1) and a ten-digit number box that shows
   (555) 123-4567 as you type; both only take digits, and you can paste "+1 555-123-4567". A number with

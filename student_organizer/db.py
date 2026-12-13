@@ -9,6 +9,7 @@ picks (``<data folder>/organizer.db``). Uploaded problem files are copied into
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import sqlite3
 from contextlib import closing
@@ -16,10 +17,10 @@ from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 
-from . import convert, unfinished
-from .convert import Intended, NotConverted
+from . import convert, recording, unfinished
+from .convert import ADDED, Intended, NotConverted
 from .contact_roles import PARENT, ROLE_COUNSELOR, ROLE_PRIMARY, choose_roles
-from .in_use import NOTE
+from .in_use import NOTE, this_computer
 from .times import DATE_FMT, local_offset, now_str, to_local, to_utc
 
 DB_FILENAME = "organizer.db"
@@ -203,6 +204,10 @@ CREATE INDEX IF NOT EXISTS idx_problems_set ON problems(set_id);
 CREATE INDEX IF NOT EXISTS idx_attempts_student ON attempts(student_id, attempted_at);
 """
 
+# Every table above is recorded (who is who, what changed): recording.py, whose own tables follow.
+RECORDED = tuple(re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", SCHEMA))
+SCHEMA += recording.TABLES
+
 # The time each table is about. It is stored as entered, next to the UTC offset it was
 # entered in (utc_offset); see times.py.
 TIMES = {"meetings": "meeting_at", "messages": "sent_at", "attempts": "attempted_at",
@@ -288,14 +293,37 @@ def _shape(conn) -> set:
 
 
 @lru_cache(maxsize=1)
-def _todays_shape() -> frozenset:
-    """What a new data folder gets, from the same code that converts an old one."""
+def _today() -> tuple[frozenset, list[Intended]]:
+    """What a new data folder gets, from the same code that converts an old one: its shape, and what
+    rows a conversion may add to (or mark in) the records of who is who."""
     new = Database.__new__(Database)
     new._connect(":memory:")
     new._upgrade()
+    rules = [Intended("identity", ADDED, recording.right_when_added(new.conn, RECORDED)),
+             Intended("identity", "deleted_at", recording.right_when_marked_gone(new.conn, RECORDED)),
+             Intended("writers", ADDED, "0"), Intended("field_changes", ADDED, "0")]
     shape = frozenset(_shape(new.conn))
     new.close()
-    return shape
+    return shape, rules
+
+
+def _todays_shape() -> frozenset:
+    return _today()[0]
+
+
+def _gone_ids(conn) -> list[tuple[str, int]]:
+    """[(table, id)] of deleted rows that other rows still name."""
+    out = set()
+    for table in RECORDED:
+        for key in conn.execute(f"PRAGMA foreign_key_list({table})").fetchall():
+            out |= {(key[2], r[0]) for r in conn.execute(
+                f"SELECT DISTINCT {key[3]} FROM {table} WHERE {key[3]} IS NOT NULL "
+                f"AND {key[3]} NOT IN (SELECT id FROM {key[2]})")}
+    sessions = {r[0] for r in conn.execute("SELECT id FROM meetings")}
+    for (ids,) in conn.execute("SELECT CAST(meeting_ids AS BLOB) FROM updates WHERE meeting_ids <> ''"):
+        named = {int(i) for i in ids.split(b",") if i.strip().isdigit() and len(i) < 19}
+        out |= {("meetings", i) for i in named - sessions}
+    return sorted(out, key=str)
 
 
 def _names_to_fill(conn) -> list[tuple[int, str, str]]:
@@ -316,11 +344,12 @@ def _version(conn) -> int:
 
 def _needs_conversion(conn) -> bool:
     """True if opening the data would have to change anything in it: an older version, a missing
-    table, column or index, or a time or a name saved by an older copy of the app."""
+    table, column or index, a time or a name saved by an older copy of the app, or a row nobody
+    recorded."""
     return (_version(conn) < SCHEMA_VERSION or not _todays_shape() <= _shape(conn)
             or any(conn.execute(f"SELECT 1 FROM {t} WHERE utc_offset IS NULL LIMIT 1").fetchone()
                    for t in TIMES)
-            or bool(_names_to_fill(conn)))
+            or bool(_names_to_fill(conn)) or recording.incomplete(conn, RECORDED))
 
 
 def _intended_changes(conn) -> tuple[list[Intended], dict]:
@@ -365,7 +394,8 @@ def _intended_changes(conn) -> tuple[list[Intended], dict]:
     # SQLite's own list of the last id used in each table. It may rise, never fall: saved updates
     # name sessions by id, so an id must never be given out again.
     changes.append(Intended("sqlite_sequence", "seq", "n.seq >= o.seq"))
-    return changes, {
+    return changes + _today()[1], {
+        "fingerprint": recording.fingerprint,
         "collapse": collapse, "local_offset": lambda at: local_offset(at),
         "first_of": lambda name: split_name(name)[0], "last_of": lambda name: split_name(name)[1],
         "role_for": lambda contact: roles.get(contact, ""),
@@ -443,6 +473,7 @@ class Database:
             self._connect(self.path)
             if not _shape(self.conn):           # nothing in it: a new data folder
                 self._upgrade()
+            recording.start(self.conn, RECORDED, this_computer())
         except Exception as exc:
             self.close()
             if kept:
@@ -459,6 +490,7 @@ class Database:
         self.conn.create_function("to_utc", 2, to_utc)
         self.conn.create_function("local_offset", 1, local_offset)
         self.conn.create_function("collapse", 1, collapse)
+        self.conn.create_function("fingerprint", -1, recording.fingerprint)
         self.conn.execute("PRAGMA foreign_keys = ON")
 
     def _convert(self, copy: Path) -> None:
@@ -486,6 +518,7 @@ class Database:
             self._convert_parents()
         if stored_version < 14:
             self._mark_contact_roles()
+        recording.identify(self.conn, RECORDED, _gone_ids(self.conn))      # last: of the finished rows
         self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self.conn.commit()
 
@@ -518,9 +551,10 @@ class Database:
                 return                      # there is something: must_convert says what is wrong
         raise NotConverted(
             f"There is no student data in {self.path}, but there was some here before (found: "
-            f"{', '.join(signs[:4])}). If the folder is synced (iCloud, Google Drive, OneDrive), let it "
-            "finish and have all its files downloaded, then open the app again. If the file was "
-            "moved, put it back.\n\nNothing was changed. To start with no data, choose an empty folder "
+            f"{', '.join(signs[:4])}). If you copied the folder from another computer, close the app there "
+            "and copy the whole folder again. If the file was moved, put it back. If iCloud or a "
+            "similar service has taken it off this computer, download it again. Then open the app "
+            "again.\n\nNothing was changed. To start with no data, choose an empty folder "
             "(File > Change data folder).")
 
     def _backup(self) -> None:
@@ -764,16 +798,38 @@ class Database:
             (sid,)).fetchall()
 
     def set_student_contacts(self, sid: int, contacts: list[dict]) -> None:
-        """Replace a student's contacts with this list, in this order. Each contact's
-        ``role`` (primary parent, counselor, or none) is written with it, so the marks survive
-        this delete-and-insert; a contact without a ``role`` key has none."""
+        """Make this list the student's contacts. A contact with the ``id`` of one of them is that
+        one, changed; one without an id but with the same details is too; any other is new, and those
+        not in the list are deleted. Only differences are written: a contact must stay the same row
+        (recording.py), and never becomes another person's because the role or the wording fits. A
+        contact without a ``role`` key has no role."""
         cols = self.CONTACT_COLUMNS
+        stored = {r["id"]: tuple(r[k] or "" for k in cols) for r in self.conn.execute(
+            "SELECT * FROM contacts WHERE student_id = ? ORDER BY id", (sid,))}
+        wanted = [(c.get("id"), tuple(c.get(k) or "" for k in cols)) for c in contacts]
+        free, rows = set(stored), []
+        for given, values in wanted:
+            rows.append(given if given in free else None)
+            free.discard(given)
+        for i, (_, values) in enumerate(wanted):
+            if rows[i] is None:
+                rows[i] = next((r for r in sorted(free) if stored[r] == values), None)
+                free.discard(rows[i])
+        role = cols.index("role")
         with self.conn:     # all or nothing: a refused row (two primary parents) loses no contact
-            self.conn.execute("DELETE FROM contacts WHERE student_id = ?", (sid,))
-            self.conn.executemany(
-                f"INSERT INTO contacts (student_id, {', '.join(cols)}) "
-                f"VALUES (?, {', '.join('?' for _ in cols)})",
-                [(sid, *(c.get(k) or "" for k in cols)) for c in contacts])
+            self.conn.executemany("DELETE FROM contacts WHERE id = ?", [(r,) for r in sorted(free)])
+            # A role moving to another contact must be given up first: there can't be two of one.
+            self.conn.executemany("UPDATE contacts SET role = '' WHERE id = ?", [
+                (r,) for r, (_, values) in zip(rows, wanted)
+                if r and stored[r][role] and stored[r][role] != values[role]])
+            for r, (_, values) in zip(rows, wanted):
+                if r is None:
+                    self.conn.execute(f"INSERT INTO contacts (student_id, {', '.join(cols)}) "
+                                      f"VALUES (?, {', '.join('?' for _ in cols)})", (sid, *values))
+                elif stored[r] != values:
+                    new = {k: v for k, v, was in zip(cols, values, stored[r]) if v != was}
+                    self.conn.execute(f"UPDATE contacts SET {', '.join(f'{k} = ?' for k in new)} WHERE id = ?",
+                                      (*new.values(), r))
 
     # -- meetings ---------------------------------------------------------
     MEETING_FIELDS = ("meeting_at", "duration_min", "subject", "title", "ai_summary", "notes",
@@ -1203,9 +1259,11 @@ class Database:
         ids = [r[0] for r in self.conn.execute(
             f"SELECT id FROM {table} WHERE name IN ({','.join('?' for _ in names)})",
             names)] if names else []
-        self.conn.execute(f"DELETE FROM {link} WHERE student_id = ?", (sid,))
+        have = {r[0] for r in self.conn.execute(f"SELECT {col} FROM {link} WHERE student_id = ?", (sid,))}
+        self.conn.executemany(f"DELETE FROM {link} WHERE student_id = ? AND {col} = ?",
+                              [(sid, i) for i in sorted(have - set(ids))])
         self.conn.executemany(f"INSERT INTO {link} (student_id, {col}) VALUES (?, ?)",
-                              [(sid, i) for i in ids])
+                              [(sid, i) for i in sorted(set(ids) - have)])
         self.conn.commit()
 
     # The subject spellings used across the app.

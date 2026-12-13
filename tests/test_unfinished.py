@@ -3,8 +3,10 @@
 The journal here is a real one: a program of its own is ended in the middle of a save.
 """
 
+import os
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 from contextlib import closing
@@ -139,6 +141,28 @@ class Unfinished(Case):
             dbm.settle_unfinished(self.folder)
         self.path.chmod(0o600)
         self.assertEqual((self.path.read_bytes(), self.journal.read_bytes()), (raw, self.left))
+
+    def test_a_good_copy_with_an_outdated_size_is_not_taken_for_a_bad_one(self):
+        """Catches: opening refused because Windows still gives the old size of a file just written
+        (a virus scanner has it open); or a copy that really is different being trusted."""
+        self.save(1)
+        self.journal.write_bytes(self.left)
+        real = os.stat
+
+        def outdated(path, *args, **kwargs):
+            got = real(path, *args, **kwargs)
+            if "unfinished-" in str(path) and stat.S_ISREG(got.st_mode):
+                return os.stat_result([*got[:6], 0, *got[7:]])
+            return got
+        with mock.patch.object(os, "stat", outdated):
+            unfinished._keep([self.path, self.journal], self.folder / "backups")
+        kept, = self.kept()
+        self.assertEqual((kept / self.path.name).read_bytes(), self.path.read_bytes())
+
+        def cut_short(source, target):
+            Path(target).write_bytes(Path(source).read_bytes()[:-1])
+        with mock.patch.object(shutil, "copy2", cut_short), self.assertRaises(OSError):
+            unfinished._keep([self.path], self.folder / "backups")
 
     def test_damaged_data_with_a_journal_that_does_not_help_is_left_alone(self):
         """Catches: such data changed, or opened."""

@@ -758,9 +758,9 @@ class App(tk.Tk):
         other = in_use.other_computer(folder)
         if other and not messagebox.askyesno(
                 APP_TITLE, f"This data is open on {in_use.describe(other)}.\n\nIf the app is "
-                "open there, close it and let Google Drive (or your other sync app) finish first. "
-                "Otherwise changes made on one computer can be lost.\n\nIf that computer is off, "
-                "or the app closed unexpectedly, it is safe to open it here.\n\nOpen it anyway?",
+                "open there, close it first. Otherwise changes made on one computer can be lost.\n\n"
+                "If this is a copy of that computer's folder, or that computer is off, or the app "
+                "closed unexpectedly, it is safe to open it here.\n\nOpen it anyway?",
                 icon="warning", parent=self):
             self._kept_out = True
             return False
@@ -811,7 +811,7 @@ class App(tk.Tk):
 
     def _agree_to_convert(self, folder: Path) -> bool:
         """Data from an older version is about to be converted: the one moment to let other copies
-        of the app, and a sync app, finish. The app can't see either of them for certain."""
+        of the app finish. The app can't see them for certain."""
         if self.db and self.db.data_dir.resolve() == Path(folder).resolve():
             # Our own open file would be in the way of putting the converted one in its place.
             messagebox.showwarning(
@@ -822,9 +822,9 @@ class App(tk.Tk):
                 APP_TITLE, "Your data is from an older version of the app and will be converted for "
                 "this one. A checked copy of it as it is now stays in the backups folder, and if "
                 "anything doesn't match, nothing is changed.\n\nFirst close the app everywhere "
-                "else, on this computer too, and let Google Drive (or your other sync app) finish. "
-                "Afterwards, older versions of the app can't open this data: update your other "
-                "computers.\n\nConvert it now?", parent=self):
+                "else it has this folder open. Afterwards, older versions of the app can't open this "
+                "data: if you copy the folder to another computer, update the app there too.\n\n"
+                "Convert it now?", parent=self):
             return True
         self._kept_out = True
         return False

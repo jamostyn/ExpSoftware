@@ -17,6 +17,10 @@ line if users will notice the change.
    rule in `meant()` in `tests/test_convert.py`; otherwise the app refuses
    to convert.
 3. Bump `SCHEMA_VERSION` in `db.py`.
+   Changes of the column (or table) are recorded by themselves (`recording.py`). Only if it makes sense solely together with
+   another column: add it to `recording.PARTS`. Never to `recording.PRINTED`, which is frozen. A table needs an `id` or a
+   primary key, and goes in `SCHEMA` (not only in `_migrate`). A table that names rows by id in a way SQLite can't see
+   (like `updates.meeting_ids`) also goes in `db._gone_ids`.
 4. If a window should save it: the matching `*_FIELDS` tuple in `db.py`.
 5. `docs/DATA_FORMATS.md`.
 6. Tests: **do not edit** `V5_TABLES` to `V14_TABLES` in
@@ -25,7 +29,8 @@ line if users will notice the change.
    `test_schema_version_is_bumped_when_the_tables_change` at it, and add the
    version it replaces to `VERSIONS` in `tests/old_folders.py`.
 
-Guard: `tests/test_upgrades.py` fails if steps 2 or 3 are skipped, `tests/test_convert.py` if a value is lost.
+Guard: `tests/test_upgrades.py` fails if steps 2 or 3 are skipped, `tests/test_convert.py` if a value is lost,
+`tests/test_recording.py` if a table's or column's changes are not recorded.
 
 A stored value in an older format (a phone, a name) is read, never rewritten, unless the person edits that field.
 

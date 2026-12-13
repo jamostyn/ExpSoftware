@@ -1314,11 +1314,19 @@ class HiddenApp(AppCase):
 
     def test_data_open_elsewhere_warns_first(self):
         """Catches: opening data that another computer has open without a word, or 'No'
-        opening it anyway (or closing the app instead of leaving it open to choose)."""
-        other = self.tmp / "shared"
-        other.mkdir()
+        opening it anyway (or closing the app instead of leaving it open to choose); or 'Yes' making
+        a new empty database where only the other computer's note has arrived so far."""
+        other, only_note = self.tmp / "shared", self.tmp / "only the note"
+        appm.Database(other).close()
+        only_note.mkdir()
         self.elsewhere(other)
+        self.elsewhere(only_note)
         with mock.patch.object(appm, "messagebox") as box:
+            box.askyesno.return_value = True
+            self.assertFalse(self.app._open_db(only_note))
+            self.assertIn("There is no student data", box.showwarning.call_args.args[1])
+            self.assertEqual([p.name for p in only_note.iterdir()], [appm.in_use.NOTE])
+            self.app._kept_out = False
             box.askyesno.return_value = False
             self.assertFalse(self.app._open_db(other))
             self.assertIn("Other-PC since", box.askyesno.call_args.args[1])

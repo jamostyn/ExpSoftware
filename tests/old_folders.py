@@ -19,7 +19,8 @@ VERSIONS = {
     "11": (t.V11_TABLES, 11), "12": (t.V12_TABLES, 12), "13": (t.V13_TABLES, 13),
     # What the app left behind before 2026-12-13 when it was stopped while converting 13 to 14.
     "half converted": (t.V14_EARLY_TABLES, 13),
-    "early 14": (t.V14_EARLY_TABLES, 14), "mid 14": (t.V14_MID_TABLES, 14)}
+    "early 14": (t.V14_EARLY_TABLES, 14), "mid 14": (t.V14_MID_TABLES, 14),
+    "late 14": (t.V14_LATE_TABLES, 14)}
 
 AWKWARD = ["", None, "  two  spaces  ", "Zoë 🎓 日本", "it's \"quoted\" \\ %s {x}; DROP TABLE students",
            "line one\r\nline two\n\n\ttab \n", "long " * 20000, "a\x00b", "ÉCOLE", "école", "007"]
