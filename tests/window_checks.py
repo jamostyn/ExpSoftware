@@ -197,11 +197,35 @@ LINE_CHARS = 150        # one finding, cut to this many characters
 FINDINGS_SHOWN = 20     # a failing run lists this many; the count above them is the whole number
 
 
+def causes_first(found: list[str]) -> list[str]:
+    """Each different finding once, likely causes first: those that name no widget (a window's
+    size), then the innermost widgets, then everything that holds one of them (a part that is too
+    wide makes all the parts around it too wide, on every tab). A finding seen on several tabs is
+    named for the first, with how many more."""
+    seen: dict[str, list[str]] = {}
+    for f in found:
+        label, _, what = f.partition(": ")
+        seen.setdefault(what, []).append(label)
+
+    def widgets(what):
+        return [w for w in what.split() if w.startswith(".!")]
+    named = {w for what in seen for w in widgets(what)}
+
+    def rank(what):
+        mine = widgets(what)
+        holds = any(other.startswith(w + ".") for w in mine for other in named)
+        return (0 if not mine else 2 if holds else 1), -max([w.count(".") for w in mine], default=0)
+    return [f"{labels[0]}{f' (+{len(labels) - 1} more)' if len(labels) > 1 else ''}: {what}"
+            for what, labels in sorted(seen.items(), key=lambda item: rank(item[0]))]
+
+
 def report(found: list[str]) -> str:
-    """The findings as one short message: the total first, then one finding per line (cut)."""
-    lines = [f"{len(found)} problem(s) found"]
+    """The findings as one short message: the total, then one different finding per line (cut),
+    likely causes first, so a long list can't push one out of sight."""
+    different = causes_first(found)
+    lines = [f"{len(found)} problem(s) found, {len(different)} different, likely causes first"]
     lines += [(f if len(f) <= LINE_CHARS else f[:LINE_CHARS - 3] + "...")
-              for f in found[:FINDINGS_SHOWN]]
-    if len(found) > FINDINGS_SHOWN:
-        lines.append(f"... and {len(found) - FINDINGS_SHOWN} more")
+              for f in different[:FINDINGS_SHOWN]]
+    if len(different) > FINDINGS_SHOWN:
+        lines.append(f"... and {len(different) - FINDINGS_SHOWN} more")
     return "\n".join(lines)

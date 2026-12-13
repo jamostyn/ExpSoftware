@@ -10,6 +10,7 @@ import unittest
 from student_organizer.scroll_body import arrange
 from student_organizer.window_fit import SASH_ROOM, paned_need, sash_limits
 from tests.helpers import PROJECT_ROOT
+from tests.window_checks import FINDINGS_SHOWN, report
 
 PACKAGE = PROJECT_ROOT / "student_organizer"
 
@@ -52,6 +53,22 @@ class ScrollingArea(unittest.TestCase):
         self.assertEqual(arrange((315, 200), (300, 500), self.BAR, self.BAR), (300, 500, False))
         self.assertEqual(arrange((315, 200), (301, 120), self.BAR, self.BAR), (301, 185, True))
         self.assertEqual(arrange((1, 1), (301, 120), self.BAR, self.BAR), (301, 120, False))
+
+
+class FindingsReport(unittest.TestCase):
+    def test_the_cause_comes_before_what_it_causes_on_every_tab(self):
+        """Catches: the one row that is too wide being cut from a long list by all the parts
+        around it, which are too wide because of it, on every tab."""
+        around = [f"Tab {n}: TFrame .!book.!part{i} is 1x1, cut off from the 2x2 it needs"
+                  for n in range(4) for i in range(FINDINGS_SHOWN)]
+        row = "Tab 3: TFrame .!book.!part0.!row is 1x1, cut off from the 2x2 it needs"
+        holder = "Tab 0: TNotebook .!book is 1x1, cut off from the 2x2 it needs"
+        size = "Tab 2: its smallest size 9x9 is over the 5x5 a 6x6 screen has room for"
+        lines = report([holder, *around, row, size]).splitlines()
+        self.assertIn("83 problem(s) found, 23 different", lines[0])
+        self.assertEqual(lines[1:3], [size, row])
+        self.assertIn("(+3 more)", lines[3])
+        self.assertEqual(lines[-1], "... and 3 more")
 
 
 class SizesComeFromOneModule(unittest.TestCase):

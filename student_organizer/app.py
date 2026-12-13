@@ -111,6 +111,8 @@ OPENING_SIZE = (1200, 760)
 STAT_CAPTION_WRAP = 90      # pixels: the Overview's number captions wrap ("assignments logged")
 SHORT_TABLE_ROWS = 4        # rows a table asks for; it scrolls, so a window can be short
 PRACTICE_TABLE_ROWS = 2     # the Practice tab has two tables above each other, under two rows of buttons
+HISTORY_ROWS = 1            # the history under the checklist; its two lines of buttons need about as much
+TAB_PADDING = (12, 6)       # around a student tab's content: sides, top and bottom (a small screen is short)
 LONG_NAME = 40              # characters; a longer name gets a smaller heading instead of several big lines
 LEFT_PANE_WIDTH = 380       # opening width of the student list; it can be dragged narrower
 
@@ -236,7 +238,7 @@ class App(tk.Tk):
         paned.pack(fill="both", expand=True)
 
         # Left: student list
-        left = ttk.Frame(paned, padding=(10, 10, 4, 10))
+        left = ttk.Frame(paned, padding=(10, 4, 4, 4))
         ttk.Label(left, text="Students", font=ui_font(12, "bold")).pack(anchor="w")
         # The buttons are packed before the list, so a short window shortens the list, not the buttons.
         bar = ttk.Frame(left)
@@ -269,7 +271,7 @@ class App(tk.Tk):
         paned.add(left, weight=0)
 
         # Right: the chosen student's tabs
-        right = ttk.Frame(paned, padding=(4, 10, 10, 10))
+        right = ttk.Frame(paned, padding=(4, 4, 10, 4))
         head = ttk.Frame(right)
         head.pack(fill="x")
         self.header = ttk.Label(head, text="", style="Header.TLabel")
@@ -280,7 +282,7 @@ class App(tk.Tk):
         wrap_label(self.subheader)
 
         self.tabs = ttk.Notebook(right)
-        self.tabs.pack(fill="both", expand=True, pady=(8, 0))
+        self.tabs.pack(fill="both", expand=True, pady=(4, 0))
         self._build_overview_tab()
         self._build_meetings_tab()
         self._build_messages_tab()
@@ -292,7 +294,7 @@ class App(tk.Tk):
 
     def _build_overview_tab(self):
         # It scrolls: it is all text (no buttons), as long as the student's contacts and tags make it.
-        self.overview_tab = ttk.Frame(self.tabs, padding=12)
+        self.overview_tab = ttk.Frame(self.tabs, padding=TAB_PADDING)
         self.tabs.add(self.overview_tab, text="Overview")
         page = ScrollBody(self.overview_tab)
         page.pack(fill="both", expand=True)
@@ -348,7 +350,7 @@ class App(tk.Tk):
 
     def _build_list_tab(self, title, columns, stretch, add, edit, delete, preview_label,
                         extra=()):
-        tab = ttk.Frame(self.tabs, padding=12)
+        tab = ttk.Frame(self.tabs, padding=TAB_PADDING)
         self.tabs.add(tab, text=title)
         bar = ttk.Frame(tab)
         bar.pack(fill="x", pady=(0, 6))
@@ -437,10 +439,10 @@ class App(tk.Tk):
             self._show_tab(self.overview_tab)
 
     def _build_practice_tab(self):
-        tab = self.practice_tab = ttk.Frame(self.tabs, padding=12)
+        tab = self.practice_tab = ttk.Frame(self.tabs, padding=TAB_PADDING)
         self.tabs.add(tab, text="Practice")
         bar = ttk.Frame(tab)
-        bar.pack(fill="x", pady=(0, 6))
+        bar.pack(fill="x", pady=(0, 4))
         ttk.Label(bar, text="Curriculum:").pack(side="left")
         self.curr_var = tk.StringVar()
         self.curr_combo = ttk.Combobox(bar, textvariable=self.curr_var, state="readonly", width=22)
@@ -454,9 +456,10 @@ class App(tk.Tk):
         show.bind("<<ComboboxSelected>>", lambda e: self._load_practice())
 
         # Two lines: in one, the buttons would be wider than a small screen on a Mac. Remove from
-        # plan is under the other buttons for the selected assignment; the view's are at the end.
+        # plan is under the first button for the selected assignment; the view's are at the end, over
+        # all the other columns (over one alone, they would widen the first line too).
         actions = ttk.Frame(tab)
-        actions.pack(fill="x", pady=(0, 6))
+        actions.pack(fill="x", pady=(0, 4))
         ttk.Label(actions, text="Selected assignment:").grid(row=0, column=0, padx=(0, 6))
         for column, (text, command) in enumerate((
                 ("+ Log completion", self._log_completion),
@@ -465,9 +468,9 @@ class App(tk.Tk):
             ttk.Button(actions, text=text, command=command).grid(row=0, column=column, sticky="w",
                                                                  padx=(0, 4))
         ttk.Button(actions, text="Remove from plan", command=self._unplan_selected).grid(
-            row=1, column=1, columnspan=2, sticky="w", pady=(4, 0))
+            row=1, column=1, sticky="w", padx=(0, 4), pady=(4, 0))
         view = ttk.Frame(actions)
-        view.grid(row=1, column=3, columnspan=2, sticky="e", pady=(4, 0))
+        view.grid(row=1, column=2, columnspan=3, sticky="e", pady=(4, 0))
         ttk.Button(view, text="Expand all", command=lambda: self._expand_all(True)).pack(side="left")
         ttk.Button(view, text="Collapse all", command=lambda: self._expand_all(False)).pack(
             side="left", padx=(4, 0))
@@ -521,16 +524,18 @@ class App(tk.Tk):
 
         hist = ttk.Frame(paned)
         self.hist_label = ttk.Label(hist, text="", font=ui_font(10, "bold"))
-        self.hist_label.pack(fill="x", pady=(8, 2))
+        self.hist_label.pack(fill="x", pady=(4, 2))
         wrap_label(self.hist_label)
         btns = ttk.Frame(hist)      # beside the table, so a short window keeps both
         btns.pack(side="right", anchor="n", padx=(6, 0))
-        for text, command in (("+ Log completion", self._log_completion),
-                              ("Edit", self._edit_attempt), ("Delete", self._delete_attempt)):
-            ttk.Button(btns, text=text, command=command).pack(fill="x", pady=(0, 2))
+        ttk.Button(btns, text="+ Log completion", command=self._log_completion).pack(
+            fill="x", pady=(0, 2))
+        for text, command in (("Edit", self._edit_attempt), ("Delete", self._delete_attempt)):
+            ttk.Button(btns, text=text, command=command).pack(
+                side="left", fill="x", expand=True)
         self.attempts = Table(hist, [("when", "Completed", 140), ("where", "Where", 90),
                                      ("result", "Result", 170), ("score", "Score", 70),
-                                     ("notes", "Notes", 300)], height=PRACTICE_TABLE_ROWS,
+                                     ("notes", "Notes", 300)], height=HISTORY_ROWS,
                               stretch_col="notes")
         self.attempts.pack(side="left", fill="both", expand=True)
         self.attempts.bind_activate(self._edit_attempt)
@@ -542,18 +547,17 @@ class App(tk.Tk):
 
     def _build_up_next(self, master):
         frame = ttk.Frame(master, padding=(8, 0, 0, 0))
-        ttk.Label(frame, text="Up next", font=ui_font(11, "bold")).pack(anchor="w")
+        top = ttk.Frame(frame)      # the arrows share the title's line: the panel can be narrow and short
+        top.pack(fill="x")
+        ttk.Label(top, text="Up next", font=ui_font(11, "bold")).pack(side="left")
+        ttk.Button(top, text="↓", width=3, command=lambda: self._move_plan(1)).pack(side="right")
+        ttk.Button(top, text="↑", width=3, command=lambda: self._move_plan(-1)).pack(
+            side="right", padx=4)
         hint = ttk.Label(frame, text="Double-click to log it as done.", style="Sub.TLabel")
         hint.pack(fill="x")
         wrap_label(hint)
         btns = ttk.Frame(frame)     # packed before the list, so a short window shortens the list
         btns.pack(fill="x", side="bottom")
-        arrows = ttk.Frame(btns)    # two lines, so the panel can be narrow
-        arrows.pack(fill="x", pady=(0, 2))
-        ttk.Button(arrows, text="↑", width=3,
-                   command=lambda: self._move_plan(-1)).pack(side="left")
-        ttk.Button(arrows, text="↓", width=3,
-                   command=lambda: self._move_plan(1)).pack(side="left", padx=4)
         ttk.Button(btns, text="Remove", command=self._remove_plan).pack(side="left")
         ttk.Button(btns, text="Done…", command=self._log_from_plan).pack(side="right", padx=(4, 0))
         holder = ttk.Frame(frame)

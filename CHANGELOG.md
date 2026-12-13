@@ -29,7 +29,7 @@ here before the release script will run.
   it, and the draggable dividers stop before a part would be squeezed out. Long names and texts wrap or scroll
   instead of widening the window. The main window now fits a 1280x720 screen: the Overview scrolls when the window
   is short, and on the Practice tab the history sits under the checklist with its buttons beside it, and *Up next* is
-  beside both. The formatting buttons of a text box are on their own line under *Paste from clipboard*.
+  beside both, with its arrows on its title line. Margins above and below are a little tighter. The formatting buttons of a text box are on their own line under *Paste from clipboard*.
 - The To-do list moved out of the row of tabs under a student's name, because it covers all students: it is now
   a page beside *Students* above that row, so choosing a student doesn't change it. The count of open to-dos
   still shows on its tab.

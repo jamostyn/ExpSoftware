@@ -22,7 +22,8 @@ it has not been guessed.
 | Main window size | opens at 1200×760 (never bigger than the screen); smallest size measured from its content | `app.OPENING_SIZE`, `window_fit.fit` | A typed-in minimum can be too big for a laptop or too small for the content (the Edit button was hidden) |
 | Student list opening width | 380 px, draggable down to what its buttons need | `app.LEFT_PANE_WIDTH` | Roomy enough for the four columns |
 | Rows a table asks for | 4 (it scrolls; shows more when the window is taller) | `app.SHORT_TABLE_ROWS`, `widgets.Table` | The window's smallest height follows controls, not how many rows could be shown |
-| Rows a Practice table asks for | 2 | `app.PRACTICE_TABLE_ROWS` | Two tables sit above each other there; more rows would not fit a 1280x720 screen |
+| Rows a Practice table asks for | 2 (checklist, Up next), 1 (history) | `app.PRACTICE_TABLE_ROWS`, `HISTORY_ROWS` | Two tables sit above each other there; more rows would not fit a 1280x720 screen. They show more in a taller window |
+| Margin inside a student's tab | 12 px at the sides, 6 px above and below | `app.TAB_PADDING` | A small screen is short, not narrow |
 | Long student name | over 40 characters | `app.LONG_NAME` | Gets a smaller heading, so it doesn't fill the window with big lines |
 | What a table / text box asks for sideways | 160 px / 20 characters, 3 lines | `window_fit.MIN_TABLE_WIDTH`, `MIN_TEXT_COLS`, `MIN_TEXT_ROWS` | Wider columns scroll sideways; a text box opens bigger (`ScrolledText.wanted`) when there is room |
 | Screen room kept back | 20×50 px frame (Windows: of the monitor's work area); 40×100 px elsewhere | `window_fit.FRAME_ROOM`, `SCREEN_MARGIN` | Title bar, frame, taskbar / Dock and menu bar; a window's smallest size is capped to what remains |
