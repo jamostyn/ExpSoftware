@@ -31,7 +31,8 @@ PROBLEM = "#b00020"
 SESSIONS_HEIGHT = 110     # what the list of sessions asks for (it scrolls; the window opens bigger)
 LIST_WIDTH = 400          # the most the two lists ask for sideways; a long session title scrolls
 CONTACTS_HEIGHT = 80      # what the list of contacts asks for (three rows)
-ADDRESS_WIDTH = 70        # characters; the box stretches with the window
+ADDRESS_WIDTH = 30        # characters the To and CC boxes ask for; they stretch with the window, and the
+                          # session panel needs room beside them on a small screen
 
 
 def pdf_name(folder, when: datetime) -> str:

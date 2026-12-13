@@ -31,14 +31,17 @@ class SessionPanel(ttk.Frame):
         self.shown: int | None = None
 
         # The stepping row is packed first, so a short window squeezes the texts, not the buttons.
+        # "Session 3 of 12" has its own line above it: between the buttons it made the row wider
+        # than the texts, and the panel too wide to fit beside the writing on a small Mac screen.
         bar = ttk.Frame(self)
-        bar.pack(side="bottom", fill="x", pady=(6, 0))
+        bar.pack(side="bottom", fill="x", pady=(2, 0))
         self.previous = ttk.Button(bar, text="← Previous", command=lambda: self.step(-1))
         self.previous.pack(side="left")
-        self.where = ttk.Label(bar, style="Sub.TLabel", anchor="center")
-        self.where.pack(side="left", fill="x", expand=True)
         self.next = ttk.Button(bar, text="Next →", command=lambda: self.step(+1))
         self.next.pack(side="right")
+        self.where = ttk.Label(self, style="Sub.TLabel", anchor="center")
+        self.where.pack(side="bottom", fill="x", pady=(6, 0))
+        wrap_label(self.where)
 
         self.heading = ttk.Label(self, font=ui_font(10, "bold"))
         self.heading.pack(fill="x")

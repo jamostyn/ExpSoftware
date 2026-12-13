@@ -29,29 +29,77 @@ def descendants(widget):
         yield from descendants(child)
 
 
+LOOP_RETURNS = 5        # a part that went back to a size it had before this often is in a loop
+
+
+class SizeChanges:
+    """What changed size while a window was waited for, to tell a loop (parts that keep going
+    back to sizes they had before: a freeze) from slow work (sizes only move on). No window code."""
+
+    def __init__(self):
+        self.total = 0          # changes of size or place
+        self.rounds = 0         # times changes came again after everything waiting was done
+        self._idle = False
+        self._parts: dict[str, dict] = {}
+
+    def note(self, name: str, size: tuple[int, int]) -> None:
+        self.total += 1
+        if self._idle:
+            self.rounds += 1
+            self._idle = False
+        part = self._parts.setdefault(name, {"sizes": [], "returns": 0, "changes": 0})
+        if part["sizes"] and part["sizes"][-1] == size:
+            return                      # only moved
+        part["changes"] += 1
+        part["returns"] += size in part["sizes"]
+        part["sizes"].append(size)
+
+    def idle(self) -> None:
+        """Nothing is waiting to be done just now."""
+        self._idle = True
+
+    def summary(self, seconds: float) -> str:
+        """Short, the verdict first: a long finding is cut at the end (``report``)."""
+        if not self._parts:
+            return f"nothing changed size in {seconds:.1f} s (the window never appeared?)"
+        name, part = max(self._parts.items(), key=lambda p: (p[1]["returns"], p[1]["changes"]))
+        verdict = "LOOP" if part["returns"] >= LOOP_RETURNS else "SLOW, no loop seen"
+        where = "/".join(name.replace("!", "").split(".")[-3:])     # enough to find it by
+        last = ", ".join(f"{w}x{h}" for w, h in part["sizes"][-3:])
+        return (f"{verdict}: {self.total} changes in {len(self._parts)} parts, {self.rounds} rounds, "
+                f"{seconds:.1f} s; most {where}: {part['changes']} sizes, {part['returns']} "
+                f"had before, last {last}")
+
+
 def settle(win) -> bool:
     """Handle events until the window is on screen and nothing in it has changed size for a
-    moment. False if that has not happened in LAYOUT_LIMIT_S: the window never appeared, or
-    its parts keep resizing each other. One event at a time, because ``update()`` itself never
-    comes back from parts that set each other off."""
+    moment. False if that has not happened in LAYOUT_LIMIT_S: the window never appeared, its parts
+    keep resizing each other, or the work is slow (``why(win)`` says which). One event at a time,
+    because ``update()`` itself never comes back from parts that set each other off."""
     if not hasattr(win, "_size_changes"):
-        win._size_changes = 0
-
-        def changed(_event):            # every widget's size change also reaches its window
-            win._size_changes += 1
-        win.bind("<Configure>", changed, add="+")
-    end = time.monotonic() + LAYOUT_LIMIT_S
-    seen, quiet_since = -1, time.monotonic()
+        win.bind("<Configure>", lambda e: win._size_changes.note(      # every part's change also
+            str(e.widget), (e.width, e.height)), add="+")              # reaches its window
+    changes = win._size_changes = SizeChanges()
+    started = time.monotonic()
+    end = started + LAYOUT_LIMIT_S
+    seen, quiet_since = -1, started
     while time.monotonic() < end:
         worked = win.tk.dooneevent(DONT_WAIT)
         now = time.monotonic()
-        if win._size_changes != seen or not win.winfo_viewable():
-            seen, quiet_since = win._size_changes, now
+        if changes.total != seen or not win.winfo_viewable():
+            seen, quiet_since = changes.total, now
         elif now - quiet_since >= QUIET_S:
             return True
         if not worked:
+            changes.idle()
             time.sleep(0.005)
+    win._why = changes.summary(time.monotonic() - started)
     return False
+
+
+def why(win) -> str:
+    """What the last ``settle`` that gave up on this window saw."""
+    return getattr(win, "_why", "")
 
 
 def placed(widget) -> bool:
@@ -87,6 +135,14 @@ def squeeze_to_smallest(win) -> bool:
     return True
 
 
+def what_sets_the_width(notebook) -> str:
+    """A notebook asks for the wider of its row of titles and its widest page; name both."""
+    titles = " | ".join(notebook.tab(t, "text") for t in notebook.tabs())
+    need, page = max((notebook.nametowidget(t).winfo_reqwidth(), notebook.tab(t, "text"))
+                     for t in notebook.tabs())
+    return f"widest page {page} ({need}), else it is the titles: {titles}"
+
+
 def problems(win, label: str = "") -> list[str]:
     """What is wrong with the window as it is now (empty list: nothing hidden or overlapping)."""
     found = []
@@ -112,6 +168,8 @@ def problems(win, label: str = "") -> list[str]:
                 width < widget.winfo_reqwidth() or height < widget.winfo_reqheight()):
             found.append(f"{name} is {width}x{height}, cut off from the "
                          f"{widget.winfo_reqwidth()}x{widget.winfo_reqheight()} it needs")
+            if isinstance(widget, ttk.Notebook) and width < widget.winfo_reqwidth():
+                found.append(f"{label}: {what_sets_the_width(widget)}")
     for parent in (win, *descendants(win)):
         kids = [k for k in parent.winfo_children() if placed(k) and showing(k, win)
                 and k.winfo_ismapped()]
@@ -169,7 +227,7 @@ def drag_dividers_to_both_ends(win, label: str = "") -> list[str]:
                 paned.sashpos(i, target)
             clamp_panes(win)
             if not settle(win):
-                found.append(f"{label}: never settles with the divider dragged to {target}")
+                found.append(f"{label}: never settles with the divider dragged to {target}; {why(win)}")
                 return found
             for name in paned.panes():
                 pane = paned.nametowidget(name)
@@ -189,7 +247,7 @@ def sizes_that_never_settle(win, label: str, step: int, steps: int) -> list[str]
     for i in (*range(steps), *reversed(range(steps))):
         win.geometry(f"{width + i * step}x{height + i * step}")
         if not settle(win):
-            return [f"{label}: never settles at about {width + i * step}x{height + i * step}"]
+            return [f"{label}: never settles at about {width + i * step}x{height + i * step}; {why(win)}"]
     return []
 
 

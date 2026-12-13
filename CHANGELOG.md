@@ -18,8 +18,9 @@ here before the release script will run.
 - **Back and Forward** buttons at the top left (Cmd+[ and Cmd+] on a Mac, Alt+Left and Alt+Right on Windows) retrace
   where you were: the page, the student, their tab, and a session you jumped to. Opening a to-do counts as a step.
   They only move; they never change or save anything.
-- Fixed: on a Mac the student's To-do tab could make the window a little wider than it needed to be; *Show done* now
-  sits beside the hint line instead of on the button row.
+- Fixed: on a small Mac screen the student's tabs could need more width than there was. The tabs and the formatting
+  buttons (B, I, U ...) are now closer together on Macs, and *Show done* on the to-do lists sits beside the hint
+  line instead of on the button row.
 - **To-dos in a student's own area, with deadlines.** Every student now has a **To-do** tab (after *Practice*) that
   shows only that student's to-dos, automatic and your own, with the same buttons. *+ Add to-do* there is about
   that student and doesn't ask. The page above is now called **All to-dos**; it is the same list, so adding,

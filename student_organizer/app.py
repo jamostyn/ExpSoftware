@@ -10,8 +10,9 @@ from tkinter import filedialog, messagebox, ttk
 
 from . import __version__, config, in_use, sessions, times, todos, updates
 from .compat import (ACCENT, FILE_MANAGER, IS_MAC, IS_WIN, MOD_KEY, MOD_LABEL, MUTED,
-                     RIGHT_CLICK_EVENTS, TEXT_FG, enable_dpi_awareness, open_path,
-                     refresh_timezone, resource_path, set_window_icon, ui_font)
+                     RIGHT_CLICK_EVENTS, TAB_TITLE_PADDING, TABBED_AREA_PADDING, TEXT_FG,
+                     enable_dpi_awareness, open_path, refresh_timezone, resource_path,
+                     set_window_icon, ui_font)
 from .contact_roles import absent_roles
 from .contacts import describe_contact, describe_missing, missing_contacts, recipients
 from .email_templates import TemplatesDialog
@@ -36,7 +37,7 @@ from .scroll_body import ScrollBody
 from .session_panel import SessionPanel
 from .widgets import (MIN_TABLE_WIDTH, FormDialog, ScrolledText, Table, confirm, first_line,
                       rows_height)
-from .window_fit import ask_small, fit, limit_panes, place_divider, wrap_label
+from .window_fit import ask_small, fit, limit_panes, place_divider, refit, wrap_label
 
 APP_TITLE = config.DISPLAY_NAME
 
@@ -140,7 +141,9 @@ class App(tk.Tk):
         style.configure("Sub.TLabel", foreground=MUTED)
         style.configure("Stat.TLabel", font=ui_font(18, "bold"), foreground=ACCENT)
         style.configure("StatCap.TLabel", foreground=MUTED)
-        style.configure("TNotebook.Tab", padding=(14, 6))
+        style.configure("TNotebook.Tab", padding=TAB_TITLE_PADDING)
+        if TABBED_AREA_PADDING:
+            style.configure("TNotebook", padding=TABBED_AREA_PADDING)
 
     def _build_menu(self):
         menubar = tk.Menu(self, tearoff=False)
@@ -276,6 +279,12 @@ class App(tk.Tk):
         place_divider(paned, 0, LEFT_PANE_WIDTH)
         self._build_todo_tab()
 
+    def _set_title(self, notebook, tab, title: str) -> None:
+        """A tab's title with its count. A longer one can widen the row of tabs, so measure again."""
+        if notebook.tab(tab, "text") != title:
+            notebook.tab(tab, text=title)
+            refit(self)
+
     def _build_overview_tab(self):
         # It scrolls: it is all text (no buttons), as long as the student's contacts and tags make it.
         self.overview_tab = ttk.Frame(self.tabs, padding=TAB_PADDING)
@@ -374,7 +383,7 @@ class App(tk.Tk):
                                      if self.db and self.student_id is not None else []),
             is_shown=self._notes_on_top, go_to_summary=self._show_session,
             edit_session=lambda sid: self._edit_meeting(sid),
-            on_change=lambda title: self.tabs.tab(self.notes_tab, text=title), padding=TAB_PADDING)
+            on_change=lambda title: self._set_title(self.tabs, self.notes_tab, title), padding=TAB_PADDING)
         self.tabs.add(self.notes_tab, text="Notes")
 
     def _notes_on_top(self) -> bool:
@@ -404,7 +413,7 @@ class App(tk.Tk):
     def _build_todo_tab(self):
         self.todo_tab = self._todo_tab(
             self.main_tabs, "All to-dos", None,
-            lambda title: self.main_tabs.tab(self.todo_tab, text=title))
+            lambda title: self._set_title(self.main_tabs, self.todo_tab, title))
         self.main_tabs.add(self.todo_tab, text="All to-dos")
         # A to-do can turn overdue at midnight with the app open, so a list is redone each time
         # it is shown (either page, or the student's own tab).
@@ -417,7 +426,7 @@ class App(tk.Tk):
     def _build_student_todo_tab(self):
         self.student_todos = self._todo_tab(
             self.tabs, "To-do", lambda: self.student_id,
-            lambda title: self.tabs.tab(self.student_todos, text=title))
+            lambda title: self._set_title(self.tabs, self.student_todos, title))
         self.tabs.add(self.student_todos, text="To-do")
 
     def _reload_todos(self):

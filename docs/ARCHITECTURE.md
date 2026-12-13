@@ -72,7 +72,7 @@ app.py ──► practice.py ──► importers.py, db.py, times.py, datepicker
 | `student_form.py` | The student form's boxes, its starting values and what is saved from it (sections joined into one list of contacts with roles) | `contact_form`, `contacts`, `db`, `school`, `times`, `widgets` | yes |
 | `phone_format.py` | Phone numbers: typing and cursor rules, pasting, reading and writing the stored text | standard library only | no |
 | `phone_box.py` | The country code and number boxes | `phone_format`, `window_fit`, `compat` | yes |
-| `scroll_body.py` | The one scrolling area, for a form, page or list bigger than its room (asks for little, sideways bar when the content is wider, wheel, focus scrolls into view) | `compat`, `window_fit` | yes |
+| `scroll_body.py` | The one scrolling area, for a form, page or list bigger than its room (asks for little, sideways bar when the content is wider, wheel, focus scrolls into view; `own_height` for a page whose parts get their height from their width) | `compat`, `window_fit` | yes |
 | `practice.py` | Problem Library window, Log completion window, and the score / result wording (`score_of`, `result_text`, `assignment_label`) | `compat`, `datepicker`, `db`, `importers`, `times`, `widgets` | yes |
 | `history.py` | Back and Forward over places: a list with a current place, `visit` (drops Forward, never twice in a row), `back`, `forward`, places that no longer exist skipped. Knows nothing of this app (other apps use the same idea) | standard library only | no |
 | `places.py` | What a place of the main window is (page, student, the student's tab, a session a jump showed) and whether it still exists | standard library only (it is handed the database to ask) | no |

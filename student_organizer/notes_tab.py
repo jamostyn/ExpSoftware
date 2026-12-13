@@ -32,7 +32,8 @@ class NotesTab(ttk.Frame):
         super().__init__(master, **kw)
         self.rows, self.is_shown = rows, is_shown
         self.go_to_summary, self.edit_session, self.on_change = go_to_summary, edit_session, on_change
-        self.page = ScrollBody(self)
+        # One way only: the page's width sets each text's height, the texts set the page's length.
+        self.page = ScrollBody(self, own_height=True)
         self.page.pack(fill="both", expand=True)
         self.entries: list = []         # the sessions with notes, as of the last reload
         self.line = ""                  # what is said above them

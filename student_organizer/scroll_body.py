@@ -43,11 +43,16 @@ def arrange(area: tuple[int, int], need: tuple[int, int], down_bar: int,
 
 class ScrollBody(ttk.Frame):
     """``ask_width`` (optional): the most width to ask for; wider content scrolls sideways. Without
-    it the area asks for all its content's width, as far as the screen allows."""
+    it the area asks for all its content's width, as far as the screen allows.
+    ``own_height=True``: the content is always exactly as tall as it asks to be (Tk follows it at
+    once), instead of being given a height here that also fills the room. For a page of parts whose
+    height depends on their width (the Notes tab): given too little height at first, parts at the
+    end would have no place, so no width, and would find their height only a few per pass."""
 
-    def __init__(self, master, ask_height: int = ASK_HEIGHT, ask_width: int | None = None):
+    def __init__(self, master, ask_height: int = ASK_HEIGHT, ask_width: int | None = None,
+                 own_height: bool = False):
         super().__init__(master)
-        self.ask_height, self.ask_width = ask_height, ask_width
+        self.ask_height, self.ask_width, self.own_height = ask_height, ask_width, own_height
         style = ttk.Style(self)
         self.canvas = tk.Canvas(self, highlightthickness=0, height=ask_height,
                                 yscrollincrement=LINE_PIXELS,
@@ -91,7 +96,8 @@ class ScrollBody(ttk.Frame):
             return
         self._laid_out = asked, width, height, sideways
         self.canvas.configure(width=asked, scrollregion=(0, 0, width, height))
-        self.canvas.itemconfigure(self._item, width=width, height=height)
+        # Height 0 is Tk's way to say "the height the content asks for".
+        self.canvas.itemconfigure(self._item, width=width, height=0 if self.own_height else height)
         if sideways:
             self.side_bar.grid(row=1, column=0, sticky="we")
         else:

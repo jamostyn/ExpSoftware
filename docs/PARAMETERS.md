@@ -54,6 +54,10 @@ it has not been guessed.
 | Scroll area: room kept beside it | 80 px | `scroll_body.BESIDE_ROOM` | Its scrollbar and the window's padding, so a window with one still fits the screen |
 | Scroll area: one wheel step | 20 px | `scroll_body.LINE_PIXELS` | About one line of text |
 | Write update's lists ask for at most | 400 px wide | `email_update.LIST_WIDTH` | A long session title scrolls sideways instead of making the window's smallest size wider; the session panel needs room beside them |
+| Write update's To and CC boxes ask for | 30 characters | `email_update.ADDRESS_WIDTH` | They stretch with the window; asking for 70 left no room for the session panel on a small Mac screen |
+| Space around a tab's title | 6 px at the sides on a Mac, 14 on Windows; 6 above and below | `compat.TAB_TITLE_PADDING` | A student's six titles with their counts must fit beside the student list on a 1024-pixel Mac screen |
+| Space inside a tabbed area | Mac: 10 px at the sides, 8 above, 17 below; Windows: the system's own | `compat.TABBED_AREA_PADDING` | The Mac's own is 18 at the sides, twice (tabs inside tabs) |
+| Extra width of a format button (B, I, ...) | Mac: none; Windows: 2 characters | `compat.SMALL_BUTTON_EXTRA` | A Mac button's frame already adds about 40 px; seven of them made the message form too wide for the session panel beside it |
 | Room a side panel is given when its window opens | 380 px (as far as the screen allows; the divider moves) | `window_fit.SIDE_PANEL_WANTS` | Write update and the parent message form open wider by this much for the session panel; the panel itself asks for little |
 | Places Back remembers | 200 | `history.LIMIT` | Why: not recorded; the oldest are forgotten first |
 | AI summary due | 2 hours after a session ends | `sessions.SUMMARY_DELAY` | The owner: AI notes arrive about two hours after a session (2026-12-09). Sets the *Needs AI summary* flag |
@@ -71,7 +75,9 @@ it has not been guessed.
 | Setting | Value | Where | Why |
 |---|---|---|---|
 | Stuck-test limit | 120 seconds for each test | `tests/__init__.py` (`STUCK_AFTER_S`) | Stops a hung test and prints where. Per test, not per run: the whole run takes 40 to 105 seconds on GitHub's Windows machines, and slow ones went over 120. GitHub's own limit caps the run |
-| Window must settle within | 5 seconds | `tests/window_checks.py` (`LAYOUT_LIMIT_S`) | A window still changing size after that has parts that keep resizing each other |
+| Window must settle within | 5 seconds | `tests/window_checks.py` (`LAYOUT_LIMIT_S`) | A window still changing size after that has parts that keep resizing each other, or is far too slow; the failure says which |
+| A part is in a loop | after going back 5 times to a size it had before | `tests/window_checks.py` (`LOOP_RETURNS`) | Only words the failure message; wrapping and measuring again can go back once or twice |
+| Width to spare in the main window | 40 px, with three-digit counts in the titles | `tests/test_shown_windows.py` (`ROOM_TO_SPARE`) | So the next longer title doesn't push the window past a small Mac screen |
 
 No switches: tests run with the window hidden, except `tests/test_shown_windows.py`, which shows windows and runs only
 where `GITHUB_ACTIONS` is set (GitHub's machines). The tests redirect the settings folder to a throwaway location in

@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from . import richtext
-from .compat import MOD_KEY, clipboard_html, ui_font
+from .compat import MOD_KEY, SMALL_BUTTON_EXTRA, clipboard_html, ui_font
 from .widgets import ScrolledText
 
 INDENT_PT = 18       # one list / quote level
@@ -282,7 +282,8 @@ def toolbar(master, box: RichText, paste: bool = True) -> ttk.Frame:
     formats.pack(anchor="w")
     bar.buttons = {}
     for label, action in TOOLS:
-        b = ttk.Button(formats, text=label, width=len(label) + 2, takefocus=False,
+        # A negative width is the least it may be: the label is never cut off.
+        b = ttk.Button(formats, text=label, width=-(len(label) + SMALL_BUTTON_EXTRA), takefocus=False,
                        command=lambda a=action: a(box))
         b.pack(side="left", padx=1)
         bar.buttons[label] = b

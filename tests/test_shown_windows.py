@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from student_organizer import app as appm
-from student_organizer import richtext, todos
+from student_organizer import richtext, sessions, todos
 from student_organizer.full_text import FullText
 from student_organizer.datepicker import CalendarPopup
 from student_organizer.email_templates import TemplatesDialog
@@ -20,7 +20,7 @@ from student_organizer.name_lists import NameListDialog
 from student_organizer.practice import CompletionDialog, ProblemLibrary
 from student_organizer.settings_dialog import SettingsDialog
 from student_organizer.widgets import FormDialog
-from student_organizer.window_fit import refit_now
+from student_organizer.window_fit import refit_now, screen_limit
 from tests import window_checks as wc
 from tests.app_case import AppCase
 from tests.helpers import ON_GITHUB
@@ -32,6 +32,7 @@ LONG_TITLE = "a made-up session title that goes on and on " * 4
 LONG_NOTE = ("A made-up note that goes on for several lines, with a verylongwordthatcannotbebrokenanywhere"
              "atallandkeepsgoing. " * 6 + "\n\n" + "A second paragraph of the same made-up note. " * 8)
 DRAG = 120                          # pixels a window is widened and a divider is moved
+ROOM_TO_SPARE = 40                  # pixels the main window must stay under the screen's width
 RESIZE_STEP, RESIZE_STEPS = 37, 8   # an odd step, so many different widths are tried
 
 
@@ -49,7 +50,7 @@ class ShownWindows(AppCase):
                                   lambda kind, exc, trace: self.errors.append(repr(exc)))
         catch.start()
         self.addCleanup(catch.stop)
-        self.assertTrue(wc.settle(self.app), "the main window did not come up and settle")
+        self.assertTrue(wc.settle(self.app), f"the main window did not come up and settle: {wc.why(self.app)}")
 
     def finish(self, found):
         found = [*found, *(f"error in a handler: {e}" for e in self.errors)]
@@ -70,7 +71,8 @@ class ShownWindows(AppCase):
     def check_smallest(self, win, label):
         """Squeeze a window to its smallest size and return what is hidden or overlapping."""
         if not wc.squeeze_to_smallest(win):
-            return [f"{label}: never settles at its smallest size {win.wm_minsize()}"]
+            return [f"{label}: never settles at its smallest size {win.wm_minsize()}; "
+                    f"{wc.why(win)}"]
         return (wc.problems(win, label) + wc.too_big_for_a_laptop(win, label)
                 + wc.buttons_that_scroll_away(win, label, MAIN_BUTTONS)
                 + wc.drag_dividers_to_both_ends(win, label))
@@ -100,6 +102,25 @@ class ShownWindows(AppCase):
                 found += self.check_smallest(
                     app, f"{app.main_tabs.tab(page, 'text')}/{tab and app.tabs.tab(tab, 'text')}")
         self.finish(found)
+
+    def test_the_main_window_has_room_to_spare_with_three_digit_counts(self):
+        """Catches: the student's row of tabs growing (a longer title, another tab, wider padding)
+        until a big count in a title makes the window wider than a small Mac screen."""
+        app = self.app
+        app._show_tab(app.overview_tab)
+        before = {tab: app.tabs.tab(tab, "text") for tab in (app.notes_tab, app.student_todos)}
+        late = [todos.Todo("x", self.sid, "", None, todos.MINE, n, False, "2020-01-01" if n <= 100 else "")
+                for n in range(1, 126)]
+        app._set_title(app.tabs, app.notes_tab, sessions.notes_title(125))
+        app._set_title(app.tabs, app.student_todos, todos.tab_title("To-do", late, date.today()))
+        try:
+            self.assertTrue(wc.squeeze_to_smallest(app), wc.why(app))
+            spare = screen_limit(app)[0] - app.winfo_reqwidth()     # not capped, unlike the minsize
+            self.assertGreaterEqual(spare, ROOM_TO_SPARE, wc.what_sets_the_width(app.tabs))
+            self.finish(wc.problems(app, "three-digit counts"))
+        finally:
+            for tab, title in before.items():
+                app._set_title(app.tabs, tab, title)
 
     def add_long_notes(self, sid, count):
         """``count`` sessions with long notes (some formatted), a long title, and one with none."""
@@ -205,7 +226,7 @@ class ShownWindows(AppCase):
         self.add_long_notes(sid, 100)
         started = time.monotonic()
         app._show_tab(app.notes_tab)
-        self.assertTrue(wc.settle(app), "the Notes tab never settled")
+        self.assertTrue(wc.settle(app), f"the Notes tab never settled: {wc.why(app)}")
         self.assertLess(time.monotonic() - started, 20, "the Notes tab took far too long")
         self.assertEqual(app.tabs.tab(app.notes_tab, "text"), "Notes (100)")
         found += self.check_smallest(app, "Notes tab, smallest")

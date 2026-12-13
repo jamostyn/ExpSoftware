@@ -10,7 +10,7 @@ import unittest
 from student_organizer.scroll_body import arrange
 from student_organizer.window_fit import SASH_ROOM, paned_need, sash_limits
 from tests.helpers import PROJECT_ROOT
-from tests.window_checks import FINDINGS_SHOWN, report
+from tests.window_checks import FINDINGS_SHOWN, LOOP_RETURNS, SizeChanges, report
 
 PACKAGE = PROJECT_ROOT / "student_organizer"
 
@@ -69,6 +69,24 @@ class FindingsReport(unittest.TestCase):
         self.assertEqual(lines[1:3], [size, row])
         self.assertIn("(+3 more)", lines[3])
         self.assertEqual(lines[-1], "... and 3 more")
+
+
+class LoopOrSlow(unittest.TestCase):
+    """The message of a window that never settled (window_checks.settle)."""
+
+    def test_a_loop_and_slow_work_are_told_apart(self):
+        """Catches: a freeze (parts going back and forth between sizes) reported as slow work, or
+        a long page that only keeps growing reported as a freeze."""
+        loop, slow = SizeChanges(), SizeChanges()
+        for n in range(LOOP_RETURNS + 2):
+            loop.note(".!app.!page.!text", (300, 100 + 15 * (n % 2)))
+            slow.note(".!app.!page", (300, 100 + 15 * n))
+            slow.note(".!app.!page.!button", (80, 28))      # only moved down
+            slow.idle()
+        self.assertTrue(loop.summary(5).startswith("LOOP: "), loop.summary(5))
+        self.assertIn("most app/page/text", loop.summary(5))
+        self.assertTrue(slow.summary(5).startswith("SLOW, no loop seen: "), slow.summary(5))
+        self.assertIn(f"{LOOP_RETURNS + 1} rounds", slow.summary(5))
 
 
 class SizesComeFromOneModule(unittest.TestCase):

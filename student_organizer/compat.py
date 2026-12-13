@@ -27,6 +27,17 @@ BACK_FORWARD_KEYS = (("<Command-bracketleft>", "<Command-bracketright>") if IS_M
 # is the one-button equivalent.
 RIGHT_CLICK_EVENTS = ("<Button-2>", "<Control-Button-1>") if IS_MAC else ("<Button-3>",)
 
+# Macs draw tabs and buttons with much wider frames than Windows, and a small Mac screen has no
+# room for both sides of it (window_fit: a window is never wider than the screen).
+# Around a tab's title (sides, top and bottom). 14 at the sides made a student's six titles, with
+# their counts, wider than the room beside the student list on a 1024-pixel Mac screen.
+TAB_TITLE_PADDING = (6, 6) if IS_MAC else (14, 6)
+# Inside a tabbed area (left, top, right, bottom); None: the system's own. A Mac's own is 18 at the sides.
+TABBED_AREA_PADDING = (10, 8, 10, 17) if IS_MAC else None
+# Characters a small button (one letter or a short word) is made wider than its text; a Mac's frame
+# already adds about 40 pixels.
+SMALL_BUTTON_EXTRA = 0 if IS_MAC else 2
+
 # Colours chosen to stay readable on both light and dark (macOS dark mode)
 # window backgrounds.
 MUTED = "#7a7a7a"
