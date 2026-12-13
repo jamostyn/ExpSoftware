@@ -108,3 +108,42 @@ def contacts_field() -> dict:
 def as_dicts(rows) -> list[dict]:
     """Database rows -> plain contacts the form can edit."""
     return [{k: r[k] for k in Database.CONTACT_FIELDS} for r in rows]
+
+
+# -- the student's own email (the Email box on the student form) --------------------------
+def _own(contacts: list[dict]) -> dict | None:
+    """The contact the Email box stands for: the first 'Student themself' one that has an
+    email, else the first 'Student themself' one."""
+    mine = [c for c in contacts if c["relationship"] == SELF]
+    return next((c for c in mine if (c["email"] or "").strip()), mine[0] if mine else None)
+
+
+def own_email(contacts: list[dict]) -> str:
+    """What the student form's Email box shows for these contacts."""
+    c = _own(contacts)
+    return (c["email"] or "").strip() if c else ""
+
+
+def merge_own_email(initial: str, box: str, contacts: list[dict]) -> list[dict]:
+    """The contacts to save, given the Email box and the contacts list as edited in the
+    same form, and the email both showed when the form opened. If only one changed, that
+    one wins; if both changed to different emails, raise ValueError."""
+    listed = own_email(contacts)
+    box_changed, list_changed = box != initial, listed != initial
+    if box_changed and list_changed and box != listed:
+        raise ValueError("The Email box and the 'Student themself' contact show different "
+                         "emails. Change only one of them.")
+    if not box_changed or box == listed:
+        return contacts
+    out = [dict(c) for c in contacts]
+    target = _own(out)
+    if box:
+        if target is None:
+            out.append({"relationship": SELF, "name": "", "email": box, "phone": ""})
+        else:
+            target["email"] = box
+    elif target is not None:
+        target["email"] = ""
+        if not (target["phone"] or "").strip():
+            out.remove(target)
+    return out

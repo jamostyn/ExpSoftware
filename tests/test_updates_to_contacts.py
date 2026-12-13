@@ -292,6 +292,33 @@ class Stored(TempFolderCase):
         self.assertEqual(folder, db.data_dir / "updates" / "Ana _ O_Neil_")
         self.assertTrue(folder.is_dir())
 
+    def test_a_folder_made_for_a_spaced_out_name_is_still_used_after_the_name_is_tidied(self):
+        """Catches: saving a student whose stored name had extra spaces (the name is then
+        rebuilt with single spaces) starting a second updates folder, leaving the old
+        updates behind in a folder nothing uses any more."""
+        db = self.open_db()
+        old = db.data_dir / "updates" / "Ana  Maria Example"
+        old.mkdir(parents=True)
+        (old / "2026-12-01 update.pdf").write_bytes(b"x")
+        sid = db.add_student(name="Ana  Maria Example")
+        db.update_student(sid, first_name="Ana", last_name="Maria Example")   # name now tidied
+        self.assertEqual(db.get_student(sid)["name"], "Ana Maria Example")
+        self.assertEqual(db.updates_folder(db.get_student(sid)["name"]), old)
+        self.assertEqual([p.name for p in (db.data_dir / "updates").iterdir()],
+                         ["Ana  Maria Example"])
+
+    def test_renaming_a_student_keeps_old_updates_reachable(self):
+        """Catches: a real rename making past updates unreachable: their PDF path is stored
+        with the update, so the old folder keeps working; new ones start in the new folder."""
+        db = self.open_db()
+        sid = db.add_student(first_name="Ana", last_name="Example")
+        pdf = db.updates_folder("Ana Example") / "2026-12-01 update.pdf"
+        pdf.write_bytes(b"x")
+        db.add_update(sid, "body", "a@example.com", [], db.relative(pdf))
+        db.update_student(sid, first_name="Anna", last_name="Example")
+        stored = db.list_updates(sid)[0]["pdf_file"]
+        self.assertTrue((db.data_dir / stored).is_file())
+
     def test_templates_are_kept_in_the_data_folder_in_order(self):
         """Catches: templates being lost, reordered, or kept on one computer only."""
         db = self.open_db()

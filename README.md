@@ -170,6 +170,12 @@ Control-click.
 
 - **Students**: *+ New student* (Ctrl+N, or Cmd+N on a Mac). Untick *Active student* to hide someone without
   deleting their history. Use *Show inactive students* to see them again.
+- **First name, Last name and the student's own email**: the student form has a box for each. First
+  name is required; leave Last name empty for a one-word name. The email box is the email of the
+  "Student themself" contact (see below), so it is the same address the update emails use. Students saved
+  before this were split automatically (first word = first name, the rest = last name); correct any
+  split in the form. If you change the email box and that contact in the same form to different
+  addresses, the app asks you to change only one.
 - **Preferred name** (optional): shown in brackets after the student's name, and found by the
   search box.
 - **Associated contacts**: click *Add contact…* on the student form, as many times as you need.

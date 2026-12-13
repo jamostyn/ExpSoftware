@@ -15,7 +15,7 @@ line if users will notice the change.
 3. Bump `SCHEMA_VERSION` in `db.py`.
 4. If a window should save it: the matching `*_FIELDS` tuple in `db.py`.
 5. `docs/DATA_FORMATS.md`.
-6. Tests: **do not edit** `V5_TABLES` to `V12_TABLES` in
+6. Tests: **do not edit** `V5_TABLES` to `V13_TABLES` in
    `tests/test_upgrades.py`; they stand for data folders that already exist.
    Add a frozen copy of the new version, and point
    `test_schema_version_is_bumped_when_the_tables_change` at it.
@@ -26,7 +26,7 @@ Guard: `tests/test_upgrades.py` fails if steps 2 or 3 are skipped.
 
 | Form | Form list | Database list |
 |---|---|---|
-| Student | `app.STUDENT_FIELDS` | `Database.STUDENT_FIELDS` |
+| Student | `app.STUDENT_FIELDS` (`email` is the exception: it goes to the contacts; `name` is built from `first_name` and `last_name`) | `Database.STUDENT_FIELDS` |
 | Contact | `contacts.CONTACT_FIELDS` | `Database.CONTACT_FIELDS` |
 | Session (a meeting) | `app.MEETING_FIELDS` | `Database.MEETING_FIELDS` |
 | Parent message | `app._message_fields()` | `Database.MESSAGE_FIELDS` |

@@ -23,12 +23,14 @@ UPDATES_DIR = "updates"                    # <data folder>/updates/<student>/<da
 TEMPLATES_FILENAME = "update_templates.json"  # the update emails' wordings, kept with the data
 MAX_BACKUPS = 15
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS students (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    name          TEXT NOT NULL,
+    name          TEXT NOT NULL,            -- the whole name: always first_name + ' ' + last_name
+    first_name    TEXT DEFAULT '',          -- since version 13
+    last_name     TEXT DEFAULT '',          -- since version 13; empty for a one-word name
     preferred_name TEXT DEFAULT '',         -- optional, e.g. a nickname
     grade         TEXT DEFAULT '',          -- legacy; replaced by grad_date
     grad_date     TEXT DEFAULT '',          -- 'YYYY', 'YYYY-MM' or 'YYYY-MM-DD'
@@ -223,6 +225,26 @@ RIGHT_EXPR = ("CASE WHEN a.num_questions > 0 THEN a.num_questions - COALESCE(a.n
               "WHEN a.correct IS NOT NULL THEN a.correct END")
 
 
+def collapse(text: str | None) -> str:
+    """The text with every run of spaces made one and the ends trimmed."""
+    return " ".join((text or "").split())
+
+
+def split_name(full: str | None) -> tuple[str, str]:
+    """('first', 'last') of a whole name: the first word, and the rest (empty for a one-word
+    name). The rule the update email slots always used."""
+    first, _, last = collapse(full).partition(" ")
+    return first, last
+
+
+def first_last(student) -> tuple[str, str]:
+    """A student's saved first and last name; worked out from `name` if they are not saved."""
+    keys = student.keys()
+    first = (student["first_name"] if "first_name" in keys else "") or ""
+    last = (student["last_name"] if "last_name" in keys else "") or ""
+    return (first, last) if first or last else split_name(student["name"])
+
+
 class NewerData(Exception):
     """The data folder was last used by a newer version of the app."""
 
@@ -246,6 +268,7 @@ class Database:
         had_tags = self._has_table("tags")
         self.conn.executescript(SCHEMA)
         self._migrate()
+        self._fill_names()
         self._fill_offsets()
         if not had_tags:
             self.conn.executemany("INSERT OR IGNORE INTO tags (name, position) VALUES (?, ?)",
@@ -298,7 +321,9 @@ class Database:
         wanted = {
             "students": [("grad_date", "TEXT DEFAULT ''"),
                          ("preferred_name", "TEXT DEFAULT ''"),
-                         ("time_zone", "TEXT DEFAULT ''")],
+                         ("time_zone", "TEXT DEFAULT ''"),
+                         ("first_name", "TEXT DEFAULT ''"),
+                         ("last_name", "TEXT DEFAULT ''")],
             "meetings": [("utc_offset", "INTEGER"), ("ai_summary_rich", "TEXT DEFAULT ''"),
                          ("notes_rich", "TEXT DEFAULT ''"), ("subject", "TEXT DEFAULT ''")],
             "messages": [("utc_offset", "INTEGER"), ("body_rich", "TEXT DEFAULT ''")],
@@ -317,6 +342,19 @@ class Database:
                         self._convert_grades()
                     if (table, name) == ("meetings", "subject"):
                         self._fill_session_subjects()
+
+    def _fill_names(self) -> None:
+        """Give every student a first and last name worked out from `name` (version 13), and
+        do it again for a student whose `name` an older copy of the app changed since. `name`
+        itself is never changed here. Names are compared with spaces collapsed, so a name
+        stored with double spaces, or a split the tutor corrected by hand, is left alone."""
+        for r in self.conn.execute("SELECT id, name, first_name, last_name FROM students").fetchall():
+            first, last = r["first_name"] or "", r["last_name"] or ""
+            if collapse(f"{first} {last}") != collapse(r["name"]) or not (first or last):
+                new = split_name(r["name"])
+                if new != (first, last):
+                    self.conn.execute("UPDATE students SET first_name = ?, last_name = ? "
+                                      "WHERE id = ?", (*new, r["id"]))
 
     def _fill_offsets(self) -> None:
         """Times saved before version 7 (or since, by an older copy of the app) don't say
@@ -394,7 +432,21 @@ class Database:
         return self.conn.execute(f"SELECT {cols} FROM {table} WHERE id = ?", (row_id,)).fetchone()
 
     # -- students ---------------------------------------------------------
-    STUDENT_FIELDS = ("name", "preferred_name", "grad_date", "time_zone", "active")
+    STUDENT_FIELDS = ("name", "first_name", "last_name", "preferred_name", "grad_date",
+                      "time_zone", "active")
+
+    @staticmethod
+    def _name_fields(fields: dict) -> dict:
+        """The one place `name` is written. Given first_name/last_name, `name` is rebuilt
+        from them; given only `name`, first and last are worked out from it."""
+        data = {k: fields[k] for k in Database.STUDENT_FIELDS if k in fields}
+        if "first_name" in data or "last_name" in data:
+            data["first_name"] = collapse(data.get("first_name") or "")
+            data["last_name"] = collapse(data.get("last_name") or "")
+            data["name"] = collapse(f"{data['first_name']} {data['last_name']}")
+        elif "name" in data:
+            data["first_name"], data["last_name"] = split_name(data["name"])
+        return data
 
     def list_students(self, include_inactive: bool = False, search: str = "",
                       subject: str = "", tag: str = ""):
@@ -419,12 +471,12 @@ class Database:
         return self._get("students", sid)
 
     def add_student(self, **fields) -> int:
-        data = {k: fields[k] for k in self.STUDENT_FIELDS if k in fields}
+        data = self._name_fields(fields)
         data["created_at"] = now_str()
         return self._insert("students", data)
 
     def update_student(self, sid: int, **fields) -> None:
-        self._update("students", sid, {k: fields[k] for k in self.STUDENT_FIELDS if k in fields})
+        self._update("students", sid, self._name_fields(fields))
 
     def delete_student(self, sid: int) -> None:
         self._delete("students", sid)
@@ -547,8 +599,12 @@ class Database:
         """<data folder>/updates/<student>/, made if missing. Characters that are not
         allowed in a folder name on Windows or macOS become '_'."""
         safe = "".join("_" if c in '<>:"/\\|?*' or ord(c) < 32 else c
-                       for c in student_name).strip(" .") or "Student"
-        folder = self.data_dir / UPDATES_DIR / safe
+                       for c in collapse(student_name)).strip(" .") or "Student"
+        root = self.data_dir / UPDATES_DIR
+        # A folder made before names were saved with single spaces keeps being used.
+        existing = [d for d in root.iterdir() if d.is_dir()] if root.is_dir() else []
+        folder = next((d for d in sorted(existing) if d.name == safe), None) or next(
+            (d for d in sorted(existing) if collapse(d.name) == safe), None) or root / safe
         folder.mkdir(parents=True, exist_ok=True)
         return folder
 

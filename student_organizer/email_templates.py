@@ -10,6 +10,7 @@ import tkinter as tk
 from datetime import datetime
 from tkinter import messagebox, ttk
 
+from .db import collapse, first_last
 from .times import DATETIME_FMT
 from .widgets import ScrolledText, center_on
 
@@ -17,8 +18,8 @@ UPDATE = "My update"
 # Every slot, in the order the editor offers them: (name, what it becomes).
 SLOTS = [
     ("Preferred name", "the student's preferred name (their first name if none is saved)"),
-    ("First name", "the first word of the student's name"),
-    ("Last name", "the rest of the student's name"),
+    ("First name", "the student's first name"),
+    ("Last name", "the student's last name"),
     ("Full name", "the student's whole name"),
     ("Sessions", "the included sessions' dates, each with its subject in brackets"),
     (UPDATE, "what you write in the Write update window"),
@@ -31,8 +32,8 @@ _SLOT_RE = re.compile(r"\[([^\[\]\n]{1,40})\]")
 
 
 def names(student) -> dict[str, str]:
-    full = " ".join((student["name"] or "").split())
-    first, _, last = full.partition(" ")
+    full = collapse(student["name"])
+    first, last = first_last(student)
     preferred = (student["preferred_name"] or "").strip() or first
     return {"Preferred name": preferred, "First name": first, "Last name": last,
             "Full name": full}

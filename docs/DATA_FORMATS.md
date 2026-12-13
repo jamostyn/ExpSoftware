@@ -17,7 +17,7 @@ constants at the top of `student_organizer/db.py`.
 | `organizer.db` | The SQLite database: everything about students | `DB_FILENAME` |
 | `problem_files/` | A copy of every uploaded problem file | `PROBLEM_FILES_DIR` |
 | `in-use.json` | While the app has the folder open: `computer` (network name), `since` (UTC, ISO 8601), `token`. Removed on closing, unless another computer has replaced it. A note from another computer makes the app ask before opening. | `in_use.NOTE` |
-| `updates/<student name>/YYYY-MM-DD update.pdf` | The notes PDF of each update written (`(2)`, `(3)`… for more than one a day). Characters not allowed in folder names become `_` (`Database.updates_folder`) | `UPDATES_DIR` |
+| `updates/<student name>/YYYY-MM-DD update.pdf` (the name with spaces collapsed; a folder already made for the same name with extra spaces keeps being used) | The notes PDF of each update written (`(2)`, `(3)`… for more than one a day). Characters not allowed in folder names become `_` (`Database.updates_folder`) | `UPDATES_DIR` |
 | `update_templates.json` | The update email templates, UTF-8 JSON: `[{"name": ..., "text": ...}, ...]` in the tutor's order. Slots in the text are written `[Slot name]` (any capitals; list in `email_templates.SLOTS`). Missing means `email_templates.DEFAULT_TEMPLATES`; unreadable is reported and left alone. Written whole to a `.tmp` file, then swapped in | `TEMPLATES_FILENAME` |
 | `backups/organizer-YYYYMMDD-HHMMSS.db` | Copy of the database made each time an existing database is opened, before any upgrade. Newest 15 kept. | `BACKUPS_DIR`, `MAX_BACKUPS` |
 
@@ -47,7 +47,7 @@ A missing or unreadable file is treated as a first run.
 ## Database tables
 
 Defined in `SCHEMA` in `db.py`. `PRAGMA user_version` is set to
-`SCHEMA_VERSION` (currently 12) on every open. If the file's number is higher
+`SCHEMA_VERSION` (currently 13) on every open. If the file's number is higher
 than the app's, the app refuses to open it (`db.NewerData`) before touching anything.
 Copies of the app from before 2026-12-07 don't check.
 
@@ -56,7 +56,7 @@ relies on `PRAGMA foreign_keys = ON` being set at connect time.
 
 | Table | One row is | Notable columns |
 |---|---|---|
-| `students` | a student | `preferred_name` (optional); `grad_date` (see formats below); `time_zone` (optional, a standard name such as `America/New_York`); `active` 1/0. Legacy, kept so nothing is lost but never written: `grade`, `school`, `parent_name`, `parent_email`, `parent_phone`, `notes` (old notes still show on the Overview tab) |
+| `students` | a student | `name` (the whole name; always `first_name` + " " + `last_name`, written only by `Database._name_fields`; sorting, search, titles and `updates/<name>/` use it); `first_name`, `last_name` (since version 13; the last is empty for a one-word name); `preferred_name` (optional); `grad_date` (see formats below); `time_zone` (optional, a standard name such as `America/New_York`); `active` 1/0. Legacy, kept so nothing is lost but never written: `grade`, `school`, `parent_name`, `parent_email`, `parent_phone`, `notes` (old notes still show on the Overview tab) |
 | `contacts` | someone to contact about a student | `relationship`: free text, the form offers `contacts.RELATIONSHIPS`; `contacts.SELF` ("Student themself") means the student, whose `name` may be blank; `email`, `phone` |
 | `meetings` | a logged session (the app calls meetings "sessions"; the code keeps the old name) | `meeting_at`, `duration_min` (may be empty), `ai_summary`, `notes`; `ai_summary_rich`, `notes_rich` (their formatting, since version 9; see below); `subject` (since version 11): the subject's name as text, so unticking a subject on the student or deleting it from the list leaves past sessions as they were; renaming a subject renames it here too (`Database.rename_name`) |
 | `messages` | a logged parent message | `sent_at`, `channel` (free text; the form offers `app.CHANNELS`), `recipient`, `subject`, `body`; `body_rich` (its formatting, since version 9) |
@@ -112,6 +112,15 @@ not shown.
 `_fill_offsets()` → seed `DEFAULT_TAGS` only if the `tags` table did
 not exist before (so upgraded folders get "Before Software" once) → if the `contacts` table did not
 exist before, the version 6 conversion → stamp `user_version`.
+
+`_fill_names()` (version 13, then on every open) gives each student a first and last name worked out from `name`
+(`db.split_name`: first word, then the rest; the same rule the update email slots use). It never changes `name`. It only
+writes when first + last, with spaces collapsed, no longer equal `name` with spaces collapsed (or both are empty), so a split
+corrected by hand, and a name stored with double spaces, are left alone, and a `name` changed by an older copy of the app is split again.
+
+The student form's Email box is not a column: it is the email of the first "Student themself" contact that has one
+(`contacts.own_email` / `merge_own_email`). Nothing refers to a contact's id (checked: no table or code has a column or
+variable pointing at `contacts.id`), so saving contacts as new rows is safe.
 
 `_fill_offsets()` gives every time without a `utc_offset` (saved before version 7, or
 since by an older copy of the app) the offset this computer's zone had on that date.

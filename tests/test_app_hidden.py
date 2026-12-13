@@ -114,7 +114,8 @@ class HiddenApp(unittest.TestCase):
         """Catches: the student form gaining a box the save code does not handle, or
         the removed School / Parent / Notes boxes coming back."""
         keys = [f["key"] for f in self.app._student_fields()]
-        self.assertEqual(set(keys) - set(self.db.STUDENT_FIELDS), {"subjects", "tags", "contacts"})
+        self.assertEqual(set(keys) - set(self.db.STUDENT_FIELDS),
+                         {"subjects", "tags", "contacts", "email"})
         self.assertEqual(keys[-1], "active")
 
     # -- header and overview -------------------------------------------------
@@ -194,7 +195,7 @@ class HiddenApp(unittest.TestCase):
             self.type_in(form, relationship="Father", name="Never Saved")
 
         def new_student(form):
-            self.type_in(form, name="Made-up Robert", preferred_name="Bobby")
+            self.type_in(form, first_name="Made-up", last_name="Robert", preferred_name="Bobby")
             add = form._widgets["contacts"][1]["buttons"]["add"]
             for _ in range(3):
                 add.invoke()
@@ -656,6 +657,49 @@ class HiddenApp(unittest.TestCase):
         self.app._follow_timezone()
         self.app._load_students()
         self.assertEqual(self.meeting_row()[1], "")       # no zone set: nothing shown
+
+    def test_first_last_name_and_email_are_saved_and_shown_again(self):
+        """Catches: the name boxes not showing, not saving, or not rebuilding the whole name
+        the list and titles use; the Email box not showing the student's own contact or not
+        saving back to it; a changed box and a changed contact disagreeing silently."""
+        def shows(form):
+            vals = form.values()
+            self.assertEqual((vals["first_name"], vals["last_name"], vals["email"]),
+                             ("Made-up", "Ana", "ana@example.com"))
+            self.type_in(form, first_name="Made-up Anna", last_name="Example",
+                         email="new@example.com")
+            form._ok()
+        self.run_forms(self.app._edit_student, shows)
+        try:
+            row = self.db.get_student(self.sid)
+            self.assertEqual((row["name"], row["first_name"], row["last_name"]),
+                             ("Made-up Anna Example", "Made-up Anna", "Example"))
+            self.assertEqual([c["email"] for c in self.db.list_contacts(self.sid)],
+                             ["new@example.com", "pat@example.com"])    # same contact, no duplicate
+            self.assertEqual(self.app.header.cget("text"), "Made-up Anna Example (Annie)")
+
+            def bad_email(form):
+                self.type_in(form, email="not an email")
+                form._ok()
+                self.assertTrue(form.winfo_exists())      # refused: the form stays open
+            with mock.patch("student_organizer.widgets.messagebox.showerror"):
+                self.run_forms(self.app._edit_student, bad_email)
+
+            def both_changed(form):
+                self.type_in(form, email="box@example.com")
+                form._widgets["contacts"][1]["items"][0]["email"] = "list@example.com"
+                form._ok()
+                self.assertTrue(form.winfo_exists())
+            with mock.patch("student_organizer.widgets.messagebox.showerror") as err:
+                self.run_forms(self.app._edit_student, both_changed)
+            self.assertIn("different", err.call_args[0][1])
+            self.assertEqual(self.db.list_contacts(self.sid)[0]["email"], "new@example.com")
+        finally:
+            self.db.update_student(self.sid, first_name="Made-up", last_name="Ana")
+            self.db.set_student_contacts(self.sid, [
+                {"relationship": SELF, "email": "ana@example.com"},
+                {"relationship": "Mother", "name": "Pat", "email": "pat@example.com"}])
+            self.app._load_students()
 
     def test_student_time_zone_is_saved_and_shown_again(self):
         """Catches: the time zone chosen on the student form being lost, or Edit showing
