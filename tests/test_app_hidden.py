@@ -68,11 +68,11 @@ class HiddenApp(AppCase):
     def test_tabs_group_like_with_like(self):
         """Catches: the To-do list (all students) going back into the row of tabs that
         belong to one student, or those tabs changing with the selection. The row for the
-        chosen student is Overview / Sessions / Parent messages / Practice / To-do; the row above it
+        chosen student is Overview / Sessions / Notes / Parent messages / Practice / To-do; the row above it
         is Students / All to-dos, and choosing another student leaves that row as it was."""
         app = self.app
         names = lambda nb: [nb.tab(i, "text").split(" (")[0] for i in range(nb.index("end"))]
-        mine = ["Overview", "Sessions", "Parent messages", "Practice", "To-do"]
+        mine = ["Overview", "Sessions", "Notes", "Parent messages", "Practice", "To-do"]
         self.assertEqual(names(app.tabs), mine)
         self.assertEqual(names(app.main_tabs), ["Students", "All to-dos"])
         before = [app.main_tabs.tab(i, "text") for i in range(app.main_tabs.index("end"))]

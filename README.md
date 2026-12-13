@@ -176,7 +176,7 @@ Control-click.
 
 - **Windows and menus**: no window can be made so small that a button or box is hidden or overlaps
   another; the smallest size follows what is inside (and never exceeds the screen: long text wraps or
-  scrolls). The row of tabs under a student's name (Overview, Sessions, Parent messages, Practice) is
+  scrolls). The row of tabs under a student's name (Overview, Sessions, Notes, Parent messages, Practice, To-do) is
   only about that student; the page above it switches between *Students* and *To-do*, which covers all
   students and does not change when you pick a student. Menus follow the same split: **File**,
   **All students** (new student, subject and tag lists, problem library, email templates),
@@ -230,6 +230,18 @@ Control-click.
   Unticking a subject on a student only means they no longer take it: past sessions keep it.
   The *Status* column says **Upcoming** for a session that
   hasn't started and **Needs AI summary** once a session ended over two hours ago with no summary.
+- **Notes tab** (each student's own tabs, after *Sessions*): your own notes of every session that has some,
+  one box per session, newest first, headed with its date, time, subject and title. Each box shows its
+  whole text with its formatting (the page scrolls, not the box; the text can be selected and copied).
+  *Go to AI summary* opens that session on the Sessions tab with its summary showing; *Edit session*
+  opens the session form, the one place notes are edited. A line at the top says how many sessions
+  have no notes (they get no box). The tab's title counts the boxes, e.g. *Notes (12)*.
+- **Back and Forward** (top left of the main window; Cmd+[ and Cmd+] on a Mac, Alt+Left and Alt+Right on
+  Windows): retrace where you were, like a browser: the page (Students or All to-dos), the student, the
+  student's tab, and the session a jump showed. Opening a to-do and *Go to AI summary* are steps you can go
+  Back from. Going somewhere new after Back drops the old Forward steps. Typing in the search box or a list
+  reloading adds no steps; students or sessions you have since deleted are skipped. The buttons only move;
+  they never change or save anything.
 - **Write update** (Sessions tab, or **Selected student → Write update…**): tick the sessions to include
   (those since your last update start ticked), choose for each contact with an email whether they
   are in **To**, in **CC** or not included (the primary parent starts in To), and write your update in
@@ -237,6 +249,10 @@ Control-click.
   separate lines (an empty CC is greyed), and the finished email, each with its own *Copy* button for pasting into Outlook, and saves a PDF of the sessions' AI
   summaries (contents page first, one section per session) in `updates/<student>/` in the data
   folder, ready to attach. It is also logged under Parent messages unless you untick that.
+  At the right of the window, while you write and while you edit the finished email, a panel shows one
+  session's AI summary and your own notes (read-only, can be copied): click a session's name in the list
+  to read it there (ticking is separate, so reading never changes what is included), or use *Previous* /
+  *Next*. The same panel is beside the form when you edit a parent message. The divider can be moved.
   Pick which template to use in the window. Write templates in **All students → Email
   templates…** (or *Email templates…* in the window): add as many as you like, each with a name.
   Buttons insert the slots that get filled in for each email: `[Preferred name]` (first name if

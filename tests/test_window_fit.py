@@ -84,13 +84,14 @@ class SizesComeFromOneModule(unittest.TestCase):
 
     def test_every_window_class_gets_its_size_from_center_on(self):
         """Catches: a new dialog (a tk.Toplevel) that never calls center_on, so it has no
-        smallest size and can be shrunk until its buttons hide."""
+        smallest size and can be shrunk until its buttons hide (center_with_side calls center_on)."""
         missing = []
         for name, text in self.sources().items():
             for node in ast.walk(ast.parse(text)):
                 if isinstance(node, ast.ClassDef) and any(
                         ast.unparse(base) == "tk.Toplevel" for base in node.bases):
-                    if "center_on(" not in ast.get_source_segment(text, node):
+                    source = ast.get_source_segment(text, node)
+                    if "center_on(" not in source and "center_with_side(" not in source:
                         missing.append(f"{name}: {node.name}")
         self.assertEqual(missing, [])
 

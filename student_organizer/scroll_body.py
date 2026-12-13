@@ -22,7 +22,8 @@ from .window_fit import add_scroll_area, screen_limit
 ASK_HEIGHT = 200         # what the area asks for, so a window with it can be small
 LINE_PIXELS = 20         # one wheel step
 BESIDE_ROOM = 80         # pixels kept for what sits beside the area (its bar, the window's padding)
-# Things that scroll by themselves keep the wheel while the pointer is over them.
+# Things that scroll by themselves keep the wheel while the pointer is over them (unless they
+# say ``page_wheel``: they never scroll, so the wheel moves the page).
 OWN_WHEEL = ("Text", "Treeview", "Listbox", "TCombobox", "Canvas")
 
 
@@ -103,7 +104,8 @@ class ScrollBody(ttk.Frame):
         under = self.winfo_containing(event.x_root, event.y_root)
         if under is None or not (under is self.canvas or self._inside(under)):
             return
-        if under.winfo_class() in OWN_WHEEL and under is not self.canvas:
+        if (under.winfo_class() in OWN_WHEEL and under is not self.canvas
+                and not getattr(under, "page_wheel", False)):    # a text as tall as its text (full_text.py)
             return
         self.canvas.yview_scroll(wheel_units(event), "units")
 

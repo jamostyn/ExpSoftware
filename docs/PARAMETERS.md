@@ -22,7 +22,7 @@ it has not been guessed.
 | Main window size | opens at 1200×760 (never bigger than the screen); smallest size measured from its content | `app.OPENING_SIZE`, `window_fit.fit` | A typed-in minimum can be too big for a laptop or too small for the content (the Edit button was hidden) |
 | Student list opening width | 380 px, draggable down to what its buttons need | `app.LEFT_PANE_WIDTH` | Roomy enough for the four columns |
 | Rows a table asks for | 4 (it scrolls; shows more when the window is taller) | `app.SHORT_TABLE_ROWS`, `widgets.Table` | The window's smallest height follows controls, not how many rows could be shown |
-| Rows a Practice table asks for | 2 (checklist, Up next), 1 (history) | `app.PRACTICE_TABLE_ROWS`, `HISTORY_ROWS` | Two tables sit above each other there; more rows would not fit a 1280x720 screen. They show more in a taller window |
+| Rows a Practice table asks for | 1 (checklist, Up next), 1 (history) | `app.PRACTICE_TABLE_ROWS`, `HISTORY_ROWS` | Two tables sit above each other there; more rows would not fit a 1280x720 screen (the Back and Forward row above the pages took one row's height; was 2). They show more in a taller window |
 | Margin inside a student's tab | 12 px at the sides, 6 px above and below | `app.TAB_PADDING` | A small screen is short, not narrow |
 | Long student name | over 40 characters | `app.LONG_NAME` | Gets a smaller heading, so it doesn't fill the window with big lines |
 | What a table / text box asks for sideways | 160 px / 20 characters, 3 lines | `window_fit.MIN_TABLE_WIDTH`, `MIN_TEXT_COLS`, `MIN_TEXT_ROWS` | Wider columns scroll sideways; a text box opens bigger (`ScrolledText.wanted`) when there is room |
@@ -53,7 +53,9 @@ it has not been guessed.
 | Form scroll area asks for | 200 px high | `scroll_body.ASK_HEIGHT` | Small enough that any form can shrink to a laptop screen; it opens at its content's height |
 | Scroll area: room kept beside it | 80 px | `scroll_body.BESIDE_ROOM` | Its scrollbar and the window's padding, so a window with one still fits the screen |
 | Scroll area: one wheel step | 20 px | `scroll_body.LINE_PIXELS` | About one line of text |
-| Write update's lists ask for at most | 520 px wide | `email_update.LIST_WIDTH` | A long session title scrolls sideways instead of making the window's smallest size wider |
+| Write update's lists ask for at most | 400 px wide | `email_update.LIST_WIDTH` | A long session title scrolls sideways instead of making the window's smallest size wider; the session panel needs room beside them |
+| Room a side panel is given when its window opens | 380 px (as far as the screen allows; the divider moves) | `window_fit.SIDE_PANEL_WANTS` | Write update and the parent message form open wider by this much for the session panel; the panel itself asks for little |
+| Places Back remembers | 200 | `history.LIMIT` | Why: not recorded; the oldest are forgotten first |
 | AI summary due | 2 hours after a session ends | `sessions.SUMMARY_DELAY` | The owner: AI notes arrive about two hours after a session (2026-12-09). Sets the *Needs AI summary* flag |
 | Assumed session length | 60 minutes | `sessions.DEFAULT_LENGTH_MIN` | For a session logged with no length, to find when it ended; matches the new-session default |
 | Address separator | `; ` | `update_recipients.ADDRESS_SEPARATOR` | What Outlook puts between addresses, so a pasted line splits into separate recipients |

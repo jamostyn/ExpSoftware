@@ -30,7 +30,7 @@ A stored value in an older format (a phone, a name) is read, never rewritten, un
 |---|---|---|
 | Student | `student_form.STUDENT_FIELDS` (`email` is the exception: it goes to the contacts; `name` is built from `first_name` and `last_name`; `no_counselor` and `no_parent` are the tick boxes inside the Counselor and Primary parent sections; a new "No ..." mark goes in `contact_roles.ABSENT_MARKS` and `Database.STUDENT_FIELDS` and the version's `SCHEMA` / `_migrate` entries) | `Database.STUDENT_FIELDS` |
 | Contact | `contact_form.CONTACT_FIELDS` (`role` is not on it: it is set by which student-form box the contact is typed in) | `Database.CONTACT_FIELDS` (and `CONTACT_COLUMNS`, which adds `role`) |
-| Session (a meeting) | `app.MEETING_FIELDS` | `Database.MEETING_FIELDS` |
+| Session (a meeting) | `session_form.MEETING_FIELDS` (a session's texts are also shown in the Sessions tab, the Notes tab and the Write update panel: wording in `sessions.py`) | `Database.MEETING_FIELDS` |
 | Parent message | `app._message_fields()` | `Database.MESSAGE_FIELDS` |
 | Problem | `practice.PROBLEM_FIELDS` | `Database.PROBLEM_FIELDS` (and `importers.FIELDS`) |
 | Problem set | `practice.set_fields()` | `allowed` in `Database.update_problem_set` and the arguments of `add_problem_set` |

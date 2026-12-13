@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 
 from student_organizer import (__version__, app, compat, config, contact_form, contact_roles,
-                               contacts, importers, practice, student_form, times)
+                               contacts, importers, practice, session_form, student_form, times)
 from student_organizer import db as dbm
 from tests.helpers import PROJECT_ROOT, TempFolderCase, table_columns
 
@@ -66,7 +66,7 @@ class FieldLists(TempFolderCase):
 
     def test_meeting_form_matches_what_the_database_saves(self):
         """Catches: a box added to the meeting form that is silently never saved."""
-        self.assertEqual(form_keys(app.MEETING_FIELDS), set(dbm.Database.MEETING_FIELDS))
+        self.assertEqual(form_keys(session_form.MEETING_FIELDS), set(dbm.Database.MEETING_FIELDS))
 
     def test_problem_form_matches_what_the_database_saves(self):
         """Catches: a box added to the problem form that is silently never saved."""
@@ -173,7 +173,9 @@ class ProjectRules(unittest.TestCase):
         code = ("import sys\n"
                 "sys.path.insert(0, sys.argv[1])\n"
                 "import student_organizer.contact_roles, student_organizer.contacts, "
-                "student_organizer.todos, student_organizer.update_recipients\n"
+                "student_organizer.todos, student_organizer.update_recipients, "
+                "student_organizer.history, student_organizer.places, student_organizer.sessions, "
+                "student_organizer.notes_pdf\n"
                 "sys.exit(1 if 'tkinter' in sys.modules else 0)")
         done = subprocess.run([sys.executable, "-I", "-c", code, str(PROJECT_ROOT)])
         self.assertEqual(done.returncode, 0, "one of them loads tkinter")

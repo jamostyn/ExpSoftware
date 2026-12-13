@@ -9,8 +9,9 @@ from tkinter import messagebox, ttk
 from .compat import (ACCENT, MOD_KEY, MUTED, TEXT_BG, TEXT_BG_READONLY, TEXT_FG,
                      ui_font)
 from .scroll_body import ScrollBody
-from .window_fit import (MIN_TABLE_WIDTH, MIN_TEXT_COLS, MIN_TEXT_ROWS, ask_small, comfortable, fit,
-                         monitor_work_area, refit)
+from .window_fit import (MIN_TABLE_WIDTH, MIN_TEXT_COLS, MIN_TEXT_ROWS, SIDE_PANEL_WANTS, ask_small,
+                         comfortable, fit, limit_panes, monitor_work_area, place_divider, refit,
+                         screen_limit)
 
 
 class ScrolledText(ttk.Frame):
@@ -184,6 +185,17 @@ def center_on(win: tk.Toplevel, parent: tk.Misc, size: tuple[int, int] | None = 
         win.deiconify()
 
 
+def center_with_side(win: tk.Toplevel, parent: tk.Misc, paned: ttk.PanedWindow) -> None:
+    """``center_on`` for a window whose ``paned`` (two panes, side by side) has a read-only side
+    panel at the right: it opens wider by the room the panel is wanted to have (as far as the
+    screen allows), with the divider there. Dividers stay movable, within ``limit_panes``."""
+    win.withdraw()      # measured before it is shown (center_on shows it again)
+    width, height = comfortable(win)
+    width = min(width + SIDE_PANEL_WANTS, screen_limit(win)[0])
+    place_divider(paned, 0, width - SIDE_PANEL_WANTS)
+    center_on(win, parent, (width, height))
+
+
 class FieldError(ValueError):
     """A validate() refusal about one box: the form says why, then puts the cursor in that box
     (and scrolls to it when the form scrolls)."""
@@ -207,12 +219,14 @@ class FormDialog(tk.Toplevel):
     validate(values) -> values  (may raise ValueError, or FieldError for one box, with a
         user-facing message)
     scroll=True: the form scrolls (scroll_body.py) while Save and Cancel stay in view.
+    side(master) -> widget: a read-only panel shown at the right of the form, behind a divider
+        (see ``center_with_side``); it never changes what the form holds.
     After the dialog closes, ``self.result`` is the dict of values or None.
     """
 
     def __init__(self, parent, title: str, fields: list[dict], initial: dict | None = None,
                  validate=None, save_label="Save", extra_save_label: str | None = None,
-                 scroll: bool = False):
+                 scroll: bool = False, side=None):
         super().__init__(parent)
         self.title(title)
         self.transient(parent)
@@ -224,13 +238,25 @@ class FormDialog(tk.Toplevel):
         self._focus: dict[str, tk.Misc] = {}      # where the cursor goes for a box, by key
         initial = initial or {}
 
+        holder, paned = self, None
+        if side:
+            paned = ttk.PanedWindow(self, orient="horizontal")
+            paned.grid(row=0, column=0, sticky="nsew")
+            holder = ttk.Frame(paned)
+            holder.columnconfigure(0, weight=1)
+            holder.rowconfigure(0, weight=1)
+            paned.add(holder, weight=3)
+            beside = ttk.Frame(paned, padding=(4, 12, 12, 12))
+            paned.add(beside, weight=1)
+            side(beside).pack(fill="both", expand=True)
+            limit_panes(paned)
         if scroll:
-            scrolling = ScrollBody(self)
+            scrolling = ScrollBody(holder)
             scrolling.grid(row=0, column=0, sticky="nsew")
             body = ttk.Frame(scrolling.inner, padding=12)
             body.pack(fill="both", expand=True)
         else:
-            body = ttk.Frame(self, padding=12)
+            body = ttk.Frame(holder, padding=12)
             body.grid(row=0, column=0, sticky="nsew")
         self.columnconfigure(0, weight=1)
         self.rowconfigure(0, weight=1)
@@ -348,7 +374,10 @@ class FormDialog(tk.Toplevel):
         self.bind("<Escape>", lambda e: self.destroy())
         self.bind(f"<{MOD_KEY}-Return>", lambda e: self._ok())
         self.bind(f"<{MOD_KEY}-s>", lambda e: self._ok())
-        center_on(self, parent)
+        if paned is not None:
+            center_with_side(self, parent, paned)
+        else:
+            center_on(self, parent)
         self.grab_set()
         if first is not None:
             first.focus_set()

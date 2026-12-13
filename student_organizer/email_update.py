@@ -3,7 +3,9 @@
 the sessions, and for each contact whether they are in To, in CC or left out (update_recipients.py);
 the email text and the To and CC addresses (each its own box with its own Copy button) are shown
 ready to copy into Outlook (or any mail program), and the PDF is saved in the student's updates
-folder inside the data folder.
+folder inside the data folder. At the right, in both steps, a panel (session_panel.py) shows any one
+of the student's sessions, AI summary and own notes, to read while writing; looking at a session there
+never changes what was typed or which sessions are ticked.
 """
 
 from __future__ import annotations
@@ -17,16 +19,17 @@ from .compat import FILE_MANAGER, MUTED, open_path, ui_font
 from .contact_roles import absent_roles
 from .contacts import contact_name, describe_contact
 from .scroll_body import ScrollBody
+from .session_panel import SessionPanel
 from .update_recipients import CHOICES, default_choices, resolve
-from .widgets import ScrolledText, center_on
-from .window_fit import refit, wrap_label
+from .widgets import ScrolledText, center_with_side
+from .window_fit import limit_panes, refit, wrap_label
 
 WARNING = "#9a6700"       # a notice that does not stop anything (dark amber, readable on light and dark)
 PROBLEM = "#b00020"
 
 
 SESSIONS_HEIGHT = 110     # what the list of sessions asks for (it scrolls; the window opens bigger)
-LIST_WIDTH = 520          # the most the two lists ask for sideways; a long session title scrolls
+LIST_WIDTH = 400          # the most the two lists ask for sideways; a long session title scrolls
 CONTACTS_HEIGHT = 80      # what the list of contacts asks for (three rows)
 ADDRESS_WIDTH = 70        # characters; the box stretches with the window
 
@@ -50,11 +53,22 @@ class UpdateWindow(tk.Toplevel):
         self.student = db.get_student(student_id)
         self.title(f"Write update — {self.student['name']}")
         self.transient(parent)
-        self.body = ttk.Frame(self, padding=12)
-        self.body.pack(fill="both", expand=True)
+        # Writing on the left (``body``: step 1, then step 2 in its place), the session panel on the
+        # right in both steps. The divider moves; neither side can be made smaller than it needs.
+        self.paned = ttk.PanedWindow(self, orient="horizontal")
+        self.paned.pack(fill="both", expand=True)
+        self.body = ttk.Frame(self.paned, padding=(12, 12, 4, 12))
+        self.paned.add(self.body, weight=3)
+        side = ttk.Frame(self.paned, padding=(4, 12, 12, 12))
+        self.paned.add(side, weight=1)
+        self.session_marks: dict[int, tuple] = {}      # session id -> (marker, name label)
+        self.panel = SessionPanel(side, db.list_meetings(student_id), on_show=self._mark_shown)
+        self.panel.pack(fill="both", expand=True)
         self._choose()
+        self._mark_shown(self.panel.shown)
+        limit_panes(self.paned)
         self.bind("<Escape>", lambda e: self.destroy())
-        center_on(self, parent)
+        center_with_side(self, parent, self.paned)
 
     # -- step 1: choose --------------------------------------------------------
     def _choose(self):
@@ -71,6 +85,10 @@ class UpdateWindow(tk.Toplevel):
         ttk.Label(b, text=(f"Ticked: sessions since the last update ({last})." if last else
                            "No update written yet: every past session is ticked."),
                   foreground="#555555").pack(anchor="w")
+        hint = ttk.Label(b, text="Click a session's name to read it at the right. Tick it to "
+                                 "include it.", style="Sub.TLabel")
+        hint.pack(fill="x")
+        wrap_label(hint)
         self.session_vars = {}
         listing = ScrollBody(b, ask_height=SESSIONS_HEIGHT, ask_width=LIST_WIDTH)
         listing.pack(fill="x", pady=(4, 0))
@@ -78,11 +96,18 @@ class UpdateWindow(tk.Toplevel):
         for s in sorted(all_sessions, key=lambda s: s["meeting_at"] or "", reverse=True):
             flags = [w for w in ("new since last update" if s["id"] in new else "",
                                  sessions.status(s).lower()) if w]
-            label = notes_pdf.session_label(s) + "".join(
-                f" — {x}" for x in (s["subject"], s["title"]) if x)
+            label = sessions.title_line(s)
             var = tk.BooleanVar(value=s["id"] in new)
-            ttk.Checkbutton(listing, variable=var, text=label + (
-                f"   [{', '.join(flags)}]" if flags else "")).pack(anchor="w")
+            row = ttk.Frame(listing)
+            row.pack(anchor="w")
+            marker = ttk.Label(row, width=2)        # "▶" on the session shown at the right
+            marker.pack(side="left")
+            ttk.Checkbutton(row, variable=var).pack(side="left")
+            name = ttk.Label(row, text=label + (f"   [{', '.join(flags)}]" if flags else ""),
+                             cursor="hand2")
+            name.pack(side="left")
+            name.bind("<Button-1>", lambda e, sid=s["id"]: self.panel.show(sid))
+            self.session_marks[s["id"]] = (marker, name)
             self.session_vars[s["id"]] = var
         if not all_sessions:
             ttk.Label(listing, text="No sessions logged yet.").pack(anchor="w")
@@ -130,6 +155,14 @@ class UpdateWindow(tk.Toplevel):
         self.log_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(b, variable=self.log_var,
                         text="Also log it under Parent messages").pack(anchor="w", pady=(6, 0))
+
+    def _mark_shown(self, session_id) -> None:
+        """Mark the session the panel shows in the list (when the list is still there)."""
+        for sid, (marker, name) in self.session_marks.items():
+            if marker.winfo_exists():
+                shown = sid == session_id
+                marker.configure(text="▶" if shown else "")
+                name.configure(font=ui_font(10, "bold" if shown else "normal"))
 
     def _set_templates(self, templates) -> None:
         """Offer these templates, keeping the chosen one if it still exists."""

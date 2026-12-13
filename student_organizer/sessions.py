@@ -1,10 +1,12 @@
-"""What a logged session's state is: upcoming, waiting for its AI summary, or done.
-No window code; the Sessions tab and the Write update window show these words."""
+"""What a logged session's state is: upcoming, waiting for its AI summary, or done, and how a
+session's own texts are worded wherever they are shown (Sessions tab, Notes tab, the session panel
+of Write update). No window code."""
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+from . import richtext
 from .times import DATETIME_FMT
 
 # AI summaries arrive about two hours after a session ends (the owner, 2026-12-09).
@@ -54,3 +56,78 @@ def since(sessions, last_update_at: str | None, now: datetime | None = None) -> 
     return {s["id"] for s in sessions
             if (start := _when(s["meeting_at"])) is not None and start <= now
             and (after is None or start > after)}
+
+
+def session_label(s) -> str:
+    """'Tue 9 Dec 2026, 5:00 PM' for a session's meeting_at."""
+    try:
+        when = datetime.strptime(s["meeting_at"], DATETIME_FMT)
+    except (TypeError, ValueError):
+        return s["meeting_at"] or "(no date)"
+    return f"{when:%a} {when.day} {when:%b %Y}, " + f"{when:%I:%M %p}".lstrip("0")
+
+
+# -- a session's texts, as shown --------------------------------------------------------------
+NO_NOTES = "(no notes)"
+BOLD = ("font:::b",)
+
+
+def title_line(session) -> str:
+    """'Tue 9 Dec 2026, 5:00 PM — Subject — Title' (the parts a session has)."""
+    return session_label(session) + "".join(f" — {x}" for x in (session["subject"], session["title"]) if x)
+
+
+def has_notes(session) -> bool:
+    return bool((session["notes"] or "").strip())
+
+
+def summary_runs(session, now: datetime | None = None, how_to_add: str = "") -> list[tuple[str, tuple]]:
+    """The AI summary with its formatting, or a plain line saying why there is none
+    (``how_to_add``: where the person is, how to add one)."""
+    runs = richtext.load(session["ai_summary_rich"], session["ai_summary"])
+    if runs:
+        return runs
+    if session["ai_summary"]:
+        return [(session["ai_summary"], ())]
+    if status(session, now) == UPCOMING:
+        return [("(upcoming session)", ())]
+    return [("(no AI summary yet" + (f" — {how_to_add}" if how_to_add else "") + ")", ())]
+
+
+def notes_runs(session) -> list[tuple[str, tuple]]:
+    """The tutor's own notes with their formatting; empty when there are none."""
+    if not has_notes(session):
+        return []
+    return richtext.load(session["notes_rich"], session["notes"]) or [(session["notes"], ())]
+
+
+def neighbour(session_ids: list[int], current: int | None, step: int) -> int | None:
+    """The session ``step`` places along ``session_ids`` (which are in date order, oldest first),
+    or None at either end or when ``current`` isn't in the list."""
+    if current not in session_ids:
+        return None
+    i = session_ids.index(current) + step
+    return session_ids[i] if 0 <= i < len(session_ids) else None
+
+
+# -- the Notes tab ----------------------------------------------------------------------------
+def with_notes(rows) -> tuple[list, int]:
+    """(the sessions that have notes, in the order given; how many did not)."""
+    kept = [s for s in rows if has_notes(s)]
+    return kept, len(rows) - len(kept)
+
+
+def notes_title(count: int) -> str:
+    """'Notes' or 'Notes (3)'."""
+    return f"Notes ({count})" if count else "Notes"
+
+
+def notes_line(total: int, left_out: int) -> str:
+    """The line above the notes: what is missing from them, or ''."""
+    if not total:
+        return "No sessions logged yet."
+    if left_out == total:
+        return "No session notes yet. Notes you write in a session show up here."
+    if left_out == 1:
+        return "1 session without notes is not shown."
+    return f"{left_out} sessions without notes are not shown." if left_out else ""

@@ -54,11 +54,15 @@ class TodoTab(ttk.Frame):
         ttk.Button(bar, text="Delete", command=self.delete).pack(side="left")
         ttk.Button(bar, text="Open", command=self.open_selected).pack(side="left", padx=(12, 0))
         ttk.Button(bar, text="Done", command=self.toggle_done).pack(side="left", padx=4)
+        # "Show done" shares the hint's row, not the buttons': on a Mac the buttons and the tick
+        # box together were wider than the smallest main window.
+        note = ttk.Frame(self)
+        note.pack(fill="x")
         self.show_done = tk.BooleanVar(value=False)
-        ttk.Checkbutton(bar, text="Show done", variable=self.show_done,
-                        command=self.reload).pack(side="right")
-        hint = ttk.Label(self, style="Sub.TLabel", text=STUDENT_HINT if student_id else ALL_HINT)
-        hint.pack(fill="x")
+        ttk.Checkbutton(note, text="Show done", variable=self.show_done,
+                        command=self.reload).pack(side="right", anchor="n", padx=(8, 0))
+        hint = ttk.Label(note, style="Sub.TLabel", text=STUDENT_HINT if student_id else ALL_HINT)
+        hint.pack(side="left", fill="x", expand=True)
         wrap_label(hint)
 
         columns = [("what", "To do", 380), ("due", "Due", 120)]

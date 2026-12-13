@@ -11,7 +11,8 @@ from pathlib import Path
 from unittest import mock
 
 from student_organizer import app as appm
-from student_organizer import todos
+from student_organizer import richtext, todos
+from student_organizer.full_text import FullText
 from student_organizer.datepicker import CalendarPopup
 from student_organizer.email_templates import TemplatesDialog
 from student_organizer.email_update import UpdateWindow
@@ -28,6 +29,8 @@ from tests.helpers import ON_GITHUB
 MAIN_BUTTONS = ("Save", "Cancel", "Close", "Done", "Write update")
 LONG_NAME = "Made-up " + "Longnamed " * 14
 LONG_TITLE = "a made-up session title that goes on and on " * 4
+LONG_NOTE = ("A made-up note that goes on for several lines, with a verylongwordthatcannotbebrokenanywhere"
+             "atallandkeepsgoing. " * 6 + "\n\n" + "A second paragraph of the same made-up note. " * 8)
 DRAG = 120                          # pixels a window is widened and a divider is moved
 RESIZE_STEP, RESIZE_STEPS = 37, 8   # an odd step, so many different widths are tried
 
@@ -87,6 +90,7 @@ class ShownWindows(AppCase):
         self.db.add_todo(LONG_TITLE, sid, date.today().isoformat())
         self.db.add_todo(LONG_TITLE, sid, "2099-12-31")
         self.db.add_todo(LONG_TITLE)
+        self.add_long_notes(sid, 6)
         app._reload_todos()
         for page in (app.students_page, app.todo_tab):
             app.main_tabs.select(page)
@@ -96,6 +100,16 @@ class ShownWindows(AppCase):
                 found += self.check_smallest(
                     app, f"{app.main_tabs.tab(page, 'text')}/{tab and app.tabs.tab(tab, 'text')}")
         self.finish(found)
+
+    def add_long_notes(self, sid, count):
+        """``count`` sessions with long notes (some formatted), a long title, and one with none."""
+        runs = richtext.dump([("A bold start, ", ("font:::b",)), (LONG_NOTE, ())])
+        for n in range(count):
+            self.db.add_meeting(sid, meeting_at=f"2026-01-{n % 28 + 1:02d} {n // 28 + 8:02d}:00",
+                                title=LONG_TITLE, subject="Subject A",
+                                notes="A bold start, " + LONG_NOTE, notes_rich=runs)
+        self.db.add_meeting(sid, meeting_at="2026-02-01 08:00", title="No notes here")
+        self.app._after_change()
 
     def back_to_first_student(self, sid):
         self.db.delete_student(sid)
@@ -125,6 +139,7 @@ class ShownWindows(AppCase):
                 lambda: appm.contact_fields()[2]["edit"](app, dict(contacts[0], phone="ask"))),
             "session form": lambda: self.open_windows(app._add_meeting),
             "message form": lambda: self.open_windows(app._add_message),
+            "message form with the session panel": lambda: self.open_windows(app._edit_message),
             "to-do form, all students": lambda: self.open_windows(app.todo_tab.add),
             "to-do form, one student": lambda: self.open_windows(app.student_todos.add),
             "to-do form, filled in": lambda: self.open_windows(
@@ -176,6 +191,37 @@ class ShownWindows(AppCase):
             wc.squeeze_to_smallest(win)
             found += wc.sizes_that_never_settle(win, label, RESIZE_STEP, RESIZE_STEPS)
             self.close(win)
+        self.finish(found)
+
+    def test_the_notes_tab_with_a_hundred_long_notes_settles_and_shows_every_note_whole(self):
+        """Catches: a freeze (a note's height and the page's width setting each other off), a note
+        cut off at the bottom (no scrolling inside a box), a box too wide for the window, the
+        wheel not moving the page, or the tab taking noticeably long to appear."""
+        import time
+        app, found = self.app, []
+        sid = self.db.add_student(name="Made-up Notes Student")
+        self.addCleanup(self.back_to_first_student, sid)
+        app._show_student(sid)
+        self.add_long_notes(sid, 100)
+        started = time.monotonic()
+        app._show_tab(app.notes_tab)
+        self.assertTrue(wc.settle(app), "the Notes tab never settled")
+        self.assertLess(time.monotonic() - started, 20, "the Notes tab took far too long")
+        self.assertEqual(app.tabs.tab(app.notes_tab, "text"), "Notes (100)")
+        found += self.check_smallest(app, "Notes tab, smallest")
+        found += wc.sizes_that_never_settle(app, "Notes tab", RESIZE_STEP, RESIZE_STEPS)
+        texts = [w for w in wc.descendants(app.notes_tab) if isinstance(w, FullText)]
+        self.assertEqual(len(texts), 100)
+        for box in texts:
+            needed = int(box.count("1.0", "end", "update", "ypixels") or 0)
+            if box.winfo_height() < needed:
+                found.append(f"a note is {box.winfo_height()} px tall, its text needs {needed}")
+                break
+        page = app.notes_tab.page
+        before = page.canvas.yview()[0]
+        page.canvas.yview_scroll(5, "units")
+        if page.canvas.yview()[0] <= before:
+            found.append("the Notes page does not scroll")
         self.finish(found)
 
     def test_moving_a_divider_leaves_the_smallest_size_alone(self):

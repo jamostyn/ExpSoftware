@@ -21,6 +21,10 @@ app.py ──► practice.py ──► importers.py, db.py, times.py, datepicker
   ├──► datepicker.py ──► times.py, widgets.py, compat.py
   ├──► widgets.py ──► compat.py, window_fit.py, scroll_body.py
   ├──► window_fit.py ──► compat.py
+  ├──► navigation.py ──► history.py, compat.py        (places.py: what a place is, no window code)
+  ├──► notes_tab.py ──► full_text.py, scroll_body.py, sessions.py, compat.py, window_fit.py
+  ├──► session_panel.py ──► rich_box.py, sessions.py, compat.py, window_fit.py
+  ├──► session_form.py ──► datepicker.py, times.py
   ├──► school.py
   ├──► config.py ──► compat.py
   ├──► compat.py
@@ -46,19 +50,19 @@ app.py ──► practice.py ──► importers.py, db.py, times.py, datepicker
 | `in_use.py` | The note in the data folder saying which computer has it open | `times` | no |
 | `settings_dialog.py` | The Settings window (data folder) | `compat`, `widgets` | yes |
 | `update_button.py` | The Check for updates button and what it says, including the quiet automatic check at start-up. Gets its updater (`updates.current()`) as an argument | `updates` (only `UpdateError`) | yes |
-| `sessions.py` | A session's flag: upcoming, or its AI summary overdue; which sessions are new since the last update | `times` | no |
+| `sessions.py` | A session's flag: upcoming, or its AI summary overdue; which sessions are new since the last update; how a session's own texts are worded everywhere (heading line, AI summary and notes with their formatting, the words for a missing one), the Notes tab's list, title and line, and stepping to the next session | `richtext`, `times` | no |
 | `pdf.py` | Writing a PDF file (built-in fonts, pages, links, bookmarks) | standard library only | no |
-| `notes_pdf.py` | Laying out the session-notes PDF: contents page, one section per session | `pdf`, `richtext`, `times` | no |
+| `notes_pdf.py` | Laying out the session-notes PDF: contents page, one section per session | `pdf`, `richtext`, `sessions` | no |
 | `email_templates.py` | Update email templates: their slots, filling them in, and the templates window | `times`, `widgets` | yes |
 | `todos.py` | The to-do list's contents: automatic to-dos worked out from the data (update due, missing contacts, overdue summaries) and the hand-added ones; deadlines (`parse_due`, `due_state`, `due_label`), the order (`sorted_todos`), counts and tab titles, labels for students who share a name | `contacts`, `sessions`, `times` | no |
 | `todo_tab.py` | The to-do list, shown twice by the same class: the All to-dos page (beside Students) and the selected student's To-do tab (`student_id` given: only theirs, no Student column, no About box): the list, opening a to-do, adding/editing/ticking off your own, with a Due date | `todos`, `widgets`, `datepicker` | yes |
-| `email_update.py` | The Write update window: choosing sessions, and for each contact To / CC / Not included; writing the email and PDF; the To and CC lines with their own Copy buttons | `compat`, `contacts`, `email_templates`, `notes_pdf`, `scroll_body`, `sessions`, `update_recipients`, `widgets` | yes |
+| `email_update.py` | The Write update window: choosing sessions, and for each contact To / CC / Not included; writing the email and PDF; the To and CC lines with their own Copy buttons; in both steps the session panel sits at the right behind a divider | `compat`, `contacts`, `email_templates`, `notes_pdf`, `scroll_body`, `session_panel`, `sessions`, `update_recipients`, `widgets`, `window_fit` | yes |
 | `update_recipients.py` | Who an update goes to: the default (primary parent in To), one address once, To wins over CC, the two address lines | `contact_roles` | no |
 | `importers.py` | Turning an uploaded file into a list of problems | standard library only | no |
 | `db.py` | All storage: tables, upgrades, backups, every query. Converts times to the computer's current zone as they are read | `times`, `school` (upgrade only) | no |
 | `richtext.py` | Formatted text as data: reading pasted HTML, the formatting tags, saving and loading them | standard library only | no |
 | `window_fit.py` | Window sizes: the smallest size of a window measured from its content and capped to the screen (`fit`, `refit`), what divided areas ask for, limits for dragging dividers (`limit_panes`), wrapping labels (`wrap_label`), the first position of a divider | `compat` (never `widgets` or a dialog) | no (acts on windows, opens none) |
-| `widgets.py` | Reusable window pieces: `ScrolledText`, `Table`, `FormDialog`, `center_on` (places a window and gives it its smallest size), `confirm`, `first_line`, `form_keys` | `compat`, `window_fit` (and `rich_box` for formatted form boxes) | yes |
+| `widgets.py` | Reusable window pieces: `ScrolledText`, `Table`, `FormDialog` (optional read-only side panel), `center_on` (places a window and gives it its smallest size), `center_with_side` (the same for a window with a side panel), `confirm`, `first_line`, `form_keys` | `compat`, `window_fit` (and `rich_box` for formatted form boxes) | yes |
 | `rich_box.py` | The formatted text box (`RichText`) and its button row | `compat`, `richtext`, `widgets` | yes |
 | `name_lists.py` | The "Subject list" and "Tag list" windows (one class, `kind` = subject or tag) | `compat`, `db`, `widgets` | yes |
 | `datepicker.py` | Pop-up calendar, and the date-and-time box that uses it (`DateTimeField`) | `compat`, `times`, `widgets` | yes |
@@ -70,7 +74,14 @@ app.py ──► practice.py ──► importers.py, db.py, times.py, datepicker
 | `phone_box.py` | The country code and number boxes | `phone_format`, `window_fit`, `compat` | yes |
 | `scroll_body.py` | The one scrolling area, for a form, page or list bigger than its room (asks for little, sideways bar when the content is wider, wheel, focus scrolls into view) | `compat`, `window_fit` | yes |
 | `practice.py` | Problem Library window, Log completion window, and the score / result wording (`score_of`, `result_text`, `assignment_label`) | `compat`, `datepicker`, `db`, `importers`, `times`, `widgets` | yes |
-| `app.py` | The main window; connects everything | all of the above | yes |
+| `history.py` | Back and Forward over places: a list with a current place, `visit` (drops Forward, never twice in a row), `back`, `forward`, places that no longer exist skipped. Knows nothing of this app (other apps use the same idea) | standard library only | no |
+| `places.py` | What a place of the main window is (page, student, the student's tab, a session a jump showed) and whether it still exists | standard library only (it is handed the database to ask) | no |
+| `navigation.py` | The Back and Forward buttons and keys, given `here()`, `show(place)`, `exists(place)`; the history is `history.py` | `compat`, `history` | yes |
+| `session_panel.py` | The read-only panel with one session's AI summary and notes and Previous / Next | `compat`, `rich_box`, `sessions`, `window_fit` | yes |
+| `full_text.py` | A read-only text that is as tall as its whole text (the Notes tab's boxes) and lets the page scroll | `compat`, `rich_box`, `window_fit` | yes |
+| `notes_tab.py` | The student's Notes tab: one box per session with notes, newest first, built when the tab is shown | `compat`, `full_text`, `scroll_body`, `sessions`, `window_fit` | yes |
+| `session_form.py` | The session form's boxes, the subjects it offers, checking what was typed | `datepicker`, `times` | no window of its own (the form window is `widgets.FormDialog`), but it imports the window parts it names |
+| `app.py` | The main window; connects everything (including what a Back / Forward place is on screen: `_here`, `_show_place`) | all of the above | yes |
 
 Start-up files, all of which just call `student_organizer.app.main()`:
 `run.py`, `ExpSoftware.pyw` (Windows), `ExpSoftware.command`
@@ -104,8 +115,8 @@ Build files: `build_mac.sh`, `build_exe.ps1`, `install_shortcuts.ps1`,
 
 ## How a save travels (example: logging a meeting)
 
-1. `app._add_meeting` opens a `FormDialog` built from `app.MEETING_FIELDS`.
-2. On Save, `app._validate_meeting` checks and converts the values (time →
+1. `app._add_meeting` opens a `FormDialog` built from `session_form.MEETING_FIELDS`.
+2. On Save, `session_form.validate_meeting` checks and converts the values (time →
    stored format, minutes → whole number). If one is wrong, the form stays open
    with everything as typed.
 3. `db.add_meeting` keeps only the keys named in `Database.MEETING_FIELDS`

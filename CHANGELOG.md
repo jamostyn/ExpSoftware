@@ -5,6 +5,21 @@ update is offered, so write them for the owner, not for programmers. Each releas
 here before the release script will run.
 
 ## [Unreleased]
+- **Read your sessions while you write an update.** Write update now has a panel at the right that shows one
+  session's AI summary and your own notes (with their bold, bullets and so on; you can select and copy). Click a
+  session's name in the list to read it there; ticking is separate, so looking never changes what is included, and
+  what you have typed is never touched. *Previous* and *Next* step through the sessions. It stays there when you
+  edit the finished email, and also beside the form when you edit a parent message. The window opens wider and the
+  divider can be moved.
+- **New Notes tab** for each student (after *Sessions*): your own notes of every session, one box each, newest
+  first, with the date, time, subject and title. Whole notes are shown (the page scrolls). *Go to AI summary*
+  opens that session with its summary showing; *Edit session* opens the session form. Sessions without notes
+  are left out, and a line says how many.
+- **Back and Forward** buttons at the top left (Cmd+[ and Cmd+] on a Mac, Alt+Left and Alt+Right on Windows) retrace
+  where you were: the page, the student, their tab, and a session you jumped to. Opening a to-do counts as a step.
+  They only move; they never change or save anything.
+- Fixed: on a Mac the student's To-do tab could make the window a little wider than it needed to be; *Show done* now
+  sits beside the hint line instead of on the button row.
 - **To-dos in a student's own area, with deadlines.** Every student now has a **To-do** tab (after *Practice*) that
   shows only that student's to-dos, automatic and your own, with the same buttons. *+ Add to-do* there is about
   that student and doesn't ask. The page above is now called **All to-dos**; it is the same list, so adding,

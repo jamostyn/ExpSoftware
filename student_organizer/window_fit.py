@@ -27,6 +27,7 @@ SASH_ROOM = 10              # at least the thickness of one divider (about 5, bu
 MIN_TABLE_WIDTH = 160        # what a table asks for sideways; it scrolls when columns need more
 MIN_TEXT_COLS = 20          # what a text box asks for (width, in characters) ...
 MIN_TEXT_ROWS = 3           # ... and (height, in lines); it scrolls
+SIDE_PANEL_WANTS = 380      # width a window opens with for a read-only side panel (more room, when it fits)
 FLOOR = 200                 # a window is never limited to less than this, whatever the screen says
 
 

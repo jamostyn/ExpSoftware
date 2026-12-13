@@ -303,7 +303,7 @@ class SessionSubjects(TempFolderCase):
 
     def test_a_session_can_keep_a_subject_the_student_no_longer_takes(self):
         """Catches: editing an old session forcing it onto a current subject."""
-        from student_organizer.app import subject_choices
+        from student_organizer.session_form import subject_choices
         self.assertEqual(subject_choices(["Subject A"], "Old subject"), ["Subject A", "Old subject"])
         self.assertEqual(subject_choices(["Subject A"], "Subject A"), ["Subject A"])
         self.assertEqual(subject_choices([], ""), [])

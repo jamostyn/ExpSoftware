@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from . import __version__, config, in_use, richtext, sessions, times, todos, updates
+from . import __version__, config, in_use, sessions, times, todos, updates
 from .compat import (ACCENT, FILE_MANAGER, IS_MAC, IS_WIN, MOD_KEY, MOD_LABEL, MUTED,
                      RIGHT_CLICK_EVENTS, TEXT_FG, enable_dpi_awareness, open_path,
                      refresh_timezone, resource_path, set_window_icon, ui_font)
@@ -17,7 +17,12 @@ from .contacts import describe_contact, describe_missing, missing_contacts, reci
 from .email_templates import TemplatesDialog
 from .todo_tab import TodoTab
 from .email_update import UpdateWindow
+from .navigation import BackForward
+from .notes_tab import NotesTab
+from .places import Place
+from .places import exists as place_exists
 from .datepicker import DateTimeField
+from .session_form import MEETING_FIELDS, subject_choices, validate_meeting
 from .db import Database, NewerData
 from .practice import CompletionDialog, ProblemLibrary, assignment_label, result_text, score_of
 from .settings_dialog import SettingsDialog
@@ -28,6 +33,7 @@ from .times import DATETIME_FMT, normalize_datetime, now_str
 from .update_button import CHECK, UpdateButton
 from .rich_box import RichText
 from .scroll_body import ScrollBody
+from .session_panel import SessionPanel
 from .widgets import (MIN_TABLE_WIDTH, FormDialog, ScrolledText, Table, confirm, first_line,
                       rows_height)
 from .window_fit import ask_small, fit, limit_panes, place_divider, wrap_label
@@ -39,17 +45,6 @@ APP_TITLE = config.DISPLAY_NAME
 CLOCK_MS = 60_000
 ALL_TAGS = "All tags"  # the tag filter's 'no filter' choice
 
-MEETING_FIELDS = [
-    {"key": "meeting_at", "label": "Date / time", "kind": "custom", "make": DateTimeField},
-    {"key": "duration_min", "label": "Length (minutes)", "width": 8},
-    # Options are the student's subjects, filled in per session by App._meeting_fields.
-    {"key": "subject", "label": "Subject", "kind": "combo", "readonly_combo": True, "options": []},
-    {"key": "title", "label": "Title / focus"},
-    {"key": "ai_summary", "label": "AI summary", "kind": "text", "height": 14, "paste": True,
-     "rich": True, "weight": 3},
-    {"key": "notes", "label": "My notes", "kind": "text", "height": 4, "rich": True},
-]
-
 CHANNELS = ["Email", "Text", "Phone call", "Voicemail", "In person", "Other"]
 
 
@@ -57,28 +52,6 @@ def _display_name(student) -> str:
     """'Robert Smith (Bobby)', or just the name when there's no preferred one."""
     preferred = student["preferred_name"]
     return f"{student['name']} ({preferred})" if preferred else student["name"]
-
-
-def subject_choices(current_subjects: list[str], session_subject: str = "") -> list[str]:
-    """The subjects a session can be given: the student's current ones, plus the one the
-    session already has (it may since have been unticked or removed from the list)."""
-    extra = [session_subject] if session_subject and session_subject not in current_subjects \
-        else []
-    return [*current_subjects, *extra]
-
-
-def _validate_meeting(v: dict, choices: list[str] = ()) -> dict:
-    v["meeting_at"] = normalize_datetime(v["meeting_at"])
-    if len(choices) > 1 and not v.get("subject"):
-        raise ValueError("Choose the subject this session was for.")
-    if v["duration_min"]:
-        try:
-            v["duration_min"] = int(float(v["duration_min"]))
-        except ValueError:
-            raise ValueError("Length should be a number of minutes.") from None
-    else:
-        v["duration_min"] = None
-    return v
 
 
 def _validate_message(v: dict) -> dict:
@@ -111,7 +84,7 @@ def _pretty_date(value: str | None) -> str:
 OPENING_SIZE = (1200, 760)
 STAT_CAPTION_WRAP = 90      # pixels: the Overview's number captions wrap ("assignments logged")
 SHORT_TABLE_ROWS = 4        # rows a table asks for; it scrolls, so a window can be short
-PRACTICE_TABLE_ROWS = 2     # the Practice tab has two tables above each other, under two rows of buttons
+PRACTICE_TABLE_ROWS = 1     # the Practice tab has two tables above each other, under two rows of buttons (the Back and Forward row above the pages took one row's height)
 HISTORY_ROWS = 1            # the history under the checklist; its two lines of buttons need about as much
 TAB_PADDING = (12, 6)       # around a student tab's content: sides, top and bottom (a small screen is short)
 LONG_NAME = 40              # characters; a longer name gets a smaller heading instead of several big lines
@@ -133,6 +106,7 @@ class App(tk.Tk):
         self._told_taken_over = False
         self.update_backend = updates.current()  # None: running from source, nothing to follow
         self.update_button: UpdateButton | None = None
+        self._pinned_session: int | None = None   # the session a jump showed (see _here)
 
         self._build_menu()
         self._build_layout()
@@ -231,6 +205,11 @@ class App(tk.Tk):
         self.status.pack(side="left", fill="x", expand=True)
         wrap_label(self.status, margin=16)   # its own padding is 8 on each side
 
+        # Back and Forward, top left, above both pages (navigation.py; what a place is: places.py).
+        self.nav = BackForward(self, self._here, self._show_place, self._place_exists)
+        self.nav.bar.pack(fill="x", side="top", padx=6, pady=(2, 0))
+        self.nav.bind_keys(self)
+
         # Two pages, both about every student: the Students page (the list, and the tabs of the
         # student chosen in it) and the All to-dos list. Choosing a student never changes this row.
         self.main_tabs = ttk.Notebook(self)
@@ -288,6 +267,7 @@ class App(tk.Tk):
         self.tabs.pack(fill="both", expand=True, pady=(4, 0))
         self._build_overview_tab()
         self._build_meetings_tab()
+        self._build_notes_tab()
         self._build_messages_tab()
         self._build_practice_tab()
         self._build_student_todo_tab()
@@ -388,6 +368,19 @@ class App(tk.Tk):
             extra=[("Write update…", lambda: self._write_update())])
         self.meetings.bind_select(self._preview_meeting)
 
+    def _build_notes_tab(self):
+        self.notes_tab = NotesTab(
+            self.tabs, rows=lambda: (self.db.list_meetings(self.student_id)
+                                     if self.db and self.student_id is not None else []),
+            is_shown=self._notes_on_top, go_to_summary=self._show_session,
+            edit_session=lambda sid: self._edit_meeting(sid),
+            on_change=lambda title: self.tabs.tab(self.notes_tab, text=title), padding=TAB_PADDING)
+        self.tabs.add(self.notes_tab, text="Notes")
+
+    def _notes_on_top(self) -> bool:
+        return (self.main_tabs.select() == str(self.students_page)
+                and self.tabs.select() == str(self.notes_tab))
+
     def _build_messages_tab(self):
         self.messages, self.message_preview, self.messages_tab = self._build_list_tab(
             "Parent messages",
@@ -417,6 +410,9 @@ class App(tk.Tk):
         # it is shown (either page, or the student's own tab).
         self.main_tabs.bind("<<NotebookTabChanged>>", self._todos_maybe_shown, add="+")
         self.tabs.bind("<<NotebookTabChanged>>", self._todos_maybe_shown, add="+")
+        # A new tab or page is a new place for Back, and the Notes boxes are built when shown.
+        for notebook in (self.main_tabs, self.tabs):
+            notebook.bind("<<NotebookTabChanged>>", self._tab_changed, add="+")
 
     def _build_student_todo_tab(self):
         self.student_todos = self._todo_tab(
@@ -442,15 +438,24 @@ class App(tk.Tk):
             self._show_tab(self.student_todos)
             self.student_todos.add()
 
+    def _tab_changed(self, _event=None) -> None:
+        if self.db is None:
+            return
+        if self._notes_on_top():
+            self.notes_tab.shown()
+        self.nav.visit()
+
     def _add_any_todo(self):
         if self.db:
             self.main_tabs.select(self.todo_tab)
+            self.nav.visit()
             self.todo_tab.add()
 
     def _show_tab(self, tab) -> None:
         """Show one of the selected student's tabs (and the Students page that holds them)."""
         self.main_tabs.select(self.students_page)
         self.tabs.select(tab)
+        self.nav.visit()
 
     def _show_student(self, sid: int) -> None:
         """Select a student, clearing the list's filters if they hide them."""
@@ -464,21 +469,61 @@ class App(tk.Tk):
         self._load_students()
 
     def _open_todo(self, todo) -> None:
-        """Go where a to-do can be done."""
+        """Go where a to-do can be done (a step Back can return from)."""
         if todo.student_id is None:
             return
         self._show_student(todo.student_id)
         if todo.go == todos.GO_MESSAGES:
             self._show_tab(self.messages_tab)
         elif todo.go == todos.GO_SESSION:
-            self._show_tab(self.sessions_tab)
-            self.meetings.select(todo.item_id)
-            self._preview_meeting()
+            self._show_session(todo.item_id)
         elif todo.go == todos.GO_STUDENT:
             self._show_tab(self.overview_tab)
             self._edit_student()
         else:
             self._show_tab(self.overview_tab)
+
+    # -- Back and Forward --------------------------------------------------------
+    def _here(self) -> Place | None:
+        """Where the person is: the page, the student, the student's tab, and the session a jump
+        showed while it is still the one selected on the Sessions tab. None: nowhere to record.
+        Tab events arrive late, so this must give the same place until the person moves."""
+        if self.db is None or self.student_id is None:
+            return None
+        page, tab = str(self.main_tabs.select()), str(self.tabs.select())
+        on_sessions = page == str(self.students_page) and tab == str(self.sessions_tab)
+        session = (self._pinned_session
+                   if on_sessions and self.meetings.selected_id() == self._pinned_session else None)
+        return Place(page, self.student_id, tab, session)
+
+    def _place_exists(self, place: Place) -> bool:
+        return self.db is not None and place_exists(place, self.db)
+
+    def _show_place(self, place: Place) -> None:
+        if not self._place_exists(place):
+            return
+        if place.student_id != self.student_id:
+            self._show_student(place.student_id)
+        self.main_tabs.select(place.page)
+        self.tabs.select(place.tab)
+        self._pinned_session = place.session_id
+        if place.session_id is not None:
+            self.meetings.select(place.session_id)
+            self._preview_meeting()
+
+    def _show_session(self, session_id: int) -> None:
+        """Open a session on the Sessions tab, its AI summary in view (the Notes tab's Go to AI
+        summary, and a to-do about a session)."""
+        session = self.db.get_meeting(session_id)
+        if session is None:
+            return
+        if session["student_id"] != self.student_id:
+            self._show_student(session["student_id"])
+        self.meetings.select(session_id)
+        self._preview_meeting()
+        self.meeting_preview.text.yview_moveto(0)       # the summary comes first
+        self._pinned_session = session_id
+        self._show_tab(self.sessions_tab)               # records the place
 
     def _build_practice_tab(self):
         tab = self.practice_tab = ttk.Frame(self.tabs, padding=TAB_PADDING)
@@ -727,6 +772,7 @@ class App(tk.Tk):
         self._show_status()
         self._load_students()
         self.todo_tab.reload()      # (the student's own tab is redone by _load_students)
+        self.nav.reset()            # places in the old data folder mean nothing here
         return True
 
     def _open_folder(self):
@@ -760,16 +806,22 @@ class App(tk.Tk):
         if self.student_id is not None and self.students.tree.exists(str(self.student_id)):
             self.students.select(self.student_id)
         elif rows:
-            self.students.select(rows[0]["id"])
+            # Set before selecting: the list's own select event then finds nothing to change, so a
+            # reload (typing in the search box) never counts as a step for Back.
+            self.student_id = rows[0]["id"]
+            self.students.select(self.student_id)
         else:
             self.student_id = None
         self._refresh_student()
+        self.nav.refresh()
 
     def _on_student_select(self):
+        """The person chose a student in the list (a step for Back)."""
         sid = self.students.selected_id()
         if sid != self.student_id:
             self.student_id = sid
             self._refresh_student()
+            self.nav.visit()
 
     def _require_student(self) -> bool:
         if not self.db:
@@ -863,6 +915,7 @@ class App(tk.Tk):
             for lbl in self.stat_labels.values():
                 lbl.configure(text="—")
             self.student_todos.reload()
+            self.notes_tab.reload()
             return
         s = self.db.get_student(self.student_id)
         name = _display_name(s)
@@ -881,6 +934,7 @@ class App(tk.Tk):
         self._load_messages()
         self._load_practice()
         self.student_todos.reload()
+        self.notes_tab.reload()
 
     def _refresh_overview(self, s=None):
         s = s or self.db.get_student(self.student_id)
@@ -955,13 +1009,10 @@ class App(tk.Tk):
             self.meeting_preview.set("")
             return
         m = self.db.get_meeting(mid)
-        runs = (richtext.load(m["ai_summary_rich"], m["ai_summary"]) or
-                [(m["ai_summary"] or ("(upcoming session)" if sessions.status(m) == sessions.UPCOMING
-                                      else "(no AI summary yet — double-click the session to "
-                                           "add one)"), ())])
-        if m["notes"]:
-            runs += [("\n\n— My notes —\n", ("font:::b",)),
-                     *(richtext.load(m["notes_rich"], m["notes"]) or [(m["notes"], ())])]
+        runs = sessions.summary_runs(m, how_to_add="double-click the session to add one")
+        notes = sessions.notes_runs(m)
+        if notes:
+            runs += [("\n\n— My notes —\n", sessions.BOLD), *notes]
         self.meeting_preview.set_runs(runs)
 
     def _add_meeting(self):
@@ -973,7 +1024,7 @@ class App(tk.Tk):
                                   "duration_min": 60,
                                   # one subject: it's that one; several: the tutor chooses
                                   "subject": choices[0] if len(choices) == 1 else ""},
-                         validate=lambda v: _validate_meeting(v, choices))
+                         validate=lambda v: validate_meeting(v, choices))
         if dlg.result:
             mid = self.db.add_meeting(self.student_id, **dlg.result)
             self._show_tab(self.sessions_tab)
@@ -981,8 +1032,9 @@ class App(tk.Tk):
             self.meetings.select(mid)
             self._after_change()
 
-    def _edit_meeting(self):
-        mid = self.meetings.selected_id()
+    def _edit_meeting(self, mid=None):
+        """Edit a session: the given one (from the Notes tab) or the one selected."""
+        mid = mid or self.meetings.selected_id()
         if mid is None:
             return
         initial = dict(self.db.get_meeting(mid))
@@ -990,7 +1042,7 @@ class App(tk.Tk):
         if not initial["subject"] and len(choices) == 1:
             initial["subject"] = choices[0]
         dlg = FormDialog(self, "Edit session", fields, initial=initial,
-                         validate=lambda v: _validate_meeting(v, choices))
+                         validate=lambda v: validate_meeting(v, choices))
         if dlg.result:
             self.db.update_meeting(mid, **dlg.result)
             self._load_meetings()
@@ -1079,8 +1131,11 @@ class App(tk.Tk):
         if mid is None:
             return
         fields, _ = self._message_fields()
+        rows = self.db.list_meetings(self.student_id)
         dlg = FormDialog(self, "Edit parent message", fields,
-                         initial=dict(self.db.get_message(mid)), validate=_validate_message)
+                         initial=dict(self.db.get_message(mid)), validate=_validate_message,
+                         # an update is written from the sessions: any of them can be read beside it
+                         side=(lambda master: SessionPanel(master, rows)) if rows else None)
         if dlg.result:
             self.db.update_message(mid, **dlg.result)
             self._load_messages()

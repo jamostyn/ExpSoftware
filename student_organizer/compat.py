@@ -19,6 +19,10 @@ IS_MAC = sys.platform == "darwin"
 MOD_KEY = "Command" if IS_MAC else "Control"
 MOD_LABEL = "Cmd" if IS_MAC else "Ctrl"
 
+# Back and Forward (navigation.py): Cmd+[ and Cmd+] on a Mac, Alt+Left and Alt+Right elsewhere.
+BACK_FORWARD_KEYS = (("<Command-bracketleft>", "<Command-bracketright>") if IS_MAC
+                     else ("<Alt-Left>", "<Alt-Right>"))
+
 # Right-click: on a Mac the secondary button is Button-2, and Control-click
 # is the one-button equivalent.
 RIGHT_CLICK_EVENTS = ("<Button-2>", "<Control-Button-1>") if IS_MAC else ("<Button-3>",)
