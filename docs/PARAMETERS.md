@@ -46,8 +46,12 @@ it has not been guessed.
 | List indent | 18 pt per level, wrapped lines 10 pt further | `rich_box.INDENT_PT`, `HANGING_PT` | Wrapped lines of a bullet line up after the bullet |
 | Clipboard read time limit (Mac) | 3 seconds | `compat.CLIPBOARD_TIMEOUT_S` | Reading runs a small macOS helper; if it hangs, paste falls back to plain text |
 
-## Test-only switches
+## Test-only settings
 
-None. Every test runs with the window hidden, so there is nothing to turn on
+| Setting | Value | Where | Why |
+|---|---|---|---|
+| Stuck-test limit | 120 seconds for each test | `tests/__init__.py` (`STUCK_AFTER_S`) | Stops a hung test and prints where. Per test, not per run: the whole run takes 40 to 105 seconds on GitHub's Windows machines, and slow ones went over 120. GitHub's own limit caps the run |
+
+No switches: every test runs with the window hidden, so there is nothing to turn on
 or off. The tests redirect the settings folder to a throwaway location in
 `tests/__init__.py`.

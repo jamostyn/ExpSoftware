@@ -4,8 +4,11 @@ What changed in each release. The newest section's lines appear in the app as "W
 update is offered, so write them for the owner, not for programmers. Each release needs a section
 here before the release script will run.
 
-## [0.2.1] - unreleased
-- The project's public home on GitHub is now called ExpSoftware. Check for updates uses the new name (the old name keeps redirecting, so copies you already have still update).
+## [0.2.2] - 2026-12-13
+- The project's public home on GitHub is now called ExpSoftware, and Check for updates looks there.
+  Nothing else about the app changed.
+
+## [0.2.1] - 2026-12-11
 - Windows: the program now passes its own tests on Windows before it is offered as an update (version 0.2.0
   was held back because that check failed). No change to how the app works.
 

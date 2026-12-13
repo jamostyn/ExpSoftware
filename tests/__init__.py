@@ -15,6 +15,7 @@ import faulthandler
 import os
 import shutil
 import tempfile
+import unittest
 from pathlib import Path
 
 # Inside the workspace (the project sits in <workspace>/projects/<name>) every temporary file of
@@ -35,12 +36,23 @@ for _var in ("HOME", "USERPROFILE", "APPDATA", "XDG_CONFIG_HOME"):
 
 FAKE_HOME = _FAKE_HOME
 
-# A window test that gets stuck would otherwise hang silently. After 2 minutes
-# (the whole suite takes seconds) print where it is stuck, and stop.
-# A crash that kills Python outright (Windows reports it as exit code 3) now prints where it was.
+# A window test that gets stuck would otherwise hang silently. After 2 minutes in one test,
+# print where it is stuck, and stop (exit code 1). The time starts again at every test: GitHub's
+# slow Windows machines can need 2 minutes for the whole suite without anything being stuck.
+# A crash that kills Python outright (Windows reports it as exit code 3) also prints where it was.
+STUCK_AFTER_S = 120
 faulthandler.enable()
-faulthandler.dump_traceback_later(120, exit=True)
+faulthandler.dump_traceback_later(STUCK_AFTER_S, exit=True)   # covers the imports
 atexit.register(faulthandler.cancel_dump_traceback_later)
+_run_test = unittest.TestCase.run
+
+
+def _run_with_fresh_time(test, result=None):
+    faulthandler.dump_traceback_later(STUCK_AFTER_S, exit=True)
+    return _run_test(test, result)
+
+
+unittest.TestCase.run = _run_with_fresh_time
 
 # A real message box or file picker would appear on the owner's screen and wait for a
 # click (it doesn't care that the main window is hidden). Make any test that would show
