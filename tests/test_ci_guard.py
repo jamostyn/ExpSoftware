@@ -48,6 +48,64 @@ class FailureReport(unittest.TestCase):
         self.assertEqual(report.annotations("FAIL: test_x (tests.test_db.Made.test_x)\n"),
                          ["::error title=Failing test::FAIL: test_x (tests.test_db.Made.test_x)"])
 
+    @staticmethod
+    def report_module():
+        spec = importlib.util.spec_from_file_location(
+            "failed_tests", PROJECT_ROOT / "tools" / "failed_tests.py")
+        report = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(report)
+        return report
+
+    FAILED_LOG = """\
+test_a (tests.test_x.A.test_a) ... FAIL
+test_b (tests.test_x.A.test_b) ... ERROR
+======================================================================
+FAIL: test_a (tests.test_x.A.test_a)
+Catches: a made-up mistake.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "D:\\a\\App\\tests\\test_x.py", line 12, in test_a
+    self.fail(report)
+AssertionError: 2 problem(s) found
+a is 50% cut off
+b overlaps c
+
+======================================================================
+ERROR: test_b (tests.test_x.A.test_b)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/runner/App/tests/test_x.py", line 20, in test_b
+    boom()
+  File "/home/runner/App/student_organizer/x.py", line 3, in boom
+    raise KeyError('k')
+KeyError: 'k'
+
+----------------------------------------------------------------------
+Ran 5 tests in 1.0s
+
+FAILED (failures=1, errors=1)
+"""
+
+    def test_each_failing_test_shows_where_and_what_its_assertion_said(self):
+        """Catches: a failed run reported as bare file lines, so what a failing window check
+        found (the whole list of problems) could not be read without signing in."""
+        first, second = self.report_module().annotations(self.FAILED_LOG)
+        self.assertIn("FAIL: test_a (tests.test_x.A.test_a)   [tests/test_x.py line 12]"
+                      "%0AAssertionError: 2 problem(s) found%0Aa is 50%25 cut off%0Ab overlaps c",
+                      first)
+        self.assertNotIn("Ran 5", first)
+        self.assertIn("[tests/test_x.py line 20]%0AKeyError: 'k'", second)
+
+    def test_more_failures_than_github_keeps_are_named_in_the_last_annotation(self):
+        """Catches: failures past GitHub's ten annotations disappearing without a trace."""
+        log = "".join(f"{'=' * 70}\nFAIL: test_{n} (tests.t.A.test_{n})\n{'-' * 70}\n"
+                      f"Traceback (most recent call last):\n  File \"tests/t.py\", line 1, in f\n"
+                      f"AssertionError: no {n}\n" for n in range(12))
+        got = self.report_module().annotations(log + "-" * 70 + "\nRan 12 tests in 1s\n")
+        self.assertEqual(len(got), 10)
+        self.assertIn("title=3 more failing tests::FAIL: test_9", got[-1])
+        self.assertIn("FAIL: test_11", got[-1])
+
 
 if __name__ == "__main__":
     unittest.main()

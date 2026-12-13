@@ -112,3 +112,17 @@ def drag_dividers_to_both_ends(win, label: str = "") -> list[str]:
                     found.append(f"{label}: a pane of {paned} is {size}, needs {need}, with "
                                  f"the divider dragged to {target}")
     return found
+
+
+LINE_CHARS = 150        # one finding, cut to this many characters
+FINDINGS_SHOWN = 20     # a failing run lists this many; the count above them is the whole number
+
+
+def report(found: list[str]) -> str:
+    """The findings as one short message: the total first, then one finding per line (cut)."""
+    lines = [f"{len(found)} problem(s) found"]
+    lines += [(f if len(f) <= LINE_CHARS else f[:LINE_CHARS - 3] + "...")
+              for f in found[:FINDINGS_SHOWN]]
+    if len(found) > FINDINGS_SHOWN:
+        lines.append(f"... and {len(found) - FINDINGS_SHOWN} more")
+    return "\n".join(lines)

@@ -5,6 +5,24 @@ update is offered, so write them for the owner, not for programmers. Each releas
 here before the release script will run.
 
 ## [Unreleased]
+- The student form now has its own **Primary parent** box (relationship, name, email, phone) and **Counselor**
+  box (name, email, phone), with an **Other contacts** list for second parents and anyone else. Students
+  whose counselor isn't there can be marked **No counselor**: the warning in the student list, the note under
+  the name and the automatic to-do all go away (anything typed in the counselor boxes is kept). Nothing
+  stops you saving a student without a parent or counselor. Your existing contacts are sorted for you when
+  the app first opens your data: the first parent with an email or phone becomes the primary parent, the
+  first counselor the counselor, everyone else goes under Other contacts, and every relationship keeps its
+  wording. A copy of your data as it was is kept in the backups folder as `before-v14.db`; copies of the app
+  older than this one will refuse to open the upgraded data and ask you to update.
+- Phone numbers have a small country code box (digits, starts at +1) and a ten-digit number box that shows
+  (555) 123-4567 as you type; both only take digits, and you can paste "+1 555-123-4567". A number with
+  1 to 9 digits is refused. Numbers already saved are not changed unless you edit them; ones that aren't
+  clearly ten digits (an extension, a note) are shown as "Saved as: ..." and kept as they are.
+- **Write update**: each contact with an email is put in **To**, in **CC** or left out (the primary parent
+  starts in To). The result shows To and CC as two separate lines, each with its own Copy button; an empty
+  CC is greyed out. The parent-message log and the saved update keep To and CC apart (older ones read as To
+  only). The *Log parent message* form has an optional CC box. The student form scrolls on a small screen
+  with Save and Cancel always in view.
 - No window can be made so small that a button or box is hidden or overlaps another (the Edit button under the
   student list used to disappear when the window was short). Each window's smallest size now follows what is in
   it, and the draggable dividers stop before a part would be squeezed out. Long names and texts wrap or scroll

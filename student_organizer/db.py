@@ -14,6 +14,7 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
+from .contact_roles import PARENT, ROLE_COUNSELOR, ROLE_PRIMARY, choose_roles
 from .times import local_offset, now_str, to_local, to_utc
 
 DB_FILENAME = "organizer.db"
@@ -23,7 +24,7 @@ UPDATES_DIR = "updates"                    # <data folder>/updates/<student>/<da
 TEMPLATES_FILENAME = "update_templates.json"  # the update emails' wordings, kept with the data
 MAX_BACKUPS = 15
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS students (
@@ -41,7 +42,8 @@ CREATE TABLE IF NOT EXISTS students (
     parent_phone  TEXT DEFAULT '',          -- legacy; replaced by contacts
     notes         TEXT DEFAULT '',          -- legacy; old notes shown, not editable
     active        INTEGER NOT NULL DEFAULT 1,
-    created_at    TEXT NOT NULL
+    created_at    TEXT NOT NULL,
+    no_counselor  INTEGER NOT NULL DEFAULT 0  -- since version 14; 1: the student has no counselor
 );
 
 -- People to get in touch with about a student (can be the student themself).
@@ -51,7 +53,8 @@ CREATE TABLE IF NOT EXISTS contacts (
     relationship  TEXT NOT NULL DEFAULT '', -- free text; contacts.py suggests some
     name          TEXT DEFAULT '',          -- may be blank when it is the student
     email         TEXT DEFAULT '',
-    phone         TEXT DEFAULT ''
+    phone         TEXT DEFAULT '',
+    role          TEXT NOT NULL DEFAULT ''  -- since version 14: '' | 'primary_parent' | 'counselor'
 );
 CREATE INDEX IF NOT EXISTS idx_contacts_student ON contacts(student_id);
 
@@ -75,12 +78,13 @@ CREATE TABLE IF NOT EXISTS messages (
     student_id    INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
     sent_at       TEXT NOT NULL,            -- 'YYYY-MM-DD HH:MM' as entered
     utc_offset    INTEGER,                  -- minutes, where it was entered
-    recipient     TEXT DEFAULT '',
+    recipient     TEXT DEFAULT '',          -- who it went to (To)
     channel       TEXT DEFAULT 'Email',
     subject       TEXT DEFAULT '',
     body          TEXT DEFAULT '',
     body_rich     TEXT DEFAULT '',          -- formatting for body (richtext.dump)
-    created_at    TEXT NOT NULL
+    created_at    TEXT NOT NULL,
+    cc            TEXT DEFAULT ''           -- since version 14: who was copied
 );
 
 -- Practice problems scaffold ------------------------------------------------
@@ -169,9 +173,10 @@ CREATE TABLE IF NOT EXISTS updates (
     created_at  TEXT NOT NULL,
     utc_offset  INTEGER,                    -- minutes, where it was written
     body        TEXT DEFAULT '',            -- the finished email text
-    recipients  TEXT DEFAULT '',            -- addresses, as copied into the email
+    recipients  TEXT DEFAULT '',            -- the To addresses, as copied into the email
     meeting_ids TEXT DEFAULT '',            -- sessions in the PDF, e.g. '4,7,9'
-    pdf_file    TEXT DEFAULT ''             -- path relative to the data folder
+    pdf_file    TEXT DEFAULT '',            -- path relative to the data folder
+    cc          TEXT DEFAULT ''             -- since version 14: the CC addresses
 );
 
 -- To-dos the tutor adds by hand (the automatic ones are worked out, not stored).
@@ -214,8 +219,10 @@ DEFAULT_TAGS = ["Before Software"]
 LISTS = {"subject": ("subjects", "student_subjects", "subject_id"),
          "tag": ("tags", "student_tags", "tag_id")}
 
-# Relationship given to contacts made from the old parent name/email/phone fields.
-PARENT = "Parent"
+# The order contacts are listed in: the primary parent, the counselor, then everyone else
+# in the order they were added.
+CONTACT_ORDER = (f"CASE role WHEN '{ROLE_PRIMARY}' THEN 0 WHEN '{ROLE_COUNSELOR}' THEN 1 "
+                 "ELSE 2 END, id")
 
 # How many questions an attempt covers, and how many were right. Older rows that
 # only have correct=1/0 count as a single question.
@@ -256,8 +263,10 @@ class Database:
         (self.data_dir / PROBLEM_FILES_DIR).mkdir(exist_ok=True)
         self.path = self.data_dir / DB_FILENAME
         if self.path.exists():
-            self._refuse_newer()
+            version = self._refuse_newer()
             self._backup()
+            if version < SCHEMA_VERSION:
+                self._keep_before_upgrade()
         self.conn = sqlite3.connect(self.path)
         self.conn.row_factory = sqlite3.Row
         self.conn.create_function("to_local", 2, to_local)
@@ -266,6 +275,7 @@ class Database:
         self.conn.execute("PRAGMA foreign_keys = ON")
         had_contacts = self._has_table("contacts")
         had_tags = self._has_table("tags")
+        stored_version = self.conn.execute("PRAGMA user_version").fetchone()[0]
         self.conn.executescript(SCHEMA)
         self._migrate()
         self._fill_names()
@@ -275,6 +285,8 @@ class Database:
                                   [(n, i) for i, n in enumerate(DEFAULT_TAGS, start=1)])
         if not had_contacts:  # data folder from before version 6 (no-op on a new one)
             self._convert_parents()
+        if stored_version < 14:
+            self._mark_contact_roles()
         self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self.conn.commit()
 
@@ -283,8 +295,9 @@ class Database:
         return self.conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
                                  (name,)).fetchone() is not None
 
-    def _refuse_newer(self) -> None:
-        """An older app would quietly drop what it doesn't know about, so don't open it."""
+    def _refuse_newer(self) -> int:
+        """An older app would quietly drop what it doesn't know about, so don't open it.
+        Returns the version the file was last used by."""
         conn = sqlite3.connect(self.path)
         try:
             version = conn.execute("PRAGMA user_version").fetchone()[0]
@@ -294,6 +307,25 @@ class Database:
             raise NewerData("This data was last used by a newer version of the app. Update the "
                             "app on this computer, then open it again.\n\n"
                             "Nothing was changed.")
+        return version
+
+    def _keep_before_upgrade(self) -> None:
+        """Before a data folder is upgraded to this version, keep one copy of it as it was:
+        backups/before-v<version>.db. Never overwritten or pruned (the rolling backups are), and
+        if it cannot be written the upgrade does not start (the error reaches the person)."""
+        backups = self.data_dir / BACKUPS_DIR
+        backups.mkdir(exist_ok=True)
+        keep = backups / f"before-v{SCHEMA_VERSION}.db"
+        if keep.exists():
+            return
+        src = sqlite3.connect(self.path)
+        dst = sqlite3.connect(keep)
+        try:
+            with dst:
+                src.backup(dst)
+        finally:
+            src.close()
+            dst.close()
 
     def _backup(self) -> None:
         """Copy the database to backups/ each time it's opened; keep the newest few."""
@@ -323,10 +355,14 @@ class Database:
                          ("preferred_name", "TEXT DEFAULT ''"),
                          ("time_zone", "TEXT DEFAULT ''"),
                          ("first_name", "TEXT DEFAULT ''"),
-                         ("last_name", "TEXT DEFAULT ''")],
+                         ("last_name", "TEXT DEFAULT ''"),
+                         ("no_counselor", "INTEGER NOT NULL DEFAULT 0")],
+            "contacts": [("role", "TEXT NOT NULL DEFAULT ''")],
+            "updates": [("cc", "TEXT DEFAULT ''")],
             "meetings": [("utc_offset", "INTEGER"), ("ai_summary_rich", "TEXT DEFAULT ''"),
                          ("notes_rich", "TEXT DEFAULT ''"), ("subject", "TEXT DEFAULT ''")],
-            "messages": [("utc_offset", "INTEGER"), ("body_rich", "TEXT DEFAULT ''")],
+            "messages": [("utc_offset", "INTEGER"), ("body_rich", "TEXT DEFAULT ''"),
+                         ("cc", "TEXT DEFAULT ''")],
             "plan_items": [("utc_offset", "INTEGER")],
             "problems": [("section", "TEXT DEFAULT ''")],
             "attempts": [("context", "TEXT DEFAULT 'Homework'"),
@@ -342,6 +378,9 @@ class Database:
                         self._convert_grades()
                     if (table, name) == ("meetings", "subject"):
                         self._fill_session_subjects()
+        # A student has at most one primary parent and one counselor. After the column exists.
+        self.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_contacts_role "
+                          "ON contacts(student_id, role) WHERE role != ''")
 
     def _fill_names(self) -> None:
         """Give every student a first and last name worked out from `name` (version 13), and
@@ -396,6 +435,20 @@ class Database:
             "COALESCE(parent_phone, '') FROM students WHERE COALESCE(parent_name, '') || "
             "COALESCE(parent_email, '') || COALESCE(parent_phone, '') != ''", (PARENT,))
 
+    def _mark_contact_roles(self) -> None:
+        """One-time upgrade (version 14): mark each student's primary parent and counselor
+        among the contacts they already have (``contact_roles.choose_roles``). Nothing is
+        changed except the new ``role`` column. A student who already has a mark is skipped,
+        so running this again changes nothing."""
+        marked = {r[0] for r in self.conn.execute(
+            "SELECT DISTINCT student_id FROM contacts WHERE role != ''")}
+        for sid, rows in self.contacts_by_student().items():
+            if sid in marked:
+                continue
+            for row, role in zip(rows, choose_roles(rows)):
+                if role:
+                    self.conn.execute("UPDATE contacts SET role = ? WHERE id = ?", (role, row["id"]))
+
     def close(self) -> None:
         self.conn.close()
 
@@ -433,7 +486,7 @@ class Database:
 
     # -- students ---------------------------------------------------------
     STUDENT_FIELDS = ("name", "first_name", "last_name", "preferred_name", "grad_date",
-                      "time_zone", "active")
+                      "time_zone", "active", "no_counselor")
 
     @staticmethod
     def _name_fields(fields: dict) -> dict:
@@ -502,21 +555,25 @@ class Database:
         }
 
     # -- contacts ---------------------------------------------------------
-    CONTACT_FIELDS = ("relationship", "name", "email", "phone")
+    CONTACT_FIELDS = ("relationship", "name", "email", "phone")   # what a person types
+    CONTACT_COLUMNS = (*CONTACT_FIELDS, "role")                   # what is stored
 
     def list_contacts(self, sid: int):
         return self.conn.execute(
-            "SELECT * FROM contacts WHERE student_id = ? ORDER BY id", (sid,)).fetchall()
+            f"SELECT * FROM contacts WHERE student_id = ? ORDER BY {CONTACT_ORDER}",
+            (sid,)).fetchall()
 
     def set_student_contacts(self, sid: int, contacts: list[dict]) -> None:
-        """Replace a student's contacts with this list, in this order."""
-        cols = self.CONTACT_FIELDS
-        self.conn.execute("DELETE FROM contacts WHERE student_id = ?", (sid,))
-        self.conn.executemany(
-            f"INSERT INTO contacts (student_id, {', '.join(cols)}) "
-            f"VALUES (?, {', '.join('?' for _ in cols)})",
-            [(sid, *(c.get(k) or "" for k in cols)) for c in contacts])
-        self.conn.commit()
+        """Replace a student's contacts with this list, in this order. Each contact's
+        ``role`` (primary parent, counselor, or none) is written with it, so the marks survive
+        this delete-and-insert; a contact without a ``role`` key has none."""
+        cols = self.CONTACT_COLUMNS
+        with self.conn:     # all or nothing: a refused row (two primary parents) loses no contact
+            self.conn.execute("DELETE FROM contacts WHERE student_id = ?", (sid,))
+            self.conn.executemany(
+                f"INSERT INTO contacts (student_id, {', '.join(cols)}) "
+                f"VALUES (?, {', '.join('?' for _ in cols)})",
+                [(sid, *(c.get(k) or "" for k in cols)) for c in contacts])
 
     # -- meetings ---------------------------------------------------------
     MEETING_FIELDS = ("meeting_at", "duration_min", "subject", "title", "ai_summary", "notes",
@@ -530,7 +587,7 @@ class Database:
     def contacts_by_student(self) -> dict:
         """{student_id: [contact rows]} for every student with contacts."""
         out: dict = {}
-        for c in self.conn.execute("SELECT * FROM contacts ORDER BY id"):
+        for c in self.conn.execute(f"SELECT * FROM contacts ORDER BY {CONTACT_ORDER}"):
             out.setdefault(c["student_id"], []).append(c)
         return out
 
@@ -589,10 +646,12 @@ class Database:
         rows = self.list_updates(sid)
         return rows[0]["created_at"] if rows else None
 
-    def add_update(self, sid: int, body: str, recipients: str, meeting_ids, pdf_file: str) -> int:
+    def add_update(self, sid: int, body: str, recipients: str, meeting_ids, pdf_file: str,
+                   cc: str = "") -> int:
+        """``recipients`` is the To addresses, ``cc`` the CC addresses (both as copied)."""
         return self._insert("updates", {
             "student_id": sid, "created_at": now_str(), "body": body,
-            "recipients": recipients, "meeting_ids": ",".join(str(i) for i in meeting_ids),
+            "recipients": recipients, "cc": cc, "meeting_ids": ",".join(str(i) for i in meeting_ids),
             "pdf_file": pdf_file})
 
     def updates_folder(self, student_name: str) -> Path:
@@ -636,7 +695,7 @@ class Database:
         temp.replace(path)
 
     # -- parent messages --------------------------------------------------
-    MESSAGE_FIELDS = ("sent_at", "recipient", "channel", "subject", "body", "body_rich")
+    MESSAGE_FIELDS = ("sent_at", "recipient", "cc", "channel", "subject", "body", "body_rich")
 
     def list_messages(self, sid: int):
         return self.conn.execute(

@@ -119,6 +119,15 @@ ALTER TABLE students ADD COLUMN first_name TEXT DEFAULT '';
 ALTER TABLE students ADD COLUMN last_name TEXT DEFAULT '';
 """
 
+# What version 14 added (frozen 2026-12-13). DO NOT edit, for the same reason.
+V14_TABLES = V13_TABLES + """
+ALTER TABLE students ADD COLUMN no_counselor INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE contacts ADD COLUMN role TEXT NOT NULL DEFAULT '';
+ALTER TABLE messages ADD COLUMN cc TEXT DEFAULT '';
+ALTER TABLE updates ADD COLUMN cc TEXT DEFAULT '';
+CREATE UNIQUE INDEX idx_contacts_role ON contacts(student_id, role) WHERE role != '';
+"""
+
 # The earliest shape the upgrade code knows about: before graduation dates,
 # sections, homework/session logging, subjects and plans existed.
 EARLIEST_TABLES = """
@@ -199,6 +208,12 @@ class Upgrades(TempFolderCase):
     def test_version_13_folder_ends_up_identical_to_a_new_one(self):
         """Catches: the same mistake for folders made since first and last names."""
         upgraded = self.open_db(self.make_old_folder(V13_TABLES))
+        self.assertEqual(shape(upgraded.conn), self.fresh_shape())
+
+    def test_version_14_folder_ends_up_identical_to_a_new_one(self):
+        """Catches: the same mistake for folders made since contact roles, CC and the
+        'No counselor' mark."""
+        upgraded = self.open_db(self.make_old_folder(V14_TABLES))
         self.assertEqual(shape(upgraded.conn), self.fresh_shape())
 
     def names(self, db):
@@ -318,11 +333,11 @@ class Upgrades(TempFolderCase):
         """Catches: changing the tables without bumping SCHEMA_VERSION."""
         conn = sqlite3.connect(":memory:")
         self.addCleanup(conn.close)
-        conn.executescript(V13_TABLES)
+        conn.executescript(V14_TABLES)
         if shape(conn) != self.fresh_shape():
-            self.assertGreater(dbm.SCHEMA_VERSION, 13)
+            self.assertGreater(dbm.SCHEMA_VERSION, 14)
         else:
-            self.assertEqual(dbm.SCHEMA_VERSION, 13)
+            self.assertEqual(dbm.SCHEMA_VERSION, 14)
 
     def test_data_from_a_newer_version_is_refused_untouched(self):
         """Catches: a computer that hasn't been updated opening newer data, where it would

@@ -47,7 +47,7 @@ A missing or unreadable file is treated as a first run.
 ## Database tables
 
 Defined in `SCHEMA` in `db.py`. `PRAGMA user_version` is set to
-`SCHEMA_VERSION` (currently 13) on every open. If the file's number is higher
+`SCHEMA_VERSION` (currently 14) on every open. If the file's number is higher
 than the app's, the app refuses to open it (`db.NewerData`) before touching anything.
 Copies of the app from before 2026-12-07 don't check.
 
@@ -56,10 +56,10 @@ relies on `PRAGMA foreign_keys = ON` being set at connect time.
 
 | Table | One row is | Notable columns |
 |---|---|---|
-| `students` | a student | `name` (the whole name; always `first_name` + " " + `last_name`, written only by `Database._name_fields`; sorting, search, titles and `updates/<name>/` use it); `first_name`, `last_name` (since version 13; the last is empty for a one-word name); `preferred_name` (optional); `grad_date` (see formats below); `time_zone` (optional, a standard name such as `America/New_York`); `active` 1/0. Legacy, kept so nothing is lost but never written: `grade`, `school`, `parent_name`, `parent_email`, `parent_phone`, `notes` (old notes still show on the Overview tab) |
-| `contacts` | someone to contact about a student | `relationship`: free text, the form offers `contacts.RELATIONSHIPS`; `contacts.SELF` ("Student themself") means the student, whose `name` may be blank; `email`, `phone` |
+| `students` | a student | `name` (the whole name; always `first_name` + " " + `last_name`, written only by `Database._name_fields`; sorting, search, titles and `updates/<name>/` use it); `first_name`, `last_name` (since version 13; the last is empty for a one-word name); `preferred_name` (optional); `grad_date` (see formats below); `time_zone` (optional, a standard name such as `America/New_York`); `active` 1/0; `no_counselor` (since version 14) 1 = the student has no counselor: only the missing-counselor signs go, nothing typed is deleted. Legacy, kept so nothing is lost but never written: `grade`, `school`, `parent_name`, `parent_email`, `parent_phone`, `notes` (old notes still show on the Overview tab) |
+| `contacts` | someone to contact about a student | `relationship`: free text, the form offers `contacts.RELATIONSHIPS`; `contacts.SELF` ("Student themself") means the student, whose `name` may be blank; `email`; `phone` (free text; new values are `+<code> (NNN) NNN-NNNN` or empty, older values stay as typed and are only replaced when the person edits the phone boxes); `role` (since version 14): empty, `primary_parent` or `counselor`, at most one of each per student (a unique index), set by which box of the student form the contact was typed in. Listed primary parent, counselor, others, then by id |
 | `meetings` | a logged session (the app calls meetings "sessions"; the code keeps the old name) | `meeting_at`, `duration_min` (may be empty), `ai_summary`, `notes`; `ai_summary_rich`, `notes_rich` (their formatting, since version 9; see below); `subject` (since version 11): the subject's name as text, so unticking a subject on the student or deleting it from the list leaves past sessions as they were; renaming a subject renames it here too (`Database.rename_name`) |
-| `messages` | a logged parent message | `sent_at`, `channel` (free text; the form offers `app.CHANNELS`), `recipient`, `subject`, `body`; `body_rich` (its formatting, since version 9) |
+| `messages` | a logged parent message | `sent_at`, `channel` (free text; the form offers `app.CHANNELS`), `recipient` (To), `cc` (since version 14; empty on older rows), `subject`, `body`; `body_rich` (its formatting, since version 9) |
 | `problem_sets` | a curriculum, usually one uploaded file | `source_file`: path relative to the data folder, forward slashes |
 | `problems` | one assignment or problem in a set | `section`, `topic`, `number` (the assignment name, e.g. "Hard 2"), `difficulty`, `prompt`, `answer` |
 | `attempts` | one completion of an assignment by a student | `context` ('Homework' or 'Session'), `num_questions`, `num_missed`; legacy `correct` 1/0; `score`, `time_spent_min`, `student_answer` are unused |
@@ -68,7 +68,7 @@ relies on `PRAGMA foreign_keys = ON` being set at connect time.
 | `tags` | a tag on the editable list (since version 8) | `name` unique ignoring capitals; `position` = list order |
 | `student_tags` | "this student has this tag" | — |
 | `todos` | a to-do the tutor added by hand (since version 12; automatic to-dos are worked out each time, never stored) | `student_id` (empty if not about one student; deleted with the student); `text`; `created_at`; `done_at` (when ticked off, empty while still to do) |
-| `updates` | an update written to a student's contacts (since version 10) | `created_at` (a time, with `utc_offset`); `body` (the finished email); `recipients` (`; `-separated); `meeting_ids` (comma-separated session ids in the PDF); `pdf_file` (relative to the data folder). The newest one decides which sessions start ticked next time |
+| `updates` | an update written to a student's contacts (since version 10) | `created_at` (a time, with `utc_offset`); `body` (the finished email); `recipients` (the To addresses, `; `-separated; the name is older than CC), `cc` (the CC addresses, since version 14; empty on older rows, which read as To only); `meeting_ids` (comma-separated session ids in the PDF); `pdf_file` (relative to the data folder). The newest one decides which sessions start ticked next time |
 | `plan_items` | an assignment queued in Up next | `kind` ('Session' or 'Homework'), `position`, `done_attempt_id` (empty = still open) |
 
 Formatted text (`*_rich` columns, `richtext.dump` / `load`): the plain text stays in its own
@@ -112,6 +112,8 @@ not shown.
 `_fill_offsets()` → seed `DEFAULT_TAGS` only if the `tags` table did
 not exist before (so upgraded folders get "Before Software" once) → if the `contacts` table did not
 exist before, the version 6 conversion → stamp `user_version`.
+
+Version 14: before an older folder is upgraded, `backups/before-v14.db` is written once (never overwritten or pruned; if it cannot be written the upgrade stops). `_mark_contact_roles()` then marks, for each student, the first parent-type contact with an email or phone as the primary parent (else the first parent-type one) and picks the counselor the same way among the rest (`contact_roles.choose_roles`; the words are only read here); everything else has no role and the relationship text is never changed. It runs only for a file whose stored version is below 14, skips a student who already has a mark, and runs in one transaction with the version stamp, so running it again changes nothing. The newer-data guard refuses to open schema 14 data in a copy of the app that only knows schema 13 (copies from before 2026-12-07 don't check).
 
 `_fill_names()` (version 13, then on every open) gives each student a first and last name worked out from `name`
 (`db.split_name`: first word, then the rest; the same rule the update email slots use). It never changes `name`. It only

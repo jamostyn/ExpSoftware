@@ -44,12 +44,14 @@ it has not been guessed.
 | Update time limit | 60 seconds per step | `updates.TIMEOUT_S` | A small download on a slow connection |
 | Changes listed in an update | 10 | `update_button.MAX_LINES` | More would not fit in a message box |
 | Update due | 14 days after the last parent message | `todos.MESSAGE_EVERY` | The owner (2026-12-10): an active student without a message sent within two weeks gets a to-do |
-| Contacts every student needs | a parent and a counselor, each with an email or phone | `contacts.REQUIRED_CONTACTS` | The owner (2026-12-10). Matched by words in the typed relationship, so variants count |
+| Contacts every student needs | a primary parent and a counselor, each with an email or phone | `contacts.REQUIRED_CONTACTS` | The owner (2026-12-10). Read from the contact's saved role; the counselor is not asked for when the student is marked *No counselor*. Only the version 14 upgrade reads the relationship words (`contact_roles.PARENT_WORDS`, `COUNSELOR_WORDS`) |
+| Phone number | country code 1 to 3 digits (starts at 1), number 10 digits, stored as `+1 (555) 123-4567` | `phone_format.DEFAULT_COUNTRY`, `COUNTRY_DIGITS`, `NUMBER_DIGITS` | The owner. A stored number is only changed when its boxes are edited |
+| Form scroll area asks for | 200 px high | `scroll_body.ASK_HEIGHT` | Small enough that any form can shrink to a laptop screen; it opens at its content's height |
 | AI summary due | 2 hours after a session ends | `sessions.SUMMARY_DELAY` | The owner: AI notes arrive about two hours after a session (2026-12-09). Sets the *Needs AI summary* flag |
 | Assumed session length | 60 minutes | `sessions.DEFAULT_LENGTH_MIN` | For a session logged with no length, to find when it ended; matches the new-session default |
-| Address separator | `; ` | `contacts.ADDRESS_SEPARATOR` | What Outlook puts between addresses, so a pasted line splits into separate recipients |
+| Address separator | `; ` | `update_recipients.ADDRESS_SEPARATOR` | What Outlook puts between addresses, so a pasted line splits into separate recipients |
 | Notes PDF page | US Letter, 3/4 inch margins, body 10.5 pt | `pdf.PAGE_W`/`PAGE_H`, `notes_pdf.MARGIN`, `BODY_PT` | Letter is the US paper size; summaries keep their own sizes |
-| Database version | 12 | `db.SCHEMA_VERSION` | Bump on every table change (see `CHANGE_PROTOCOL.md`) |
+| Database version | 14 | `db.SCHEMA_VERSION` | Bump on every table change (see `CHANGE_PROTOCOL.md`) |
 | Formatted text sizes | 6–72 pt; A+/A− steps 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 72 | `richtext.MIN_SIZE`, `MAX_SIZE`, `SIZE_STEPS` | Sizes as on Windows (10 = body); the box adds the Mac shift. Steps are the usual word-processor list |
 | Largest pasted space above/below a paragraph | 72 pt | `richtext.MAX_SPACE` | Stops a broken page from pushing text far apart |
 | List indent | 18 pt per level, wrapped lines 10 pt further | `rich_box.INDENT_PT`, `HANGING_PT` | Wrapped lines of a bullet line up after the bullet |

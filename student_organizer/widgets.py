@@ -8,6 +8,7 @@ from tkinter import messagebox, ttk
 
 from .compat import (ACCENT, MOD_KEY, MUTED, TEXT_BG, TEXT_BG_READONLY, TEXT_FG,
                      ui_font)
+from .scroll_body import ScrollBody
 from .window_fit import (MIN_TABLE_WIDTH, MIN_TEXT_COLS, MIN_TEXT_ROWS, ask_small, comfortable, fit,
                          monitor_work_area, refit)
 
@@ -183,20 +184,35 @@ def center_on(win: tk.Toplevel, parent: tk.Misc, size: tuple[int, int] | None = 
         win.deiconify()
 
 
+class FieldError(ValueError):
+    """A validate() refusal about one box: the form says why, then puts the cursor in that box
+    (and scrolls to it when the form scrolls)."""
+
+    def __init__(self, key: str, message: str):
+        super().__init__(message)
+        self.key = key
+
+
 class FormDialog(tk.Toplevel):
     """Modal form built from a field list.
 
     fields: list of dicts with keys
         key, label, kind ('entry' | 'text' | 'combo' | 'check' | 'checklist' | 'records' |
             'custom'),
-        'custom' needs make(master) -> a widget with set(value) and get() -> str
+        'custom' needs make(master) -> a widget with set(value) (value may be None) and
+            get() -> a string, or any other value (a dict) that is handed back as it is;
+            optional focus_set() for where the cursor goes. With ``section`` (a title) the
+            widget fills a titled frame across the whole width, with no label beside it.
         optional: options (combo), height (text), width, readonly_combo, paste (bool)
-    validate(values) -> values  (may raise ValueError with a user-facing message)
+    validate(values) -> values  (may raise ValueError, or FieldError for one box, with a
+        user-facing message)
+    scroll=True: the form scrolls (scroll_body.py) while Save and Cancel stay in view.
     After the dialog closes, ``self.result`` is the dict of values or None.
     """
 
     def __init__(self, parent, title: str, fields: list[dict], initial: dict | None = None,
-                 validate=None, save_label="Save", extra_save_label: str | None = None):
+                 validate=None, save_label="Save", extra_save_label: str | None = None,
+                 scroll: bool = False):
         super().__init__(parent)
         self.title(title)
         self.transient(parent)
@@ -205,10 +221,17 @@ class FormDialog(tk.Toplevel):
         self.save_and_new = False
         self._validate = validate
         self._widgets: dict[str, tuple[str, object]] = {}
+        self._focus: dict[str, tk.Misc] = {}      # where the cursor goes for a box, by key
         initial = initial or {}
 
-        body = ttk.Frame(self, padding=12)
-        body.grid(row=0, column=0, sticky="nsew")
+        if scroll:
+            scrolling = ScrollBody(self)
+            scrolling.grid(row=0, column=0, sticky="nsew")
+            body = ttk.Frame(scrolling.inner, padding=12)
+            body.pack(fill="both", expand=True)
+        else:
+            body = ttk.Frame(self, padding=12)
+            body.grid(row=0, column=0, sticky="nsew")
         self.columnconfigure(0, weight=1)
         self.rowconfigure(0, weight=1)
         body.columnconfigure(1, weight=1)
@@ -216,11 +239,21 @@ class FormDialog(tk.Toplevel):
         first = None
         for r, f in enumerate(fields):
             kind = f.get("kind", "entry")
-            label = ttk.Label(body, text=f["label"])
-            label.grid(row=r, column=0, sticky="ne" if kind == "text" else "e",
-                       padx=(0, 8), pady=4)
+            if f.get("section"):        # a titled frame across the form, no label beside it
+                label = None
+                frame = ttk.LabelFrame(body, text=f["section"], padding=(8, 2, 8, 6))
+                frame.grid(row=r, column=0, columnspan=2, sticky="we", pady=4)
+            else:
+                label = ttk.Label(body, text=f["label"])
+                label.grid(row=r, column=0, sticky="ne" if kind == "text" else "e",
+                           padx=(0, 8), pady=4)
             value = initial.get(f["key"])
-            if kind == "entry":
+            if f.get("section"):
+                w = f["make"](frame)
+                w.pack(fill="x")
+                w.set(value)
+                self._widgets[f["key"]] = ("custom", w)
+            elif kind == "entry":
                 var = tk.StringVar(value="" if value is None else str(value))
                 if f.get("hint"):
                     # Entry with a live explanation next to it (e.g. grad date -> 'Junior').
@@ -299,6 +332,8 @@ class FormDialog(tk.Toplevel):
                 w = self._build_records(body, r, f, value or [])
             else:
                 raise ValueError(kind)
+            if w is not None:
+                self._focus[f["key"]] = w if kind != "text" else w.text
             if first is None and w is not None:
                 first = w if kind != "text" else w.text
 
@@ -428,7 +463,8 @@ class FormDialog(tk.Toplevel):
                 out[key] = w.get().strip()
                 out[key + "_rich"] = w.stored()
             else:
-                out[key] = w.get().strip()
+                got = w.get()
+                out[key] = got.strip() if type(got) is str else got   # a Phone keeps its .error
         return out
 
     def _ok(self, new: bool = False) -> None:
@@ -438,6 +474,9 @@ class FormDialog(tk.Toplevel):
                 vals = self._validate(vals)
             except ValueError as exc:
                 messagebox.showerror("Please check this", str(exc), parent=self)
+                target = self._focus.get(getattr(exc, "key", None))
+                if target is not None:
+                    target.focus_set()      # also scrolls it into view when the form scrolls
                 return
         self.result = vals
         self.save_and_new = new

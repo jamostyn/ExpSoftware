@@ -7,12 +7,13 @@ is not. See docs/CHANGE_PROTOCOL.md for the list of what must change together.
 import ast
 import os
 import re
+import subprocess
 import sys
 import unittest
 from pathlib import Path
 
-from student_organizer import (__version__, app, compat, config, contacts, importers, practice,
-                               times)
+from student_organizer import (__version__, app, compat, config, contact_form, contact_roles,
+                               contacts, importers, practice, student_form, times)
 from student_organizer import db as dbm
 from tests.helpers import PROJECT_ROOT, TempFolderCase, table_columns
 
@@ -42,17 +43,25 @@ class FieldLists(TempFolderCase):
     def test_student_form_matches_what_the_database_saves(self):
         """Catches: a box added to the student form that db.py silently never saves
         (db.py ignores keys that are not in STUDENT_FIELDS)."""
-        # `name` is rebuilt from the two name boxes; `email` goes to the contacts.
-        self.assertEqual(form_keys(app.STUDENT_FIELDS) - {"email"},
-                         set(dbm.Database.STUDENT_FIELDS) - {"name"})
+        # `name` is rebuilt from the two name boxes; `email` goes to the contacts;
+        # `no_counselor` is the tick box inside the Counselor section (student_form).
+        self.assertEqual(form_keys(student_form.STUDENT_FIELDS) - {"email"},
+                         set(dbm.Database.STUDENT_FIELDS) - {"name", "no_counselor"})
+        self.assertEqual({f["key"] for f in student_form.contact_fields()},
+                         {"primary_parent", "counselor", "contacts"})
 
     def test_contact_form_matches_what_the_database_saves(self):
         """Catches: a box added to the contact form that is silently never saved."""
-        self.assertEqual(form_keys(contacts.CONTACT_FIELDS), set(dbm.Database.CONTACT_FIELDS))
+        self.assertEqual(form_keys(contact_form.CONTACT_FIELDS), set(dbm.Database.CONTACT_FIELDS))
+        # What is stored is what is typed, plus the role (set by which box it was typed in).
+        self.assertEqual(set(dbm.Database.CONTACT_COLUMNS),
+                         set(dbm.Database.CONTACT_FIELDS) | {"role"})
 
     def test_converted_parents_get_a_relationship_the_form_offers(self):
         """Catches: the upgrade labelling old parents with a word missing from the list."""
         self.assertIn(dbm.PARENT, contacts.RELATIONSHIPS)
+        self.assertIn(dbm.PARENT, contacts.PARENT_RELATIONSHIPS)
+        self.assertIn(contact_roles.COUNSELOR_RELATIONSHIP, contacts.RELATIONSHIPS)
 
     def test_meeting_form_matches_what_the_database_saves(self):
         """Catches: a box added to the meeting form that is silently never saved."""
@@ -155,6 +164,18 @@ class ProjectRules(unittest.TestCase):
                 for name in names:
                     with self.subTest(file=path.name, module=name):
                         self.assertIn(name.split(".")[0], allowed)
+
+    def test_files_listed_as_having_no_window_code_load_no_window_toolkit(self):
+        """Catches: a file that docs/ARCHITECTURE.md says has no window code importing one that
+        does (contacts once imported widgets, so the to-do list and the recipients logic loaded
+        Tkinter without anyone noticing)."""
+        code = ("import sys\n"
+                "sys.path.insert(0, sys.argv[1])\n"
+                "import student_organizer.contact_roles, student_organizer.contacts, "
+                "student_organizer.todos, student_organizer.update_recipients\n"
+                "sys.exit(1 if 'tkinter' in sys.modules else 0)")
+        done = subprocess.run([sys.executable, "-I", "-c", code, str(PROJECT_ROOT)])
+        self.assertEqual(done.returncode, 0, "one of them loads tkinter")
 
     def test_operating_system_checks_live_only_in_compat(self):
         """Catches: a Windows/Mac check written outside compat.py, where the other

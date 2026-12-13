@@ -192,14 +192,19 @@ Control-click.
   addresses, the app asks you to change only one.
 - **Preferred name** (optional): shown in brackets after the student's name, and found by the
   search box.
-- **Associated contacts**: click *Add contact…* on the student form, as many times as you need.
-  Choose the relationship (*Mother*, *Guardian*, …), type your own, or choose *Student themself*
-  for the student's own email or phone. Contacts show on the Overview tab, and the search box
-  finds students by a contact's name. Every student should have a **parent** contact and a
-  **counselor** contact, each with an email or phone; until they do, the student list shows ⚠
-  next to them and their header says what's missing. (Any relationship containing *parent*,
-  *mother*, *father*, *guardian*, *mom* or *dad* counts as a parent; *counselor* or *counsellor*
-  as a counselor, so "Stepmother" and "School counselor" work.)
+- **Contacts** on the student form: a **Primary parent** box (relationship, name, email, phone), a
+  **Counselor** box (name, email, phone, and a *No counselor* tick for students who have none), and
+  an **Other contacts** list (*Add contact…*) for second and further parents and anyone else; choose
+  the relationship or type your own, or choose *Student themself* for the student's own email or
+  phone. Ticking *No counselor* greys the counselor boxes out but keeps what was typed in them.
+  Contacts show on the Overview tab, and the search box finds students by a contact's name. Every
+  student should have a primary parent and a counselor, each with an email or phone; until they do
+  (unless *No counselor* is ticked), the student list shows ⚠ next to them, their header says
+  what's missing and the to-do list has an item. Nothing stops you saving without them.
+  Phones are a country code (digits, starts at +1) and a ten-digit number that shows
+  (555) 123-4567 as you type; you can paste "+1 555-123-4567". An older number that isn't clearly
+  ten digits (an extension, a note) is shown as *Saved as: …* and kept exactly unless you type a new
+  number. The student form scrolls when the screen is small; *Save* and *Cancel* stay in view.
 - **To-do** page (the tab beside *Students*, above the student's own tabs): everything that needs doing, for all students. Automatic to-dos appear by
   themselves for active students and go away once done: *Send an update* when no parent message
   has been logged for two weeks (double-click it to go to that student's Parent messages tab),
@@ -226,9 +231,10 @@ Control-click.
   The *Status* column says **Upcoming** for a session that
   hasn't started and **Needs AI summary** once a session ended over two hours ago with no summary.
 - **Write update** (Sessions tab, or **Selected student → Write update…**): tick the sessions to include
-  (those since your last update start ticked), tick who it goes to, and write your update in
-  your own words. *Write update* then gives you the addresses on one line and the finished email,
-  each with a *Copy* button for pasting into Outlook, and saves a PDF of the sessions' AI
+  (those since your last update start ticked), choose for each contact with an email whether they
+  are in **To**, in **CC** or not included (the primary parent starts in To), and write your update in
+  your own words. *Write update* then gives you the To addresses and the CC addresses as two
+  separate lines (an empty CC is greyed), and the finished email, each with its own *Copy* button for pasting into Outlook, and saves a PDF of the sessions' AI
   summaries (contents page first, one section per session) in `updates/<student>/` in the data
   folder, ready to attach. It is also logged under Parent messages unless you untick that.
   Pick which template to use in the window. Write templates in **All students → Email
@@ -316,7 +322,13 @@ student_organizer/
     name_lists.py           subject list and tag list editor
     datepicker.py           pop-up calendar, typed time, AM/PM
     times.py                stored times, typed times and time zones
-    contacts.py             associated contacts: form, checks and wording
+    contacts.py             associated contacts: roles, checks and wording
+    contact_form.py         the contact boxes on the student form
+    contact_roles.py        primary parent / counselor marks
+    student_form.py         the student form's boxes and what is saved
+    phone_format.py, phone_box.py   phone numbers: typing, storing, the two boxes
+    update_recipients.py    who an update goes to (To / CC)
+    scroll_body.py          the scrolling area of a long form
     widgets.py              shared UI pieces
     settings_dialog.py      the Settings window
     in_use.py               notices the data is open on another computer

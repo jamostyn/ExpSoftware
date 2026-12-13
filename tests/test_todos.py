@@ -4,29 +4,38 @@ import unittest
 from datetime import datetime
 
 from student_organizer import todos
+from student_organizer.contact_roles import ROLE_COUNSELOR, ROLE_PRIMARY
 from student_organizer.contacts import missing_contacts
 from tests.helpers import TempFolderCase
 
 NOW = datetime(2026, 12, 10, 12, 0)
-PARENT = {"relationship": "Mother", "name": "Pat", "email": "pat@example.com", "phone": ""}
-COUNSELOR = {"relationship": "School counselor", "name": "Sam", "email": "", "phone": "555-0100"}
+PARENT = {"relationship": "Mother", "name": "Pat", "email": "pat@example.com", "phone": "",
+          "role": ROLE_PRIMARY}
+COUNSELOR = {"relationship": "School counselor", "name": "Sam", "email": "", "phone": "555-0100",
+             "role": ROLE_COUNSELOR}
 
 
 class MissingContacts(unittest.TestCase):
-    def test_needs_a_reachable_parent_and_counselor(self):
+    def test_needs_a_reachable_primary_parent_and_counselor(self):
         """Catches: a student flagged although both are there; a contact with no email or
-        phone counting; or relationships typed differently ('Stepfather', 'Counsellor',
-        capitals) not being recognised."""
-        self.assertEqual(missing_contacts([PARENT, COUNSELOR]), [])
-        self.assertEqual(missing_contacts([]), ["a parent contact", "a counselor contact"])
-        self.assertEqual(missing_contacts([PARENT]), ["a counselor contact"])
-        self.assertEqual(missing_contacts([COUNSELOR]), ["a parent contact"])
+        phone counting; a second parent or a contact typed under Other contacts counting as the
+        primary parent; or the relationship wording (it is free text) mattering."""
+        self.assertEqual(missing_contacts([PARENT, COUNSELOR], False), [])
+        self.assertEqual(missing_contacts([], False), ["a parent contact", "a counselor contact"])
+        self.assertEqual(missing_contacts([PARENT], False), ["a counselor contact"])
+        self.assertEqual(missing_contacts([COUNSELOR], False), ["a parent contact"])
         unreachable = dict(PARENT, email="", phone=" ")
-        self.assertEqual(missing_contacts([unreachable, COUNSELOR]), ["a parent contact"])
-        other = [dict(PARENT, relationship="STEPFATHER"), dict(COUNSELOR, relationship="Counsellor")]
-        self.assertEqual(missing_contacts(other), [])
-        self.assertEqual(missing_contacts([dict(PARENT, relationship="Tutor")]),
-                         ["a parent contact", "a counselor contact"])
+        self.assertEqual(missing_contacts([unreachable, COUNSELOR], False), ["a parent contact"])
+        other = [dict(PARENT, relationship="STEPFATHER"), dict(COUNSELOR, relationship="Tutor")]
+        self.assertEqual(missing_contacts(other, False), [])
+        self.assertEqual(missing_contacts([dict(PARENT, role=""), COUNSELOR], False),
+                         ["a parent contact"])
+
+    def test_no_counselor_clears_only_the_counselor_check(self):
+        """Catches: the 'No counselor' mark also hiding a missing parent, or being ignored."""
+        self.assertEqual(missing_contacts([PARENT], True), [])
+        self.assertEqual(missing_contacts([], True), ["a parent contact"])
+        self.assertEqual(missing_contacts([PARENT, COUNSELOR], True), [])
 
 
 class Automatic(TempFolderCase):
@@ -60,6 +69,9 @@ class Automatic(TempFolderCase):
         self.assertEqual([(t.text, t.go, t.item_id) for t in got],
                          [("Add a counselor contact", todos.GO_STUDENT, None),
                           ("Add the AI summary for the Dec 8 session", todos.GO_SESSION, mid)])
+        self.db.update_student(self.sid, no_counselor=1)      # ticked: the counselor to-do goes
+        self.assertEqual([t.text for t in todos.automatic(self.db, NOW)],
+                         ["Add the AI summary for the Dec 8 session"])
 
     def test_inactive_students_get_no_automatic_to_dos(self):
         """Catches: to-dos nagging about students the tutor no longer works with."""

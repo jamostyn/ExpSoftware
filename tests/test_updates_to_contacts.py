@@ -12,7 +12,8 @@ from datetime import datetime
 from pathlib import Path
 
 from student_organizer import email_templates, email_update, notes_pdf, pdf, richtext, sessions
-from student_organizer.contacts import email_line
+from student_organizer import update_recipients as ur
+from student_organizer.contact_roles import ROLE_COUNSELOR, ROLE_PRIMARY
 from tests.helpers import TempFolderCase, needs_real_mac_apps
 
 NOW = datetime(2026, 12, 9, 20, 0)
@@ -105,12 +106,37 @@ class EmailText(unittest.TestCase):
             used = {m.lower() for m in re.findall(r"\[([^\]]+)\]", t["text"])}
             self.assertLessEqual(used, known, t["name"])
 
-    def test_addresses_are_one_line_for_outlook(self):
-        """Catches: an address listed twice, blank addresses leaving stray separators, or
-        a separator Outlook doesn't split on."""
-        contacts = [{"email": "pat@example.com"}, {"email": ""}, {"email": " Lee@Example.com "},
-                    {"email": "PAT@example.com"}]
-        self.assertEqual(email_line(contacts), "pat@example.com; Lee@Example.com")
+    PAT = {"name": "Pat", "email": "pat@example.com", "role": ROLE_PRIMARY}
+    SAM = {"name": "Sam", "email": "Sam@Example.com", "role": ROLE_COUNSELOR}
+    LEE = {"name": "Lee", "email": " lee@example.com ", "role": ""}
+    NONE = {"name": "Kim", "email": "", "role": ""}
+
+    def test_to_and_cc_are_two_lines_for_outlook(self):
+        """Catches: To and CC mixed into one line, blank addresses leaving stray separators, a
+        contact without an email being listed, or a separator Outlook doesn't split on."""
+        got = ur.resolve([self.PAT, self.SAM, self.LEE, self.NONE],
+                         [ur.TO, ur.CC, ur.CC, ur.TO])
+        self.assertEqual(got.to_line, "pat@example.com")
+        self.assertEqual(got.cc_line, "Sam@Example.com; lee@example.com")
+        self.assertEqual(got.notes, [])
+
+    def test_an_address_is_listed_once_and_to_wins_over_cc(self):
+        """Catches: one address in both To and CC (two contacts sharing an address, in
+        different capitals), the same address twice in one line, or CC losing someone silently."""
+        twin = dict(self.LEE, name="Lee's work", email="PAT@example.com")
+        got = ur.resolve([self.PAT, twin, self.LEE, dict(self.LEE, name="Lee again")],
+                         [ur.TO, ur.CC, ur.CC, ur.CC], lambda c: c["name"])
+        self.assertEqual((got.to_line, got.cc_line), ("pat@example.com", "lee@example.com"))
+        self.assertEqual(got.notes, ["Lee's work is already in To, so is left out of CC."])
+        both_to = ur.resolve([self.PAT, twin], [ur.TO, ur.TO])
+        self.assertEqual(both_to.to_line, "pat@example.com")
+
+    def test_only_the_primary_parent_starts_in_to(self):
+        """Catches: the counselor or other contacts being ticked by default, or a primary
+        parent with no email being put in To."""
+        self.assertEqual(ur.default_choices([self.SAM, self.PAT, self.LEE]),
+                         [ur.NOT_INCLUDED, ur.TO, ur.NOT_INCLUDED])
+        self.assertEqual(ur.default_choices([dict(self.PAT, email="")]), [ur.NOT_INCLUDED])
 
     def test_a_second_update_on_the_same_day_gets_its_own_pdf(self):
         """Catches: a later update overwriting the earlier PDF of the same day."""

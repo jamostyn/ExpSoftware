@@ -12,9 +12,14 @@ Everything lives in `student_organizer/`. Arrows mean "imports".
 ```
 app.py ──► practice.py ──► importers.py, db.py, times.py, datepicker.py, widgets.py, compat.py
   ├──► name_lists.py ──► db.py, widgets.py, compat.py
-  ├──► contacts.py ──► db.py, widgets.py
+  ├──► student_form.py ──► contact_form.py, contacts.py, db.py, school.py, widgets.py
+  ├──► contact_form.py ──► contacts.py, phone_box.py, widgets.py
+  ├──► contacts.py ──► contact_roles.py, phone_format.py, db.py   (no window code)
+  ├──► phone_box.py ──► phone_format.py, window_fit.py, compat.py
+  ├──► update_recipients.py ──► contact_roles.py   (no window code)
+  ├──► scroll_body.py ──► compat.py
   ├──► datepicker.py ──► times.py, widgets.py, compat.py
-  ├──► widgets.py ──► compat.py, window_fit.py
+  ├──► widgets.py ──► compat.py, window_fit.py, scroll_body.py
   ├──► window_fit.py ──► compat.py
   ├──► school.py
   ├──► config.py ──► compat.py
@@ -25,7 +30,7 @@ app.py ──► practice.py ──► importers.py, db.py, times.py, datepicker
   ├──► selftest.py ──► compat.py, db.py (headless check, for --self-test)
   ├──► settings_dialog.py ──► widgets.py, compat.py
   ├──► in_use.py ──► times.py
-  └──► db.py ──► times.py, school.py   (school only inside the one-time grade upgrade)
+  └──► db.py ──► times.py, contact_roles.py, school.py   (school only inside the one-time grade upgrade)
 ```
 
 | File | Owns (one job) | May depend on | Opens windows? |
@@ -47,7 +52,8 @@ app.py ──► practice.py ──► importers.py, db.py, times.py, datepicker
 | `email_templates.py` | Update email templates: their slots, filling them in, and the templates window | `times`, `widgets` | yes |
 | `todos.py` | The to-do list's contents: automatic to-dos worked out from the data (update due, missing contacts, overdue summaries) and the hand-added ones | `contacts`, `sessions`, `times` | no |
 | `todo_tab.py` | The To-do page (beside Students, above the student's own tabs): the list, opening a to-do, adding/editing/ticking off your own | `todos`, `widgets` | yes |
-| `email_update.py` | The Write update window: choosing sessions and contacts, writing the email and PDF | `compat`, `contacts`, `email_templates`, `notes_pdf`, `sessions`, `widgets` | yes |
+| `email_update.py` | The Write update window: choosing sessions, and for each contact To / CC / Not included; writing the email and PDF; the To and CC lines with their own Copy buttons | `compat`, `contacts`, `email_templates`, `notes_pdf`, `scroll_body`, `sessions`, `update_recipients`, `widgets` | yes |
+| `update_recipients.py` | Who an update goes to: the default (primary parent in To), one address once, To wins over CC, the two address lines | `contact_roles` | no |
 | `importers.py` | Turning an uploaded file into a list of problems | standard library only | no |
 | `db.py` | All storage: tables, upgrades, backups, every query. Converts times to the computer's current zone as they are read | `times`, `school` (upgrade only) | no |
 | `richtext.py` | Formatted text as data: reading pasted HTML, the formatting tags, saving and loading them | standard library only | no |
@@ -56,7 +62,13 @@ app.py ──► practice.py ──► importers.py, db.py, times.py, datepicker
 | `rich_box.py` | The formatted text box (`RichText`) and its button row | `compat`, `richtext`, `widgets` | yes |
 | `name_lists.py` | The "Subject list" and "Tag list" windows (one class, `kind` = subject or tag) | `compat`, `db`, `widgets` | yes |
 | `datepicker.py` | Pop-up calendar, and the date-and-time box that uses it (`DateTimeField`) | `compat`, `times`, `widgets` | yes |
-| `contacts.py` | A student's associated contacts: the form, its checks, the relationship list and the wording | `db`, `widgets` | yes |
+| `contact_roles.py` | Which contacts are the primary parent and the counselor: the role names, the relationship words used only by the version 14 upgrade, picking them | standard library only | no |
+| `contacts.py` | A student's contacts: checks, wording, missing-contact check, splitting into primary parent / counselor / others and joining back, the student's own email | `contact_roles`, `phone_format`, `db` | no |
+| `contact_form.py` | The contact boxes on the student form (`ContactBox`: Primary parent and Counselor sections; the Other contacts list and its small form) | `contacts`, `phone_box`, `widgets` | yes |
+| `student_form.py` | The student form's boxes, its starting values and what is saved from it (sections joined into one list of contacts with roles) | `contact_form`, `contacts`, `db`, `school`, `times`, `widgets` | yes |
+| `phone_format.py` | Phone numbers: typing and cursor rules, pasting, reading and writing the stored text | standard library only | no |
+| `phone_box.py` | The country code and number boxes | `phone_format`, `window_fit`, `compat` | yes |
+| `scroll_body.py` | The one scrolling area for a form taller than the screen (asks for little, wheel, focus scrolls into view) | `compat` | yes |
 | `practice.py` | Problem Library window, Log completion window, and the score / result wording (`score_of`, `result_text`, `assignment_label`) | `compat`, `datepicker`, `db`, `importers`, `times`, `widgets` | yes |
 | `app.py` | The main window; connects everything | all of the above | yes |
 
@@ -101,8 +113,8 @@ Build files: `build_mac.sh`, `build_exe.ps1`, `install_shortcuts.ps1`,
    error**, which is why the form lists and the db lists must match.
 4. `app._after_change` redraws the overview and student list.
 
-The student form has three boxes stored in their own tables: subjects, tags and
-contacts. `app._save_student_lists` saves them. Subjects and tags work the same way;
+The student form has boxes stored in their own tables: subjects, tags and
+contacts (the Primary parent and Counselor sections and the Other contacts list, joined by `student_form.validate_student` into one list, each with its role). `app._save_student_lists` saves them. The form scrolls (`FormDialog(scroll=True)`) because it is taller than a small screen. Subjects and tags work the same way;
 `db.LISTS` says where each is stored, and the `*_name(kind, …)` methods in `db.py` serve both. Contacts added on the form are
 only held in the form until the student is saved.
 

@@ -12,16 +12,16 @@ from . import __version__, config, in_use, richtext, sessions, times, todos, upd
 from .compat import (ACCENT, FILE_MANAGER, IS_MAC, IS_WIN, MOD_KEY, MOD_LABEL, MUTED,
                      RIGHT_CLICK_EVENTS, TEXT_FG, enable_dpi_awareness, open_path,
                      refresh_timezone, resource_path, set_window_icon, ui_font)
-from .contacts import (as_dicts, contacts_field, describe_contact, describe_missing,
-                       merge_own_email, missing_contacts, own_email, recipients)
+from .contacts import describe_contact, describe_missing, missing_contacts, recipients
 from .email_templates import TemplatesDialog
 from .todo_tab import TodoTab
 from .email_update import UpdateWindow
 from .datepicker import DateTimeField
-from .db import Database, NewerData, first_last
+from .db import Database, NewerData
 from .practice import CompletionDialog, ProblemLibrary, assignment_label, result_text, score_of
 from .settings_dialog import SettingsDialog
-from .school import describe, format_grad, parse_grad_date, year_label
+from .school import format_grad, year_label
+from .student_form import STUDENT_FIELDS, contact_fields, form_values, validate_student
 from .name_lists import NameListDialog
 from .times import DATETIME_FMT, normalize_datetime, now_str
 from .update_button import CHECK, UpdateButton
@@ -36,17 +36,6 @@ APP_TITLE = config.DISPLAY_NAME
 # showing the student's time. A minute, because that clock shows minutes.
 CLOCK_MS = 60_000
 ALL_TAGS = "All tags"  # the tag filter's 'no filter' choice
-
-STUDENT_FIELDS = [
-    {"key": "first_name", "label": "First name"},
-    {"key": "last_name", "label": "Last name"},
-    {"key": "preferred_name", "label": "Preferred name (optional)"},
-    {"key": "email", "label": "Student's own email (optional)", "width": 40},
-    {"key": "grad_date", "label": "Graduation date", "width": 18, "hint": describe},
-    {"key": "time_zone", "label": "Time zone (optional)", "kind": "combo", "readonly_combo": True,
-     "options": ["", *times.ZONES]},
-    {"key": "active", "label": "Active student", "kind": "check", "default": True},
-]
 
 MEETING_FIELDS = [
     {"key": "meeting_at", "label": "Date / time", "kind": "custom", "make": DateTimeField},
@@ -66,21 +55,6 @@ def _display_name(student) -> str:
     """'Robert Smith (Bobby)', or just the name when there's no preferred one."""
     preferred = student["preferred_name"]
     return f"{student['name']} ({preferred})" if preferred else student["name"]
-
-
-def _validate_student(v: dict, initial_email: str = "") -> dict:
-    if not v["first_name"]:
-        raise ValueError("Enter the student's first name.")
-    email = v.pop("email", "")
-    if email and (email.count("@") != 1 or " " in email or email.startswith("@")
-                  or email.endswith("@")):
-        raise ValueError("The student's email doesn't look right. It needs one @ and no spaces.")
-    v["contacts"] = merge_own_email(initial_email, email, v["contacts"])
-    v["active"] = 1 if v["active"] else 0
-    # The form shows 'US Eastern'; 'America/New_York' is stored.
-    v["time_zone"] = times.ZONES.get(v["time_zone"], v["time_zone"])
-    v["grad_date"] = parse_grad_date(v.get("grad_date", ""))
-    return v
 
 
 def subject_choices(current_subjects: list[str], session_subject: str = "") -> list[str]:
@@ -720,7 +694,8 @@ class App(tk.Tk):
                                        year_label(r["grad_date"], short=True),
                                        (last.get(r["id"]) or "")[:10],
                                        # ⚠: missing a parent or counselor contact
-                                       "⚠" if missing_contacts(contacts.get(r["id"], [])) else ""))
+                                       "⚠" if missing_contacts(contacts.get(r["id"], []),
+                                                                r["no_counselor"]) else ""))
                             for r in rows])
         if self.student_id is not None and self.students.tree.exists(str(self.student_id)):
             self.students.select(self.student_id)
@@ -748,7 +723,7 @@ class App(tk.Tk):
         if not self.db:
             return
         dlg = FormDialog(self, "New student", self._student_fields(),
-                         initial={"active": True}, validate=_validate_student)
+                         initial={"active": True}, validate=validate_student, scroll=True)
         if dlg.result:
             self.student_id = self.db.add_student(**dlg.result)
             self._save_student_lists(dlg.result)
@@ -761,15 +736,9 @@ class App(tk.Tk):
         if not self._require_student():
             return
         row = self.db.get_student(self.student_id)
-        initial = dict(row)
-        initial["subjects"] = self.db.get_student_subjects(self.student_id)
-        initial["tags"] = self.db.get_student_tags(self.student_id)
-        initial["time_zone"] = times.zone_label(row["time_zone"])
-        initial["contacts"] = as_dicts(self.db.list_contacts(self.student_id))
-        initial["first_name"], initial["last_name"] = first_last(row)
-        initial["email"] = own_email(initial["contacts"])
+        initial = form_values(row, self.db)
         dlg = FormDialog(self, f"Edit {row['name']}", self._student_fields(), initial=initial,
-                         validate=lambda v: _validate_student(v, initial["email"]))
+                         validate=lambda v: validate_student(v, initial["email"]), scroll=True)
         if dlg.result:
             self.db.update_student(self.student_id, **dlg.result)
             self._save_student_lists(dlg.result)
@@ -791,7 +760,7 @@ class App(tk.Tk):
                  for kind, key, label in (("subject", "subjects", "Subjects"),
                                           ("tag", "tags", "Tags"))]
         *fields, active = STUDENT_FIELDS  # 'Active student' stays last
-        return [*fields, *lists, contacts_field(), active]
+        return [*fields, *lists, *contact_fields(), active]
 
     def _manage_list(self, parent, kind):
         dlg = NameListDialog(parent, self.db, kind)
@@ -840,7 +809,7 @@ class App(tk.Tk):
                 ", ".join(self.db.get_student_subjects(self.student_id)),
                 ", ".join(self.db.get_student_tags(self.student_id)),
                 "" if s["active"] else "inactive"]
-        missing = missing_contacts(self.db.list_contacts(self.student_id))
+        missing = missing_contacts(self.db.list_contacts(self.student_id), s["no_counselor"])
         if missing:
             bits.append(f"⚠ Missing {describe_missing(missing)}")
         self.subheader.configure(text="  ·  ".join(b for b in bits if b))
@@ -998,6 +967,7 @@ class App(tk.Tk):
             {"key": "sent_at", "label": "Sent", "kind": "custom", "make": DateTimeField},
             {"key": "channel", "label": "Sent via", "kind": "combo", "options": CHANNELS},
             {"key": "recipient", "label": "To", "kind": "combo", "options": people},
+            {"key": "cc", "label": "CC (optional)", "kind": "combo", "options": people},
             {"key": "subject", "label": "Subject"},
             {"key": "body", "label": "Message", "kind": "text", "height": 14, "paste": True,
              "rich": True,
@@ -1019,7 +989,8 @@ class App(tk.Tk):
             self.message_preview.set("")
             return
         m = self.db.get_message(mid)
-        header = f"To: {m['recipient']}   ·   Via: {m['channel']}   ·   Sent: {m['sent_at']}"
+        header = f"To: {m['recipient']}" + (f"   ·   CC: {m['cc']}" if m["cc"] else "")
+        header += f"   ·   Via: {m['channel']}   ·   Sent: {m['sent_at']}"
         if m["subject"]:
             header += f"\nSubject: {m['subject']}"
         self.message_preview.set_stored(m["body"], m["body_rich"], [(f"{header}\n\n", ())])
