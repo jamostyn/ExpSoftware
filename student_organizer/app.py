@@ -13,12 +13,12 @@ from .compat import (ACCENT, FILE_MANAGER, IS_MAC, IS_WIN, MOD_KEY, MOD_LABEL, M
                      RIGHT_CLICK_EVENTS, TEXT_FG, enable_dpi_awareness, open_path,
                      refresh_timezone, resource_path, set_window_icon, ui_font)
 from .contacts import (as_dicts, contacts_field, describe_contact, describe_missing,
-                       missing_contacts, recipients)
+                       merge_own_email, missing_contacts, own_email, recipients)
 from .email_templates import TemplatesDialog
 from .todo_tab import TodoTab
 from .email_update import UpdateWindow
 from .datepicker import DateTimeField
-from .db import Database, NewerData
+from .db import Database, NewerData, first_last
 from .practice import CompletionDialog, ProblemLibrary, assignment_label, result_text, score_of
 from .settings_dialog import SettingsDialog
 from .school import describe, format_grad, parse_grad_date, year_label
@@ -36,8 +36,10 @@ CLOCK_MS = 60_000
 ALL_TAGS = "All tags"  # the tag filter's 'no filter' choice
 
 STUDENT_FIELDS = [
-    {"key": "name", "label": "Student name"},
+    {"key": "first_name", "label": "First name"},
+    {"key": "last_name", "label": "Last name"},
     {"key": "preferred_name", "label": "Preferred name (optional)"},
+    {"key": "email", "label": "Student's own email (optional)", "width": 40},
     {"key": "grad_date", "label": "Graduation date", "width": 18, "hint": describe},
     {"key": "time_zone", "label": "Time zone (optional)", "kind": "combo", "readonly_combo": True,
      "options": ["", *times.ZONES]},
@@ -64,9 +66,14 @@ def _display_name(student) -> str:
     return f"{student['name']} ({preferred})" if preferred else student["name"]
 
 
-def _validate_student(v: dict) -> dict:
-    if not v["name"]:
-        raise ValueError("Enter the student's name.")
+def _validate_student(v: dict, initial_email: str = "") -> dict:
+    if not v["first_name"]:
+        raise ValueError("Enter the student's first name.")
+    email = v.pop("email", "")
+    if email and (email.count("@") != 1 or " " in email or email.startswith("@")
+                  or email.endswith("@")):
+        raise ValueError("The student's email doesn't look right. It needs one @ and no spaces.")
+    v["contacts"] = merge_own_email(initial_email, email, v["contacts"])
     v["active"] = 1 if v["active"] else 0
     # The form shows 'US Eastern'; 'America/New_York' is stored.
     v["time_zone"] = times.ZONES.get(v["time_zone"], v["time_zone"])
@@ -717,8 +724,10 @@ class App(tk.Tk):
         initial["tags"] = self.db.get_student_tags(self.student_id)
         initial["time_zone"] = times.zone_label(row["time_zone"])
         initial["contacts"] = as_dicts(self.db.list_contacts(self.student_id))
+        initial["first_name"], initial["last_name"] = first_last(row)
+        initial["email"] = own_email(initial["contacts"])
         dlg = FormDialog(self, f"Edit {row['name']}", self._student_fields(), initial=initial,
-                         validate=_validate_student)
+                         validate=lambda v: _validate_student(v, initial["email"]))
         if dlg.result:
             self.db.update_student(self.student_id, **dlg.result)
             self._save_student_lists(dlg.result)

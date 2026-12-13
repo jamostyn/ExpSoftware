@@ -113,6 +113,12 @@ CREATE TABLE todos (
 );
 """
 
+# What version 13 added (frozen 2026-12-13). DO NOT edit, for the same reason.
+V13_TABLES = V12_TABLES + """
+ALTER TABLE students ADD COLUMN first_name TEXT DEFAULT '';
+ALTER TABLE students ADD COLUMN last_name TEXT DEFAULT '';
+"""
+
 # The earliest shape the upgrade code knows about: before graduation dates,
 # sections, homework/session logging, subjects and plans existed.
 EARLIEST_TABLES = """
@@ -190,6 +196,62 @@ class Upgrades(TempFolderCase):
         upgraded = self.open_db(self.make_old_folder(V12_TABLES))
         self.assertEqual(shape(upgraded.conn), self.fresh_shape())
 
+    def test_version_13_folder_ends_up_identical_to_a_new_one(self):
+        """Catches: the same mistake for folders made since first and last names."""
+        upgraded = self.open_db(self.make_old_folder(V13_TABLES))
+        self.assertEqual(shape(upgraded.conn), self.fresh_shape())
+
+    def names(self, db):
+        return [tuple(r) for r in db.conn.execute(
+            "SELECT name, first_name, last_name FROM students ORDER BY id")]
+
+    def test_upgrade_splits_every_name_without_changing_it_and_only_once(self):
+        """Catches: a name lost or altered by the upgrade (one word, several-word surname,
+        extra spaces), first + last not rebuilding the old name, or a second open
+        changing anything."""
+        old = ["Ana Example", "Madonna", "Mary Ann  Van Dyke", "  Spaced   Out  ", ""]
+        folder = self.make_old_folder(V12_TABLES, "".join(
+            f"INSERT INTO students (name, created_at) VALUES ('{n}', 'x');" for n in old))
+        db = self.open_db(folder)
+        got = self.names(db)
+        self.assertEqual([r[0] for r in got], old)                     # `name` untouched
+        self.assertEqual(got[:4], [("Ana Example", "Ana", "Example"), ("Madonna", "Madonna", ""),
+                                   ("Mary Ann  Van Dyke", "Mary", "Ann Van Dyke"),
+                                   ("  Spaced   Out  ", "Spaced", "Out")])
+        for name, first, last in got:                                  # nothing lost
+            self.assertEqual(" ".join(f"{first} {last}".split()), " ".join(name.split()))
+        db.close()
+        self.assertEqual(self.names(self.open_db(folder)), got)        # twice: the same
+
+    def test_a_split_corrected_by_hand_survives_reopening(self):
+        """Catches: a name stored with double spaces looking mismatched on every open, so
+        a split the tutor corrected is overwritten by the automatic one."""
+        folder = self.make_old_folder(V12_TABLES, """
+            INSERT INTO students (name, created_at) VALUES ('Mary  Ann Smith', 'x');""")
+        db = self.open_db(folder)
+        self.assertEqual(self.names(db), [("Mary  Ann Smith", "Mary", "Ann Smith")])
+        db.update_student(1, first_name="Mary Ann", last_name="Smith")   # the tutor's fix
+        self.assertEqual(self.names(db), [("Mary Ann Smith", "Mary Ann", "Smith")])
+        db.close()
+        self.assertEqual(self.names(self.open_db(folder)),
+                         [("Mary Ann Smith", "Mary Ann", "Smith")])
+        # Spaced-out name whose split was corrected by hand (name itself left as stored).
+        db = self.open_db(folder)
+        db.conn.execute("UPDATE students SET name = 'Mary  Ann  Smith'")
+        db.conn.commit()
+        db.close()
+        self.assertEqual(self.names(self.open_db(folder))[0][1:], ("Mary Ann", "Smith"))
+
+    def test_a_name_changed_by_an_older_copy_of_the_app_is_split_again(self):
+        """Catches: first and last names going stale after an older app version edits `name`."""
+        folder = self.tmp / "data"
+        db = self.open_db(folder)
+        db.add_student(first_name="Ana", last_name="Example")
+        db.conn.execute("UPDATE students SET name = 'Beth Other'")
+        db.conn.commit()
+        db.close()
+        self.assertEqual(self.names(self.open_db(folder)), [("Beth Other", "Beth", "Other")])
+
     def test_upgrade_gives_one_subject_students_sessions_that_subject_once(self):
         """Catches: old sessions of a one-subject student left without it; a student
         with several subjects (or none) getting a guessed one; or the fill-in running
@@ -256,11 +318,11 @@ class Upgrades(TempFolderCase):
         """Catches: changing the tables without bumping SCHEMA_VERSION."""
         conn = sqlite3.connect(":memory:")
         self.addCleanup(conn.close)
-        conn.executescript(V12_TABLES)
+        conn.executescript(V13_TABLES)
         if shape(conn) != self.fresh_shape():
-            self.assertGreater(dbm.SCHEMA_VERSION, 12)
+            self.assertGreater(dbm.SCHEMA_VERSION, 13)
         else:
-            self.assertEqual(dbm.SCHEMA_VERSION, 12)
+            self.assertEqual(dbm.SCHEMA_VERSION, 13)
 
     def test_data_from_a_newer_version_is_refused_untouched(self):
         """Catches: a computer that hasn't been updated opening newer data, where it would

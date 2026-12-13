@@ -443,3 +443,20 @@ class Subjects(TempFolderCase):
         self.assertEqual(self.db.subject_names()[:2], [names[1], names[0]])
         self.db.move_subject(second, -1)   # already first: nothing happens
         self.assertEqual(self.db.subject_names()[:2], [names[1], names[0]])
+
+
+class StudentNames(TempFolderCase):
+    def test_the_whole_name_is_always_first_plus_last(self):
+        """Catches: `name` (used by sorting, search, update folders) drifting from the first
+        and last names, on add or on update, or a one-word name getting a trailing space."""
+        db = self.open_db()
+        a = db.add_student(first_name=" Ana ", last_name="Van   Dyke")
+        b = db.add_student(first_name="Madonna", last_name="")
+        c = db.add_student(name="Old Style Name")        # callers that only know the whole name
+        db.update_student(b, first_name="Mado", last_name="Nna")
+        got = [tuple(db.get_student(i)[k] for k in ("name", "first_name", "last_name"))
+               for i in (a, b, c)]
+        self.assertEqual(got, [("Ana Van Dyke", "Ana", "Van Dyke"), ("Mado Nna", "Mado", "Nna"),
+                               ("Old Style Name", "Old", "Style Name")])
+        for name, first, last in got:
+            self.assertEqual(name, f"{first} {last}".strip())

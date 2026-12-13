@@ -46,3 +46,52 @@ class Wording(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OwnEmail(unittest.TestCase):
+    ME = contact(relationship=SELF, email="ana@example.com")
+    PAT = contact(relationship="Mother", name="Pat", email="pat@example.com")
+
+    def test_the_box_shows_the_first_own_contact_with_an_email(self):
+        """Catches: the Email box showing a parent's email, a phone-only contact hiding the
+        real one, or a blank box when only a phone is saved."""
+        self.assertEqual(contacts.own_email([self.PAT, self.ME]), "ana@example.com")
+        self.assertEqual(contacts.own_email([contact(relationship=SELF, phone="555"), self.ME]),
+                         "ana@example.com")
+        self.assertEqual(contacts.own_email([contact(relationship=SELF, phone="555")]), "")
+        self.assertEqual(contacts.own_email([self.PAT]), "")
+
+    def test_only_the_changed_one_wins(self):
+        """Catches: the box silently overwriting a contact edit made in the list (or the
+        list overwriting the box), and a new email creating a duplicate contact."""
+        start = "ana@example.com"
+        # Box changed only: written to the existing contact, the other untouched.
+        out = contacts.merge_own_email(start, "new@example.com", [self.PAT, dict(self.ME)])
+        self.assertEqual([c["email"] for c in out], ["pat@example.com", "new@example.com"])
+        # List changed only: kept.
+        listed = [dict(self.ME, email="edited@example.com")]
+        self.assertEqual(contacts.merge_own_email(start, start, listed), listed)
+        # Both changed to different emails: refused; to the same email: fine.
+        with self.assertRaises(ValueError):
+            contacts.merge_own_email(start, "box@example.com", listed)
+        self.assertEqual(contacts.merge_own_email(start, "edited@example.com", listed), listed)
+
+    def test_new_cleared_and_phone_only(self):
+        """Catches: no contact made for a new email, a phone lost when the email is cleared,
+        or an empty contact left behind."""
+        out = contacts.merge_own_email("", "ana@example.com", [self.PAT])
+        self.assertEqual([c["relationship"] for c in out], ["Mother", SELF])
+        phone_only = [contact(relationship=SELF, phone="555")]
+        self.assertEqual(contacts.merge_own_email("", "a@example.com", phone_only)[0]["phone"], "555")
+        self.assertEqual(len(phone_only), 1)
+        both = [contact(relationship=SELF, email="a@example.com", phone="555")]
+        self.assertEqual(contacts.merge_own_email("a@example.com", "", both)[0],
+                         contact(relationship=SELF, phone="555"))
+        self.assertEqual(contacts.merge_own_email("ana@example.com", "", [self.ME]), [])
+
+    def test_two_own_contacts_only_the_first_with_an_email_is_edited(self):
+        """Catches: the box changing, or deleting, the wrong one of several own contacts."""
+        two = [contact(relationship=SELF, email="a@example.com"),
+               contact(relationship=SELF, email="b@example.com")]
+        out = contacts.merge_own_email("a@example.com", "", [dict(c) for c in two])
+        self.assertEqual([c["email"] for c in out], ["b@example.com"])

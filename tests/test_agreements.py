@@ -41,7 +41,9 @@ class FieldLists(TempFolderCase):
     def test_student_form_matches_what_the_database_saves(self):
         """Catches: a box added to the student form that db.py silently never saves
         (db.py ignores keys that are not in STUDENT_FIELDS)."""
-        self.assertEqual(form_keys(app.STUDENT_FIELDS), set(dbm.Database.STUDENT_FIELDS))
+        # `name` is rebuilt from the two name boxes; `email` goes to the contacts.
+        self.assertEqual(form_keys(app.STUDENT_FIELDS) - {"email"},
+                         set(dbm.Database.STUDENT_FIELDS) - {"name"})
 
     def test_contact_form_matches_what_the_database_saves(self):
         """Catches: a box added to the contact form that is silently never saved."""

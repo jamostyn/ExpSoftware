@@ -4,6 +4,12 @@ What changed in each release. The newest section's lines appear in the app as "W
 update is offered, so write them for the owner, not for programmers. Each release needs a section
 here before the release script will run.
 
+## Unreleased
+- Students now have separate First name, Last name and Email boxes. Students you already have are split
+  for you (first word is the first name, the rest is the last name) and nothing about them is lost; fix any
+  split in the student form. The email box is the student's own email contact, so update emails keep working.
+  Folders of past updates keep being used.
+
 ## [0.2.2] - 2026-12-13
 - The project's public home on GitHub is now called ExpSoftware, and Check for updates looks there.
   Nothing else about the app changed.
