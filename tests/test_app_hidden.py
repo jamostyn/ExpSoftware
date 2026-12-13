@@ -484,58 +484,102 @@ class HiddenApp(AppCase):
             self.db.set_student_contacts(self.sid, old)
             app._after_change()
 
-    def test_no_counselor_mark_clears_the_flag_the_header_note_and_the_to_do(self):
-        """Catches: the 'No counselor' mark clearing only some of the three signs (the warning in
-        the student list, the 'Missing' note in the header, the automatic to-do), or hiding a
-        missing parent too."""
+    def test_the_marks_clear_the_flag_the_header_note_and_the_to_do_in_every_combination(self):
+        """Catches: a mark ('No parent' or 'No counselor') clearing only some of the three signs
+        (the warning in the student list, the 'Missing' note in the header, the automatic
+        to-do), hiding the other contact's missing sign too, or both marks together still
+        flagging something."""
         app = self.app
-        app.todo_tab.reload()
-        before = [t.text for t in todos.automatic(self.db) if t.student_id == self.sid]
-        self.assertIn("Add a counselor contact", before)
-        self.db.update_student(self.sid, no_counselor=1)
+        old = [dict(c) for c in self.db.list_contacts(self.sid)]
+        self.db.set_student_contacts(self.sid, [])          # neither contact is on file
         try:
-            app._after_change()
-            self.assertEqual(app.students.tree.set(str(self.sid), "flag"), "")
-            self.assertNotIn("Missing", app.subheader.cget("text"))
-            self.assertNotIn("Add a counselor contact",
-                             [t.text for t in todos.automatic(self.db) if t.student_id == self.sid])
+            for no_parent in (0, 1):
+                for no_counselor in (0, 1):
+                    with self.subTest(no_parent=no_parent, no_counselor=no_counselor):
+                        self.db.update_student(self.sid, no_parent=no_parent,
+                                              no_counselor=no_counselor)
+                        app._after_change()
+                        missing = ([] if no_parent else ["a parent contact"]) + (
+                            [] if no_counselor else ["a counselor contact"])
+                        self.assertEqual(app.students.tree.set(str(self.sid), "flag"),
+                                         "⚠" if missing else "")
+                        note = app.subheader.cget("text")
+                        if missing:
+                            self.assertIn("Missing " + " and ".join(missing), note)
+                        else:
+                            self.assertNotIn("Missing", note)
+                        asked = [t.text for t in todos.automatic(self.db)
+                                 if t.student_id == self.sid and t.text.startswith("Add a")]
+                        self.assertEqual(asked, [f"Add {' and '.join(missing)}"] if missing else [])
         finally:
-            self.db.update_student(self.sid, no_counselor=0)
+            self.db.update_student(self.sid, no_parent=0, no_counselor=0)
+            self.db.set_student_contacts(self.sid, old)
             app._after_change()
 
-    def test_ticking_no_counselor_greys_the_boxes_and_keeps_what_was_typed(self):
-        """Catches: ticking 'No counselor' erasing the counselor details typed (or the saved
-        ones), or saving the student losing them; unticking not bringing the boxes back."""
-        def tick(form):
-            box = form._widgets["counselor"][1]
-            box.set({"relationship": "School counselor", "name": "Ann", "email": "ann@example.com",
-                     "phone": "555-0102"})
-            box.none_var.set(True)
-            box._sync()
-            self.assertTrue(box.phone.number_entry.instate(["disabled"]))
-            self.assertEqual(box.get()["name"], "Ann")          # still there while greyed
-            form._ok()
-        try:
-            self.run_forms(self.app._edit_student, tick)
-            kept = [(c["relationship"], c["name"], c["role"]) for c in self.db.list_contacts(self.sid)]
-            self.assertIn(("School counselor", "Ann", ROLE_COUNSELOR), kept)
-            self.assertEqual(self.db.get_student(self.sid)["no_counselor"], 1)
+    def test_ticking_a_no_box_greys_the_boxes_and_keeps_what_was_typed(self):
+        """Catches: ticking 'No parent' or 'No counselor' erasing the details typed (or the saved
+        ones), saving the student losing them, or unticking not bringing the boxes back."""
+        for section, mark, role, relationship in (
+                ("primary_parent", "no_parent", ROLE_PRIMARY, "Mother"),
+                ("counselor", "no_counselor", ROLE_COUNSELOR, "School counselor")):
+            old = [dict(c) for c in self.db.list_contacts(self.sid)]
+
+            def tick(form):
+                box = form._widgets[section][1]
+                box.set({"relationship": relationship, "name": "Ann", "email": "ann@example.com",
+                         "phone": "555-0102"})
+                box.none_var.set(True)
+                box._sync()
+                self.assertTrue(box.phone.number_entry.instate(["disabled"]))
+                self.assertTrue(all(e.instate(["disabled"]) for e in box._entries))
+                self.assertEqual(box.get()["name"], "Ann")          # still there while greyed
+                self.assertTrue(box.get()[mark])
+                form._ok()
 
             def untick(form):
-                box = form._widgets["counselor"][1]
+                box = form._widgets[section][1]
                 self.assertTrue(box.none_var.get())
                 self.assertEqual(box.get()["name"], "Ann")
                 box.none_var.set(False)
                 box._sync()
                 self.assertTrue(box.phone.number_entry.instate(["!disabled"]))
+                self.assertTrue(all(e.instate(["!disabled"]) for e in box._entries))
                 form._ok()
-            self.run_forms(self.app._edit_student, untick)
-            self.assertEqual(self.db.get_student(self.sid)["no_counselor"], 0)
+            with self.subTest(section):
+                try:
+                    self.run_forms(self.app._edit_student, tick)
+                    kept = [(c["relationship"], c["name"], c["role"])
+                            for c in self.db.list_contacts(self.sid)]
+                    self.assertIn((relationship, "Ann", role), kept)
+                    self.assertEqual(self.db.get_student(self.sid)[mark], 1)
+                    self.run_forms(self.app._edit_student, untick)
+                    self.assertEqual(self.db.get_student(self.sid)[mark], 0)
+                finally:
+                    self.db.update_student(self.sid, no_parent=0, no_counselor=0)
+                    self.db.set_student_contacts(self.sid, old)
+                    self.app._after_change()
+
+    def test_with_no_parent_ticked_nobody_starts_in_to_but_the_parent_can_be_chosen(self):
+        """Catches: details left in the greyed Primary parent boxes starting in To of Write
+        update, the parent then being impossible to choose, or the log-message form offering
+        the greyed parent as its default recipient."""
+        from student_organizer import email_update
+        old = [dict(c) for c in self.db.list_contacts(self.sid)]
+        self.db.set_student_contacts(self.sid, [*old, {"relationship": "Father", "name": "Lee",
+                                                       "email": "lee@example.com", "role": ""}])
+        self.db.update_student(self.sid, no_parent=1)
+        win = email_update.UpdateWindow(self.app, self.db, self.sid)
+        try:
+            self.assertEqual(win.recipients().to, [])
+            for contact, var in win.contact_choices:
+                if contact["role"] == ROLE_PRIMARY:
+                    var.set("to")                                # chosen by hand
+            self.assertEqual([c["name"] for c in win.recipients().to], ["Pat"])
+            self.assertEqual(self.app._message_fields()[1][0], "Lee")
         finally:
-            self.db.update_student(self.sid, no_counselor=0)
-            self.db.set_student_contacts(self.sid, [c for c in
-                                                    map(dict, self.db.list_contacts(self.sid))
-                                                    if c["role"] != ROLE_COUNSELOR])
+            win.destroy()
+            self.db.update_student(self.sid, no_parent=0)
+            self.db.set_student_contacts(self.sid, old)
             self.app._after_change()
 
     def test_primary_parent_and_counselor_boxes_save_with_their_marks(self):

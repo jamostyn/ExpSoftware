@@ -3,10 +3,12 @@
 
 import sqlite3
 import unittest
+from unittest import mock
 
-from student_organizer import contacts, todos
+from student_organizer import contact_roles, contacts, student_form, todos
 from student_organizer import db as dbm
-from student_organizer.contact_roles import ROLE_COUNSELOR, ROLE_PRIMARY, choose_roles
+from student_organizer.contact_roles import (ROLE_COUNSELOR, ROLE_PRIMARY, absent_roles,
+                                           choose_roles)
 from tests.helpers import TempFolderCase
 from tests.test_upgrades import EARLIEST_TABLES, V13_TABLES
 
@@ -84,7 +86,8 @@ class Upgrade(TempFolderCase):
                 self.assertEqual(sorted(r[:4] for r in got[name]),
                                  sorted(tuple(c.values()) for c in contacts_))
                 self.assertEqual(sorted(r[4] for r in got[name]), sorted(ROLES[name]))
-        self.assertEqual({r["no_counselor"] for r in db.list_students(include_inactive=True)}, {0})
+        self.assertEqual({(r["no_counselor"], r["no_parent"])
+                          for r in db.list_students(include_inactive=True)}, {(0, 0)})
         by_role = {r[4]: r[1] for r in got["two parents"]}
         self.assertEqual((by_role["primary_parent"], by_role[""]), ("Pat", "Lee"))
 
@@ -149,8 +152,7 @@ class Upgrade(TempFolderCase):
 
 
 def todos_missing(db, sid):
-    return contacts.missing_contacts(db.list_contacts(sid),
-                                     db.get_student(sid)["no_counselor"])
+    return contacts.missing_contacts(db.list_contacts(sid), absent_roles(db.get_student(sid)))
 
 
 class Saving(TempFolderCase):
@@ -201,6 +203,81 @@ class Saving(TempFolderCase):
         self.assertEqual(self.db.get_student(self.sid)["no_counselor"], 1)
         self.assertEqual([r[1] for r in rows_of(self.db, self.sid)], ["Pat", "Ann"])
         self.assertEqual(todos_missing(self.db, self.sid), [])
+
+
+class Marks(TempFolderCase):
+    """'No parent' and 'No counselor' through the student form's own values and the database
+    (no window): the marks are saved with the student, come back, and flag independently."""
+    PAT = dict(row("Mother", "Pat", "pat@example.com"), role=ROLE_PRIMARY)
+    ANN = dict(row("School counselor", "Ann", "ann@example.com"), role=ROLE_COUNSELOR)
+
+    def setUp(self):
+        super().setUp()
+        self.db = self.open_db()
+        self.sid = self.db.add_student(name="Made-up Ana")
+
+    def submit(self, **changes):
+        """Open the form on the saved student, change what is given, save like the app does."""
+        shown = student_form.form_values(self.db.get_student(self.sid), self.db)
+        for section, new in changes.items():
+            blank = {"relationship": "", "name": "", "email": "", "phone": ""}   # as ContactBox.get
+            shown[section] = {**blank, **shown[section], **new}
+        values = {k: shown[k] for k in ("first_name", "last_name", "preferred_name", "email",
+                                        "grad_date", "time_zone", "active", "contacts",
+                                        "primary_parent", "counselor")}
+        values = student_form.validate_student(values, shown["email"])
+        self.db.update_student(self.sid, **values)
+        self.db.set_student_contacts(self.sid, values["contacts"])
+
+    def test_the_four_combinations_flag_each_contact_on_its_own(self):
+        """Catches: either mark hiding the other contact's flag, the marks not reaching the
+        'missing' check, or both ticked still flagging something."""
+        for no_parent in (False, True):
+            for no_counselor in (False, True):
+                with self.subTest(no_parent=no_parent, no_counselor=no_counselor):
+                    self.db.set_student_contacts(self.sid, [])
+                    self.submit(primary_parent={"no_parent": no_parent},
+                                counselor={"no_counselor": no_counselor})
+                    want = ([] if no_parent else ["a parent contact"]) + (
+                        [] if no_counselor else ["a counselor contact"])
+                    self.assertEqual(todos_missing(self.db, self.sid), want)
+
+    def test_ticked_details_are_kept_saved_and_come_back_ticked(self):
+        """Catches: details typed in a greyed section being dropped on save (either section),
+        a mark not coming back ticked when the form is opened again, one mark overwriting
+        the other, or unticking not putting the contact back to counting."""
+        self.submit(primary_parent={"name": "Pat", "email": "pat@example.com", "no_parent": True},
+                    counselor={"name": "Ann", "email": "ann@example.com", "no_counselor": True})
+        saved = self.db.get_student(self.sid)
+        self.assertEqual((saved["no_parent"], saved["no_counselor"]), (1, 1))
+        self.assertEqual([(r[1], r[4]) for r in rows_of(self.db, self.sid)],
+                         [("Pat", ROLE_PRIMARY), ("Ann", ROLE_COUNSELOR)])
+        again = student_form.form_values(saved, self.db)
+        self.assertEqual((again["primary_parent"]["no_parent"], again["primary_parent"]["name"]),
+                         (True, "Pat"))
+        self.assertEqual((again["counselor"]["no_counselor"], again["counselor"]["name"]),
+                         (True, "Ann"))
+        self.submit(primary_parent={"no_parent": False})           # only the parent unticked
+        saved = self.db.get_student(self.sid)
+        self.assertEqual((saved["no_parent"], saved["no_counselor"]), (0, 1))
+        self.assertEqual(todos_missing(self.db, self.sid), [])     # Pat counts again, no counselor asked
+
+    def test_the_two_boxes_use_one_widget_class_with_their_own_mark(self):
+        """Catches: the two sections each having their own copy of the tick box code, or both
+        ticks answering to the same key (one tick changing both marks)."""
+        from student_organizer import contact_form
+        self.assertEqual(
+            {role: mark for role, mark in contact_roles.ABSENT_MARKS.items()},
+            {ROLE_PRIMARY: "no_parent", ROLE_COUNSELOR: "no_counselor"})
+        keys = {}
+        for field in (contact_form.primary_parent_field(), contact_form.counselor_field()):
+            captured = {}
+            with mock.patch.object(contact_form, "ContactBox",
+                                   lambda master, **kw: captured.update(kw)):
+                field["make"](None)
+            keys[field["key"]] = (captured["none_label"], captured["none_key"])
+        self.assertEqual(keys, {"primary_parent": ("No parent", "no_parent"),
+                                "counselor": ("No counselor", "no_counselor")})
 
 
 class FormLists(unittest.TestCase):

@@ -3,6 +3,7 @@
 import unittest
 
 from student_organizer import contacts
+from student_organizer.contact_roles import ROLE_COUNSELOR, ROLE_PRIMARY
 from student_organizer.contacts import SELF
 
 
@@ -42,6 +43,22 @@ class Wording(unittest.TestCase):
     def test_no_contacts_means_no_suggestions(self):
         """Catches: logging a message crashing for a student without contacts."""
         self.assertEqual(contacts.recipients([], "Ana"), [])
+
+    def test_a_greyed_contact_is_never_the_default_recipient(self):
+        """Catches: 'Log parent message' starting with the primary parent's details when
+        'No parent' is ticked (or the counselor's when 'No counselor' is); the list also
+        keeps them, last, so they can still be chosen; the order is otherwise unchanged."""
+        pat = contact(relationship="Mother", name="Pat", email="pat@example.com", role=ROLE_PRIMARY)
+        sam = contact(relationship="Counselor", name="Sam", email="sam@example.com",
+                      role=ROLE_COUNSELOR)
+        me = contact(relationship=SELF, email="ana@example.com", role="")
+        people = [pat, sam, me]
+        self.assertEqual(contacts.recipients(people, "Ana")[0], "Pat")
+        self.assertEqual(contacts.recipients(people, "Ana", {ROLE_PRIMARY}),
+                         ["Sam", "sam@example.com", "Ana", "ana@example.com",
+                          "Pat", "pat@example.com"])
+        self.assertEqual(contacts.recipients(people, "Ana", {ROLE_COUNSELOR})[0], "Pat")
+        self.assertEqual(contacts.recipients([pat], "Ana", {ROLE_PRIMARY})[0], "Pat")   # only one
 
 
 if __name__ == "__main__":

@@ -2,14 +2,15 @@
 itself (FormDialog) is opened from app.py, which adds the subject and tag lists.
 
 Contacts: the Primary parent and Counselor sections and the Other contacts list become one list
-of contacts, each with its role (contacts.join_contacts); the "No counselor" tick becomes the
-student's ``no_counselor`` mark.
+of contacts, each with its role (contacts.join_contacts); the "No parent" and "No counselor" ticks become the
+student's ``no_parent`` / ``no_counselor`` marks (``contact_roles.ABSENT_MARKS``).
 """
 
 from __future__ import annotations
 
 from . import times
 from .contact_form import contacts_field, counselor_field, primary_parent_field
+from .contact_roles import ABSENT_MARKS, ROLE_COUNSELOR, ROLE_PRIMARY
 from .contacts import (as_dicts, join_contacts, merge_own_email, own_email, split_contacts)
 from .db import first_last
 from .school import describe, parse_grad_date
@@ -34,6 +35,12 @@ def contact_fields() -> list[dict]:
     return [primary_parent_field(), counselor_field(), contacts_field()]
 
 
+def _marks(student, role: str) -> dict:
+    """The section's tick box as the form holds it: {'no_parent': True / False}."""
+    mark = ABSENT_MARKS[role]
+    return {mark: bool(student[mark])}
+
+
 def form_values(student, db) -> dict:
     """What the form shows for an existing student (``student`` is its row)."""
     initial = dict(student)
@@ -41,8 +48,9 @@ def form_values(student, db) -> dict:
     initial["tags"] = db.get_student_tags(student["id"])
     initial["time_zone"] = times.zone_label(student["time_zone"])
     contacts = as_dicts(db.list_contacts(student["id"]))
-    initial["primary_parent"], counselor, initial["contacts"] = split_contacts(contacts)
-    initial["counselor"] = {**counselor, "no_counselor": bool(student["no_counselor"])}
+    primary, counselor, initial["contacts"] = split_contacts(contacts)
+    initial["primary_parent"] = {**primary, **_marks(student, ROLE_PRIMARY)}
+    initial["counselor"] = {**counselor, **_marks(student, ROLE_COUNSELOR)}
     initial["first_name"], initial["last_name"] = first_last(student)
     initial["email"] = own_email(contacts)
     return initial
@@ -59,9 +67,10 @@ def validate_student(v: dict, initial_email: str = "") -> dict:
     for key, label in (("primary_parent", "primary parent"), ("counselor", "counselor")):
         if getattr(v[key].get("phone"), "error", ""):
             raise FieldError(key, f"The {label}'s phone: {v[key]['phone'].error}")
-    counselor = v.pop("counselor")
-    v["no_counselor"] = 1 if counselor.get("no_counselor") else 0
-    contacts = join_contacts(v.pop("primary_parent"), counselor, v["contacts"])
+    primary, counselor = v.pop("primary_parent"), v.pop("counselor")
+    for role, section in ((ROLE_PRIMARY, primary), (ROLE_COUNSELOR, counselor)):
+        v[ABSENT_MARKS[role]] = 1 if section.get(ABSENT_MARKS[role]) else 0
+    contacts = join_contacts(primary, counselor, v["contacts"])
     v["contacts"] = merge_own_email(initial_email, email, contacts)
     v["active"] = 1 if v["active"] else 0
     # The form shows 'US Eastern'; 'America/New_York' is stored.

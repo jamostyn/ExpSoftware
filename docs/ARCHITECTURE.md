@@ -62,9 +62,9 @@ app.py ──► practice.py ──► importers.py, db.py, times.py, datepicker
 | `rich_box.py` | The formatted text box (`RichText`) and its button row | `compat`, `richtext`, `widgets` | yes |
 | `name_lists.py` | The "Subject list" and "Tag list" windows (one class, `kind` = subject or tag) | `compat`, `db`, `widgets` | yes |
 | `datepicker.py` | Pop-up calendar, and the date-and-time box that uses it (`DateTimeField`) | `compat`, `times`, `widgets` | yes |
-| `contact_roles.py` | Which contacts are the primary parent and the counselor: the role names, the relationship words used only by the version 14 upgrade, picking them | standard library only | no |
+| `contact_roles.py` | Which contacts are the primary parent and the counselor: the role names, the "No parent / No counselor" mark for each (`ABSENT_MARKS`, `absent_roles`), the relationship words used only by the version 14 upgrade, picking them | standard library only | no |
 | `contacts.py` | A student's contacts: checks, wording, missing-contact check, splitting into primary parent / counselor / others and joining back, the student's own email | `contact_roles`, `phone_format`, `db` | no |
-| `contact_form.py` | The contact boxes on the student form (`ContactBox`: Primary parent and Counselor sections; the Other contacts list and its small form) | `contacts`, `phone_box`, `widgets` | yes |
+| `contact_form.py` | The contact boxes on the student form (`ContactBox`: Primary parent and Counselor sections, each with its "No ..." tick; the Other contacts list and its small form) | `contacts`, `phone_box`, `widgets` | yes |
 | `student_form.py` | The student form's boxes, its starting values and what is saved from it (sections joined into one list of contacts with roles) | `contact_form`, `contacts`, `db`, `school`, `times`, `widgets` | yes |
 | `phone_format.py` | Phone numbers: typing and cursor rules, pasting, reading and writing the stored text | standard library only | no |
 | `phone_box.py` | The country code and number boxes | `phone_format`, `window_fit`, `compat` | yes |

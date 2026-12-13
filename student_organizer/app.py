@@ -12,6 +12,7 @@ from . import __version__, config, in_use, richtext, sessions, times, todos, upd
 from .compat import (ACCENT, FILE_MANAGER, IS_MAC, IS_WIN, MOD_KEY, MOD_LABEL, MUTED,
                      RIGHT_CLICK_EVENTS, TEXT_FG, enable_dpi_awareness, open_path,
                      refresh_timezone, resource_path, set_window_icon, ui_font)
+from .contact_roles import absent_roles
 from .contacts import describe_contact, describe_missing, missing_contacts, recipients
 from .email_templates import TemplatesDialog
 from .todo_tab import TodoTab
@@ -713,7 +714,7 @@ class App(tk.Tk):
                                        (last.get(r["id"]) or "")[:10],
                                        # ⚠: missing a parent or counselor contact
                                        "⚠" if missing_contacts(contacts.get(r["id"], []),
-                                                                r["no_counselor"]) else ""))
+                                                                absent_roles(r)) else ""))
                             for r in rows])
         if self.student_id is not None and self.students.tree.exists(str(self.student_id)):
             self.students.select(self.student_id)
@@ -829,7 +830,7 @@ class App(tk.Tk):
                 ", ".join(self.db.get_student_subjects(self.student_id)),
                 ", ".join(self.db.get_student_tags(self.student_id)),
                 "" if s["active"] else "inactive"]
-        missing = missing_contacts(self.db.list_contacts(self.student_id), s["no_counselor"])
+        missing = missing_contacts(self.db.list_contacts(self.student_id), absent_roles(s))
         if missing:
             bits.append(f"⚠ Missing {describe_missing(missing)}")
         self.subheader.configure(text="  ·  ".join(b for b in bits if b))
@@ -982,7 +983,7 @@ class App(tk.Tk):
     def _message_fields(self):
         s = self.db.get_student(self.student_id)
         people = recipients(self.db.list_contacts(self.student_id),
-                            s["preferred_name"] or s["name"])
+                            s["preferred_name"] or s["name"], absent_roles(s))
         return [
             {"key": "sent_at", "label": "Sent", "kind": "custom", "make": DateTimeField},
             {"key": "channel", "label": "Sent via", "kind": "combo", "options": CHANNELS},

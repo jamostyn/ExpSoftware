@@ -138,6 +138,18 @@ class EmailText(unittest.TestCase):
                          [ur.NOT_INCLUDED, ur.TO, ur.NOT_INCLUDED])
         self.assertEqual(ur.default_choices([dict(self.PAT, email="")]), [ur.NOT_INCLUDED])
 
+    def test_a_student_with_no_parent_starts_with_nobody_in_to(self):
+        """Catches: details left in the greyed Primary parent boxes being put in To by default
+        ('No parent' ticked), or 'No counselor' changing the default (it must not: the counselor
+        never starts in To either way). Choosing them by hand stays possible: resolve() still
+        takes a primary parent chosen for To."""
+        everyone = [self.SAM, self.PAT, self.LEE]
+        self.assertEqual(ur.default_choices(everyone, {ROLE_PRIMARY}), [ur.NOT_INCLUDED] * 3)
+        self.assertEqual(ur.default_choices(everyone, {ROLE_COUNSELOR}),
+                         [ur.NOT_INCLUDED, ur.TO, ur.NOT_INCLUDED])
+        self.assertEqual(ur.resolve(everyone, [ur.NOT_INCLUDED, ur.TO, ur.NOT_INCLUDED]).to_line,
+                         "pat@example.com")
+
     def test_a_second_update_on_the_same_day_gets_its_own_pdf(self):
         """Catches: a later update overwriting the earlier PDF of the same day."""
         with tempfile.TemporaryDirectory() as tmp:

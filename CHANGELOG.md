@@ -7,8 +7,11 @@ here before the release script will run.
 ## [Unreleased]
 - The student form now has its own **Primary parent** box (relationship, name, email, phone) and **Counselor**
   box (name, email, phone), with an **Other contacts** list for second parents and anyone else. Students
-  whose counselor isn't there can be marked **No counselor**: the warning in the student list, the note under
-  the name and the automatic to-do all go away (anything typed in the counselor boxes is kept). Nothing
+  whose counselor or parent isn't there can be marked **No counselor** or **No parent**: that part of the warning in the
+  student list, the note under the name and the automatic to-do goes away (a missing counselor is still flagged on its own,
+  and the other way round; with both ticked nothing is flagged). Ticking greys the boxes out and anything typed in them is
+  kept; in Write update a student with *No parent* ticked starts with nobody in To (you can still tick the parent), and
+  Log parent message no longer suggests the greyed parent first. Nothing
   stops you saving a student without a parent or counselor. Your existing contacts are sorted for you when
   the app first opens your data: the first parent with an email or phone becomes the primary parent, the
   first counselor the counselor, everyone else goes under Other contacts, and every relationship keeps its

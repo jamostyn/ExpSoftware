@@ -20,22 +20,35 @@ class MissingContacts(unittest.TestCase):
         """Catches: a student flagged although both are there; a contact with no email or
         phone counting; a second parent or a contact typed under Other contacts counting as the
         primary parent; or the relationship wording (it is free text) mattering."""
-        self.assertEqual(missing_contacts([PARENT, COUNSELOR], False), [])
-        self.assertEqual(missing_contacts([], False), ["a parent contact", "a counselor contact"])
-        self.assertEqual(missing_contacts([PARENT], False), ["a counselor contact"])
-        self.assertEqual(missing_contacts([COUNSELOR], False), ["a parent contact"])
+        self.assertEqual(missing_contacts([PARENT, COUNSELOR]), [])
+        self.assertEqual(missing_contacts([]), ["a parent contact", "a counselor contact"])
+        self.assertEqual(missing_contacts([PARENT]), ["a counselor contact"])
+        self.assertEqual(missing_contacts([COUNSELOR]), ["a parent contact"])
         unreachable = dict(PARENT, email="", phone=" ")
-        self.assertEqual(missing_contacts([unreachable, COUNSELOR], False), ["a parent contact"])
+        self.assertEqual(missing_contacts([unreachable, COUNSELOR]), ["a parent contact"])
         other = [dict(PARENT, relationship="STEPFATHER"), dict(COUNSELOR, relationship="Tutor")]
-        self.assertEqual(missing_contacts(other, False), [])
-        self.assertEqual(missing_contacts([dict(PARENT, role=""), COUNSELOR], False),
+        self.assertEqual(missing_contacts(other), [])
+        self.assertEqual(missing_contacts([dict(PARENT, role=""), COUNSELOR]),
                          ["a parent contact"])
 
-    def test_no_counselor_clears_only_the_counselor_check(self):
-        """Catches: the 'No counselor' mark also hiding a missing parent, or being ignored."""
-        self.assertEqual(missing_contacts([PARENT], True), [])
-        self.assertEqual(missing_contacts([], True), ["a parent contact"])
-        self.assertEqual(missing_contacts([PARENT, COUNSELOR], True), [])
+    def test_each_mark_clears_only_its_own_check(self):
+        """Catches: a mark also hiding the other missing contact, being ignored, or the two
+        marks together not clearing everything (both are one rule, not two copies)."""
+        no_parent, no_counselor = {ROLE_PRIMARY}, {ROLE_COUNSELOR}
+        both = no_parent | no_counselor
+        PARENT_ASK, COUNSELOR_ASK = "a parent contact", "a counselor contact"
+        for contacts_, absent, want in (
+                ([], (), [PARENT_ASK, COUNSELOR_ASK]),
+                ([], no_counselor, [PARENT_ASK]),
+                ([], no_parent, [COUNSELOR_ASK]),
+                ([], both, []),
+                ([PARENT], no_counselor, []),
+                ([PARENT], no_parent, [COUNSELOR_ASK]),
+                ([COUNSELOR], no_parent, []),
+                ([COUNSELOR], no_counselor, [PARENT_ASK]),
+                ([PARENT, COUNSELOR], both, [])):
+            with self.subTest(have=[c["role"] for c in contacts_], absent=sorted(absent)):
+                self.assertEqual(missing_contacts(contacts_, absent), want)
 
 
 class Automatic(TempFolderCase):
@@ -72,6 +85,21 @@ class Automatic(TempFolderCase):
         self.db.update_student(self.sid, no_counselor=1)      # ticked: the counselor to-do goes
         self.assertEqual([t.text for t in todos.automatic(self.db, NOW)],
                          ["Add the AI summary for the Dec 8 session"])
+
+    def test_each_mark_clears_its_own_to_do_and_both_clear_all(self):
+        """Catches: the 'No parent' mark not reaching the automatic to-do, or hiding the
+        counselor's to-do too."""
+        self.db.add_message(self.sid, sent_at="2026-12-09 12:00", body="x")
+        self.db.set_student_contacts(self.sid, [])
+        def asks():
+            return [t.text for t in todos.automatic(self.db, NOW)]
+        self.assertEqual(asks(), ["Add a parent contact and a counselor contact"])
+        self.db.update_student(self.sid, no_parent=1)
+        self.assertEqual(asks(), ["Add a counselor contact"])
+        self.db.update_student(self.sid, no_counselor=1)
+        self.assertEqual(asks(), [])
+        self.db.update_student(self.sid, no_parent=0)
+        self.assertEqual(asks(), ["Add a parent contact"])
 
     def test_inactive_students_get_no_automatic_to_dos(self):
         """Catches: to-dos nagging about students the tutor no longer works with."""

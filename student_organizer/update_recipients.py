@@ -21,10 +21,12 @@ def email_of(contact) -> str:
     return (contact["email"] or "").strip()
 
 
-def default_choices(contacts) -> list[str]:
-    """One choice per contact: the primary parent is in To (when they have an email); everyone
-    else is not included."""
-    return [TO if c["role"] == ROLE_PRIMARY and email_of(c) else NOT_INCLUDED for c in contacts]
+def default_choices(contacts, absent=()) -> list[str]:
+    """One choice per contact: the primary parent is in To (when they have an email and the
+    student is not marked as having no parent: ``absent``, see contact_roles.absent_roles);
+    everyone else is not included. Every contact with an email can still be chosen."""
+    return [TO if c["role"] == ROLE_PRIMARY and ROLE_PRIMARY not in absent and email_of(c)
+            else NOT_INCLUDED for c in contacts]
 
 
 @dataclass

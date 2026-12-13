@@ -43,7 +43,8 @@ CREATE TABLE IF NOT EXISTS students (
     notes         TEXT DEFAULT '',          -- legacy; old notes shown, not editable
     active        INTEGER NOT NULL DEFAULT 1,
     created_at    TEXT NOT NULL,
-    no_counselor  INTEGER NOT NULL DEFAULT 0  -- since version 14; 1: the student has no counselor
+    no_counselor  INTEGER NOT NULL DEFAULT 0, -- since version 14; 1: the student has no counselor
+    no_parent     INTEGER NOT NULL DEFAULT 0  -- since version 14; 1: the student has no primary parent
 );
 
 -- People to get in touch with about a student (can be the student themself).
@@ -356,7 +357,8 @@ class Database:
                          ("time_zone", "TEXT DEFAULT ''"),
                          ("first_name", "TEXT DEFAULT ''"),
                          ("last_name", "TEXT DEFAULT ''"),
-                         ("no_counselor", "INTEGER NOT NULL DEFAULT 0")],
+                         ("no_counselor", "INTEGER NOT NULL DEFAULT 0"),
+                         ("no_parent", "INTEGER NOT NULL DEFAULT 0")],
             "contacts": [("role", "TEXT NOT NULL DEFAULT ''")],
             "updates": [("cc", "TEXT DEFAULT ''")],
             "meetings": [("utc_offset", "INTEGER"), ("ai_summary_rich", "TEXT DEFAULT ''"),
@@ -486,7 +488,7 @@ class Database:
 
     # -- students ---------------------------------------------------------
     STUDENT_FIELDS = ("name", "first_name", "last_name", "preferred_name", "grad_date",
-                      "time_zone", "active", "no_counselor")
+                      "time_zone", "active", "no_counselor", "no_parent")
 
     @staticmethod
     def _name_fields(fields: dict) -> dict:

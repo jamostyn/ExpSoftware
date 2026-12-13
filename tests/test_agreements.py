@@ -44,9 +44,10 @@ class FieldLists(TempFolderCase):
         """Catches: a box added to the student form that db.py silently never saves
         (db.py ignores keys that are not in STUDENT_FIELDS)."""
         # `name` is rebuilt from the two name boxes; `email` goes to the contacts;
-        # `no_counselor` is the tick box inside the Counselor section (student_form).
+        # `no_counselor` and `no_parent` are the tick boxes inside the Counselor and Primary
+        # parent sections (student_form).
         self.assertEqual(form_keys(student_form.STUDENT_FIELDS) - {"email"},
-                         set(dbm.Database.STUDENT_FIELDS) - {"name", "no_counselor"})
+                         set(dbm.Database.STUDENT_FIELDS) - {"name", "no_counselor", "no_parent"})
         self.assertEqual({f["key"] for f in student_form.contact_fields()},
                          {"primary_parent", "counselor", "contacts"})
 

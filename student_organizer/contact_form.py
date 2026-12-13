@@ -8,7 +8,8 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 
-from .contact_roles import COUNSELOR_RELATIONSHIP, PARENT
+from .contact_roles import (ABSENT_MARKS, COUNSELOR_RELATIONSHIP, PARENT, ROLE_COUNSELOR,
+                            ROLE_PRIMARY)
 from .contacts import (PARENT_RELATIONSHIPS, RELATIONSHIPS, describe_contact, validate_contact)
 from .phone_box import PhoneBox
 from .widgets import FormDialog
@@ -21,27 +22,32 @@ CONTACT_FIELDS = [
     {"key": "phone", "label": "Phone", "kind": "custom", "make": PhoneBox},
 ]
 
-NO_COUNSELOR = "No counselor"       # the tick box that says the student has none
+NO_COUNSELOR = "No counselor"       # the tick boxes that say the student has none
+NO_PARENT = "No parent"
 NAME_WIDTH, RELATIONSHIP_WIDTH = 28, 16     # characters
 
 
 class ContactBox(ttk.Frame):
     """The boxes for one contact: Name, Email, Phone and, beside the name, either a
-    Relationship box (``relationships``: the words it suggests) or a tick box (``none_label``).
-    Ticking it greys out the three boxes but keeps what is typed in them: nothing is deleted.
+    Relationship box (``relationships``: the words it suggests) and, on a row of its own, an
+    optional tick box (``none_label``, stored under ``none_key``). Ticking it greys out the
+    boxes but keeps what is typed in them: nothing is deleted. One class serves both the
+    Primary parent ("No parent") and the Counselor ("No counselor") sections.
 
     ``set(value)`` takes a dict (or None); ``get()`` gives a dict with relationship, name, email
-    and phone, and ``no_counselor`` (True / False) when there is a tick box. Without a
+    and phone, and ``none_key`` (True / False) when there is a tick box. Without a
     Relationship box the stored relationship ("School counselor") is kept as it was."""
 
     def __init__(self, master, relationships: list[str] | None = None,
-                 none_label: str | None = None, default_relationship: str = ""):
+                 none_label: str | None = None, none_key: str = "",
+                 default_relationship: str = ""):
         super().__init__(master)
         self.default_relationship = default_relationship
         self._kept_relationship = default_relationship
         self.vars = {k: tk.StringVar() for k in ("relationship", "name", "email")}
         self.none_var = tk.BooleanVar(value=False)
         self.has_tick = none_label is not None
+        self.none_key = none_key
         self.columnconfigure(1, weight=1)
         self._entries = []
         ttk.Label(self, text="Name").grid(row=0, column=0, sticky="e", padx=(0, 6), pady=2)
@@ -55,8 +61,8 @@ class ContactBox(ttk.Frame):
             self._entries.append(combo)
         if self.has_tick:
             ttk.Checkbutton(self, text=none_label, variable=self.none_var,
-                            command=self._sync).grid(row=0, column=2, columnspan=2, sticky="w",
-                                                     padx=(12, 0), pady=2)
+                            command=self._sync).grid(row=2, column=1, columnspan=3, sticky="w",
+                                                     pady=2)
         ttk.Label(self, text="Email").grid(row=1, column=0, sticky="e", padx=(0, 6), pady=2)
         self._entry(1, 1, "email", NAME_WIDTH)
         ttk.Label(self, text="Phone").grid(row=1, column=2, sticky="e", padx=(12, 6), pady=2)
@@ -69,7 +75,7 @@ class ContactBox(ttk.Frame):
         self._entries.append(entry)
 
     def _sync(self) -> None:
-        """Grey out the boxes while 'No counselor' is ticked; what is typed stays."""
+        """Grey out the boxes while the 'No ...' tick is ticked; what is typed stays."""
         off = self.has_tick and self.none_var.get()
         for entry in (*self._entries, self.phone.country_entry, self.phone.number_entry,
                       self.phone.remove_button):
@@ -83,7 +89,7 @@ class ContactBox(ttk.Frame):
         self._kept_relationship = value.get("relationship") or self.default_relationship
         if not self.vars["relationship"].get() and self._has_relationship_box():
             self.vars["relationship"].set(self.default_relationship)
-        self.none_var.set(bool(value.get("no_counselor")))
+        self.none_var.set(bool(value.get(self.none_key)))
         self._sync()
 
     def _has_relationship_box(self) -> bool:
@@ -95,7 +101,7 @@ class ContactBox(ttk.Frame):
         if not self._has_relationship_box():
             got["relationship"] = self._kept_relationship
         if self.has_tick:
-            got["no_counselor"] = bool(self.none_var.get())
+            got[self.none_key] = bool(self.none_var.get())
         return got
 
     def focus_set(self) -> None:
@@ -118,10 +124,13 @@ def contacts_field() -> dict:
 def primary_parent_field() -> dict:
     return {"key": "primary_parent", "section": "Primary parent", "kind": "custom",
             "make": lambda master: ContactBox(master, relationships=PARENT_RELATIONSHIPS,
+                                              none_label=NO_PARENT,
+                                              none_key=ABSENT_MARKS[ROLE_PRIMARY],
                                               default_relationship=PARENT)}
 
 
 def counselor_field() -> dict:
     return {"key": "counselor", "section": "Counselor", "kind": "custom",
             "make": lambda master: ContactBox(master, none_label=NO_COUNSELOR,
+                                              none_key=ABSENT_MARKS[ROLE_COUNSELOR],
                                               default_relationship=COUNSELOR_RELATIONSHIP)}

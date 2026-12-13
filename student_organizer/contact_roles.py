@@ -13,6 +13,15 @@ ROLE_PRIMARY = "primary_parent"
 ROLE_COUNSELOR = "counselor"
 ROLES = ("", ROLE_PRIMARY, ROLE_COUNSELOR)
 
+# The student's tick boxes that say "this student has none": role -> the `students` column.
+# The one home of that pairing (the check, the form and the defaults all read it).
+ABSENT_MARKS = {ROLE_PRIMARY: "no_parent", ROLE_COUNSELOR: "no_counselor"}
+
+
+def absent_roles(student) -> frozenset:
+    """The roles this student is marked as not having (``student`` is its row)."""
+    return frozenset(role for role, mark in ABSENT_MARKS.items() if student[mark])
+
 # Words looked for inside a typed relationship (lower case). "Grandparent" counts as a parent,
 # as it always did for the missing-contact check.
 PARENT_WORDS = ("parent", "mother", "father", "guardian", "mom", "dad")

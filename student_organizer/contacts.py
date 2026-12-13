@@ -47,10 +47,11 @@ def describe_contact(contact, student_name: str = "") -> str:
     return "  ·  ".join(x for x in (who, contact["email"], show_phone(contact["phone"])) if x)
 
 
-def recipients(contacts, student_name: str) -> list[str]:
+def recipients(contacts, student_name: str, absent=()) -> list[str]:
     """Suggestions for a message's 'To' box. The first one is the default, so
-    other people come before the student themself."""
-    ordered = sorted(contacts, key=lambda c: c["relationship"] == SELF)
+    other people come before the student themself, and a contact whose role the student is
+    marked as not having (``absent``; the boxes are greyed) comes last. All stay selectable."""
+    ordered = sorted(contacts, key=lambda c: (c["role"] in absent, c["relationship"] == SELF))
     out: list[str] = []
     for c in ordered:
         out += [x for x in (contact_name(c, student_name), c["email"], show_phone(c["phone"]))
@@ -59,16 +60,17 @@ def recipients(contacts, student_name: str) -> list[str]:
 
 
 # Every student should have each of these, reachable (an email or phone): the primary parent,
-# and the counselor unless the student is marked as having none.
+# and the counselor, unless the student is marked as having none of that role.
 REQUIRED_CONTACTS = (("a parent contact", ROLE_PRIMARY), ("a counselor contact", ROLE_COUNSELOR))
 
 
-def missing_contacts(contacts, no_counselor) -> list[str]:
+def missing_contacts(contacts, absent=()) -> list[str]:
     """What the student's contacts lack, e.g. ['a counselor contact']; [] if nothing.
-    ``no_counselor`` (the student's mark) stops the counselor being asked for."""
+    ``absent`` (``contact_roles.absent_roles`` of the student) holds the roles the student is
+    marked as not having; those are not asked for."""
     reached = {c["role"] for c in contacts if reachable(c)}
     return [label for label, role in REQUIRED_CONTACTS
-            if role not in reached and not (role == ROLE_COUNSELOR and no_counselor)]
+            if role not in reached and role not in absent]
 
 
 def describe_missing(missing: list[str]) -> str:

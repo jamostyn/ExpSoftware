@@ -14,6 +14,7 @@ from tkinter import messagebox, ttk
 
 from . import email_templates, notes_pdf, sessions
 from .compat import FILE_MANAGER, MUTED, open_path, ui_font
+from .contact_roles import absent_roles
 from .contacts import contact_name, describe_contact
 from .scroll_body import ScrollBody
 from .update_recipients import CHOICES, default_choices, resolve
@@ -91,7 +92,8 @@ class UpdateWindow(tk.Toplevel):
         people = ScrollBody(b, ask_height=CONTACTS_HEIGHT, ask_width=LIST_WIDTH)
         people.pack(fill="x")
         contacts = self.db.list_contacts(self.sid)
-        for row, (c, default) in enumerate(zip(contacts, default_choices(contacts))):
+        defaults = default_choices(contacts, absent_roles(self.student))
+        for row, (c, default) in enumerate(zip(contacts, defaults)):
             var = tk.StringVar(value=default)
             ttk.Label(people.inner, text=describe_contact(c, self.student["name"])
                       + ("" if c["email"] else "  (no email)")).grid(

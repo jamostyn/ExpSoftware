@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from . import sessions
+from .contact_roles import absent_roles
 from .contacts import describe_missing, missing_contacts
 from .times import DATETIME_FMT
 
@@ -63,7 +64,7 @@ def automatic(db, now: datetime | None = None, name_of=lambda s: s["name"]) -> l
         if stale:
             out.append(Todo(f"Send an update ({'last sent ' + _short(sent) if sent else 'nothing sent yet'})",
                             s["id"], name, GO_MESSAGES))
-        missing = missing_contacts(contacts.get(s["id"], []), s["no_counselor"])
+        missing = missing_contacts(contacts.get(s["id"], []), absent_roles(s))
         if missing:
             out.append(Todo(f"Add {describe_missing(missing)}", s["id"], name, GO_STUDENT))
         for m in db.list_meetings(s["id"]):

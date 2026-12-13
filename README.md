@@ -193,13 +193,13 @@ Control-click.
 - **Preferred name** (optional): shown in brackets after the student's name, and found by the
   search box.
 - **Contacts** on the student form: a **Primary parent** box (relationship, name, email, phone), a
-  **Counselor** box (name, email, phone, and a *No counselor* tick for students who have none), and
+  **Counselor** box (name, email, phone, and a *No counselor* tick for students who have none; the Primary parent box has a *No parent* tick the same way), and
   an **Other contacts** list (*Add contact…*) for second and further parents and anyone else; choose
   the relationship or type your own, or choose *Student themself* for the student's own email or
-  phone. Ticking *No counselor* greys the counselor boxes out but keeps what was typed in them.
+  phone. Ticking *No counselor* (or *No parent*) greys that section's boxes out but keeps what was typed in them; a missing counselor and a missing parent are flagged separately, and Write update starts with nobody in To when *No parent* is ticked.
   Contacts show on the Overview tab, and the search box finds students by a contact's name. Every
   student should have a primary parent and a counselor, each with an email or phone; until they do
-  (unless *No counselor* is ticked), the student list shows ⚠ next to them, their header says
+  (unless *No counselor* or *No parent* is ticked for the missing one), the student list shows ⚠ next to them, their header says
   what's missing and the to-do list has an item. Nothing stops you saving without them.
   Phones are a country code (digits, starts at +1) and a ten-digit number that shows
   (555) 123-4567 as you type; you can paste "+1 555-123-4567". An older number that isn't clearly

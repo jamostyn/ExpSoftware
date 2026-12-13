@@ -119,13 +119,20 @@ ALTER TABLE students ADD COLUMN first_name TEXT DEFAULT '';
 ALTER TABLE students ADD COLUMN last_name TEXT DEFAULT '';
 """
 
-# What version 14 added (frozen 2026-12-13). DO NOT edit, for the same reason.
-V14_TABLES = V13_TABLES + """
+# What version 14 added first (frozen 2026-12-13): the shape of a folder a development copy upgraded
+# before the "No parent" mark existed. Version 14 was never released, so that column was added to
+# version 14 itself. DO NOT edit, for the same reason.
+V14_EARLY_TABLES = V13_TABLES + """
 ALTER TABLE students ADD COLUMN no_counselor INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE contacts ADD COLUMN role TEXT NOT NULL DEFAULT '';
 ALTER TABLE messages ADD COLUMN cc TEXT DEFAULT '';
 ALTER TABLE updates ADD COLUMN cc TEXT DEFAULT '';
 CREATE UNIQUE INDEX idx_contacts_role ON contacts(student_id, role) WHERE role != '';
+"""
+
+# What version 14 is now (frozen 2026-12-13). DO NOT edit, for the same reason.
+V14_TABLES = V14_EARLY_TABLES + """
+ALTER TABLE students ADD COLUMN no_parent INTEGER NOT NULL DEFAULT 0;
 """
 
 # The earliest shape the upgrade code knows about: before graduation dates,
@@ -212,9 +219,34 @@ class Upgrades(TempFolderCase):
 
     def test_version_14_folder_ends_up_identical_to_a_new_one(self):
         """Catches: the same mistake for folders made since contact roles, CC and the
-        'No counselor' mark."""
+        'No counselor' and 'No parent' marks."""
         upgraded = self.open_db(self.make_old_folder(V14_TABLES))
         self.assertEqual(shape(upgraded.conn), self.fresh_shape())
+
+    def test_an_early_version_14_folder_gets_the_no_parent_column_and_keeps_everything(self):
+        """Catches: a folder already upgraded to 14 by a development copy (no `no_parent`
+        column, stamped 14) failing to open, losing a student or a contact, getting a mark it
+        never had, having its contact roles redone, or being copied as 'before-v14' (that
+        copy is only for folders below 14; nothing but a column is added here)."""
+        folder = self.make_old_folder(V14_EARLY_TABLES, """
+            INSERT INTO students (id, name, created_at, no_counselor) VALUES (1, 'Ana', 'x', 1);
+            INSERT INTO students (id, name, created_at) VALUES (2, 'Ben', 'x');
+            INSERT INTO contacts (student_id, relationship, name, email, role)
+                VALUES (1, 'Mother', 'Pat', 'pat@example.com', 'primary_parent');
+            INSERT INTO contacts (student_id, relationship, name, email, role)
+                VALUES (2, 'Mother', 'Kim', 'kim@example.com', '');
+            PRAGMA user_version = 14;""")
+        db = self.open_db(folder)
+        self.assertEqual(shape(db.conn), self.fresh_shape())
+        self.assertEqual([tuple(r) for r in db.conn.execute(
+            "SELECT id, no_counselor, no_parent FROM students ORDER BY id")], [(1, 1, 0), (2, 0, 0)])
+        self.assertEqual([tuple(r) for r in db.conn.execute(
+            "SELECT student_id, name, role FROM contacts ORDER BY id")],
+            [(1, "Pat", "primary_parent"), (2, "Kim", "")])        # Kim stays unmarked: no re-sort
+        self.assertFalse((folder / "backups" / "before-v14.db").exists())
+        db.update_student(1, no_parent=1)
+        db.close()
+        self.assertEqual(self.open_db(folder).get_student(1)["no_parent"], 1)   # reopened: kept
 
     def names(self, db):
         return [tuple(r) for r in db.conn.execute(
