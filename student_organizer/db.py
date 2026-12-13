@@ -507,7 +507,7 @@ class Database:
         had_contacts = self._has_table("contacts")
         had_tags = self._has_table("tags")
         stored_version = _version(self.conn)
-        self.conn.executescript(SCHEMA)
+        self.conn.executescript(f"BEGIN; {SCHEMA}")     # all in one save: each flush is slow on Windows
         self._migrate()
         self._fill_names()
         self._fill_offsets()

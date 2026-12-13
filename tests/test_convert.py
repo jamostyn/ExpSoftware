@@ -10,7 +10,9 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from unittest import mock
@@ -20,8 +22,10 @@ from student_organizer import db as dbm
 from student_organizer.times import local_offset
 from tests import old_folders
 from tests.helpers import PROJECT_ROOT, TempFolderCase, all_tables
+from tests.window_checks import leave_timing
 
 KEPT = "before-v14.db"
+AT_ONCE = 4                         # processes at the same time (GitHub's machines have 3 or 4 cores)
 
 
 def contents(path: Path) -> dict:
@@ -182,6 +186,7 @@ class Interrupted(Case):
         """Catches: the data half converted after the app or the computer stops part-way, or a
         conversion that can't be finished afterwards. Every step is stopped as it starts and as it
         ends."""
+        started = time.monotonic()
         original = self.old("earliest", "original")
         before = contents(original / "organizer.db")
         as_it_was = (original / "organizer.db").read_bytes()
@@ -189,11 +194,15 @@ class Interrupted(Case):
         steps = int(done.stdout or self.fail(done.stderr))
         self.assertGreater(steps, 40)
         untouched = 0
-        for stop in range(1, steps + 1):
+        stops = range(1, steps + 1)
+        folders = [shutil.copytree(original, self.tmp / f"stop {stop}") for stop in stops]
+        # Starting Python takes most of the time, on Windows over a minute one after the other.
+        with ThreadPoolExecutor(AT_ONCE) as pool:
+            ended = list(pool.map(open_and_stop, folders, stops))
+        for stop, folder, child in zip(stops, folders, ended):
             with self.subTest(stop=stop):
-                folder = shutil.copytree(original, self.tmp / f"stop {stop}")
                 path = folder / "organizer.db"
-                self.assertEqual(open_and_stop(folder, stop).returncode, 9)
+                self.assertEqual(child.returncode, 9)
                 if path.read_bytes() == as_it_was:
                     untouched += 1
                 else:
@@ -206,6 +215,21 @@ class Interrupted(Case):
                                   if p.name.startswith((convert.WORKING, convert.UNCHECKED))], [])
                 shutil.rmtree(folder)
         self.assertGreater(untouched, steps // 2)
+        leave_timing(f"Conversion stopped at {steps} steps: {time.monotonic() - started:.0f} s")
+
+    def test_a_conversion_saves_to_disk_once(self):
+        """Catches: a conversion that flushes the disk for every table it adds: slow on Windows, and slower with each
+        new table."""
+        saves = []
+        real = dbm.Database._convert
+
+        def counted(db, copy):
+            before = copy.read_bytes()[24:28]
+            real(db, copy)
+            saves.append(int.from_bytes(copy.read_bytes()[24:28], "big") - int.from_bytes(before, "big"))
+        with mock.patch.object(dbm.Database, "_convert", counted):
+            dbm.Database(self.old("earliest")).close()
+        self.assertEqual(saves, [1])
 
 
 class KeptCopy(Case):

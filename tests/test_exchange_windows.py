@@ -110,7 +110,7 @@ class ExchangeWindows(AppCase):
         def look(win):
             self.assertEqual([win.texts[0].get(), win.texts[1].get()], ["typed there", "typed here"])
             win.second.invoke()
-            self.assertEqual((win.items, str(win.first.cget("state"))), ([], "disabled"))
+            self.assertEqual((win.items, win.first.instate(["disabled"])), ([], True))
         with mock.patch.object(exchange_window.filedialog, "askopenfilename", return_value=str(file)):
             self.drive(lambda: self.app._exchange(exchange_window.import_data), preview,
                        lambda w: w.buttons["Later"].invoke())

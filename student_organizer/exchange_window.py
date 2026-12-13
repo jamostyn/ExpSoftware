@@ -44,6 +44,7 @@ class Ask(tk.Toplevel):
         super().__init__(parent)
         self.title(title)
         self.transient(parent)
+        self.resizable(False, False)        # (made narrower, a long text would need more height than a screen has)
         self.answer, self._cancel = cancel, cancel
         bar = ttk.Frame(self, padding=(12, 0, 12, 12))
         bar.pack(side="bottom", fill="x")
@@ -51,9 +52,7 @@ class Ask(tk.Toplevel):
         for name in reversed(buttons):
             b = self.buttons[name] = ttk.Button(bar, text=name, command=lambda n=name: self.choose(n))
             b.pack(side="right", padx=(6, 0))
-        label = ttk.Label(self, text=text, wraplength=WRAP, justify="left", padding=12)
-        label.pack(fill="both", expand=True)
-        wrap_label(label)
+        ttk.Label(self, text=text, wraplength=WRAP, justify="left", padding=12).pack(anchor="w")
         self.protocol("WM_DELETE_WINDOW", lambda: self.choose(cancel))
         self.bind("<Escape>", lambda e: self.choose(cancel))
         center_on(self, parent)
