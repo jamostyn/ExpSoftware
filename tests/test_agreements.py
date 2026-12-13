@@ -13,7 +13,8 @@ import unittest
 from pathlib import Path
 
 from student_organizer import (__version__, app, compat, config, contact_form, contact_roles,
-                               contacts, importers, practice, session_form, student_form, times)
+                               contacts, exchange, importers, practice, session_form, student_form,
+                               times)
 from student_organizer import db as dbm
 from tests.helpers import PROJECT_ROOT, TempFolderCase, table_columns
 
@@ -176,7 +177,8 @@ class ProjectRules(unittest.TestCase):
                 "student_organizer.todos, student_organizer.update_recipients, "
                 "student_organizer.history, student_organizer.places, student_organizer.sessions, "
                 "student_organizer.notes_pdf, student_organizer.unfinished, "
-                "student_organizer.recording, student_organizer.db\n"
+                "student_organizer.recording, student_organizer.exchange, student_organizer.merge, student_organizer.merge_data, "
+                "student_organizer.merge_check, student_organizer.importing, student_organizer.db\n"
                 "sys.exit(1 if 'tkinter' in sys.modules else 0)")
         done = subprocess.run([sys.executable, "-I", "-c", code, str(PROJECT_ROOT)])
         self.assertEqual(done.returncode, 0, "one of them loads tkinter")
@@ -197,7 +199,7 @@ class ProjectRules(unittest.TestCase):
         removed, or a new data-folder file (e.g. the update template, which may name the
         owner's company) added without one."""
         lines = (PROJECT_ROOT / ".gitignore").read_text(encoding="utf-8").split()
-        for needed in ("*.db", "problem_files/", "backups/", "in-use.json", "settings.json",
+        for needed in ("*.db", "problem_files/", "backups/", "in-use.json", "settings.json", f"*{exchange.SUFFIX}",
                        "*.csv", "*.xlsx", "*.pdf", "*.docx", f"{dbm.UPDATES_DIR}/",
                        dbm.TEMPLATES_FILENAME, dbm.UPDATE_WORDS_FILENAME):
             with self.subTest(line=needed):

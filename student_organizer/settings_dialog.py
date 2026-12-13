@@ -29,8 +29,8 @@ class SettingsDialog(tk.Toplevel):
         box = ttk.LabelFrame(self, text="Student data folder", padding=12)
         box.pack(fill="x", padx=12, pady=12)
         ttk.Label(box, text="Everything about your students is kept in this folder, on this "
-                  "computer. To carry on on another computer, close the app, copy the whole folder "
-                  "there, and choose the copy in Settings on that computer.",
+                  "computer. To carry on on another computer, use File > Export data here and "
+                  "File > Import data there.",
                   wraplength=WRAP, style="Sub.TLabel").pack(anchor="w")
         self.path = ttk.Label(box, wraplength=WRAP)
         self.path.pack(anchor="w", pady=(10, 8))

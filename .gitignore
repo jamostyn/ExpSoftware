@@ -15,6 +15,7 @@ updates/
 update_templates.json
 update_words.json
 in-use.json
+*.expsoftware
 settings.json
 *.csv
 *.xls

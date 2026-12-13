@@ -301,7 +301,7 @@ def _today() -> tuple[frozenset, list[Intended]]:
     new._upgrade()
     rules = [Intended("identity", ADDED, recording.right_when_added(new.conn, RECORDED)),
              Intended("identity", "deleted_at", recording.right_when_marked_gone(new.conn, RECORDED)),
-             Intended("writers", ADDED, "0"), Intended("field_changes", ADDED, "0")]
+             *(Intended(t, ADDED, "0") for t in recording.OURS if t != "identity")]
     shape = frozenset(_shape(new.conn))
     new.close()
     return shape, rules
@@ -685,6 +685,10 @@ class Database:
         for conn in (getattr(self, "conn", None), getattr(self, "_replaced", None)):
             if conn is not None:
                 conn.close()
+
+    def hold(self, lock) -> None:
+        """Keep the lock on a file that was just replaced by this one until the data is closed (convert.change_data)."""
+        self._replaced = lock
 
     @staticmethod
     def _with_offset(table: str, values: dict) -> dict:

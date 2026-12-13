@@ -143,8 +143,9 @@ V14_LATE_TABLES = V14_MID_TABLES + """
 ALTER TABLE todos ADD COLUMN due TEXT DEFAULT '';
 """
 
-# What version 14 is now (frozen 2026-12-13). DO NOT edit, for the same reason.
-V14_TABLES = V14_LATE_TABLES + """
+# What version 14 was next (frozen 2026-12-13): with the records of who is who and what changed, before imports.
+# DO NOT edit, for the same reason.
+V14_RECORDED_TABLES = V14_LATE_TABLES + """
 CREATE TABLE writers (
     id INTEGER PRIMARY KEY, uid TEXT NOT NULL UNIQUE, computer TEXT DEFAULT '', started TEXT NOT NULL,
     last INTEGER NOT NULL DEFAULT 0);
@@ -158,6 +159,21 @@ CREATE TABLE field_changes (
     id INTEGER PRIMARY KEY, record INTEGER NOT NULL REFERENCES identity(id), part TEXT NOT NULL,
     writer INTEGER NOT NULL REFERENCES writers(id), n INTEGER NOT NULL, at TEXT NOT NULL, base TEXT,
     UNIQUE (record, part));
+"""
+
+# What version 14 is now (frozen 2026-12-13). DO NOT edit, for the same reason.
+V14_TABLES = V14_RECORDED_TABLES + """
+CREATE TABLE aliases (uid TEXT PRIMARY KEY, record INTEGER NOT NULL REFERENCES identity(id), old_key,
+    old_at TEXT, old_print TEXT);
+CREATE TABLE questions (
+    id INTEGER PRIMARY KEY, uid TEXT NOT NULL UNIQUE, record INTEGER NOT NULL REFERENCES identity(id),
+    other INTEGER REFERENCES identity(id), part TEXT NOT NULL DEFAULT '', unused TEXT NOT NULL DEFAULT '',
+    used_by TEXT NOT NULL DEFAULT '', used_at TEXT NOT NULL DEFAULT '', unused_by TEXT NOT NULL DEFAULT '',
+    unused_at TEXT NOT NULL DEFAULT '', made TEXT NOT NULL, decided TEXT NOT NULL DEFAULT '');
+CREATE TABLE imports (
+    id INTEGER PRIMARY KEY, file_id TEXT NOT NULL, computer TEXT NOT NULL DEFAULT '',
+    exported_at TEXT NOT NULL DEFAULT '', at TEXT NOT NULL, kept TEXT NOT NULL DEFAULT '',
+    changes INTEGER NOT NULL DEFAULT 0);
 """
 
 # The earliest shape the upgrade code knows about: before graduation dates,
@@ -245,7 +261,7 @@ class Upgrades(TempFolderCase):
     def test_version_14_folder_ends_up_identical_to_a_new_one(self):
         """Catches: the same mistake for folders made since contact roles, CC and the
         'No counselor' and 'No parent' marks and to-do deadlines."""
-        for tables in (V14_LATE_TABLES, V14_TABLES):
+        for tables in (V14_LATE_TABLES, V14_RECORDED_TABLES, V14_TABLES):
             folder = self.make_old_folder(tables)
             upgraded = self.open_db(folder)
             self.assertEqual(shape(upgraded.conn), self.fresh_shape())

@@ -6,7 +6,8 @@ it has not been guessed.
 
 | Value | Now | Where | Why |
 |---|---|---|---|
-| Backups kept | 15 | `db.MAX_BACKUPS` | Why: not recorded |
+| Backups kept | 15 | `db.MAX_BACKUPS` | Why: not recorded. Copies from before a conversion, an import, an undo or a join don't count and are never removed |
+| Import preview: lines per heading | 30 (names per kind: 6) | `importing.SHOWN`, `_by_kind` | A first import can add thousands of entries; deletions are always listed in full |
 | Waiting for other programs while converting data | 5 s to get the data to itself, 6 s for the last step | `convert.BUSY_SECONDS`, `SWAP_SECONDS` | Long enough for a virus scanner or sync app to let go of the file; then it is refused with nothing changed |
 | Waiting for a save in progress | 1 s | `unfinished.WAIT_SECONDS` | Only when a file of an unfinished save lies beside the data: another program may be saving at that moment |
 | "Needs work" line | below 80% | `app._load_practice` (filter, and row colour), the filter's label `Needs work (<80%)` in `app._build_practice_tab`, and `README.md` | Why: not recorded. **Four copies**; a test checks the two code copies agree at exactly 80% |

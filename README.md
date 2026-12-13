@@ -24,7 +24,8 @@ students goes in that folder and nowhere else:
     organizer.db        all students, sessions, messages, problems and attempts
     problem_files/      copies of every problem file you upload
     backups/            automatic copy of organizer.db each time the app opens (newest 15 kept), and
-                        before-v<number>.db: your data as it was before a new version converted it (kept for good)
+                        before-v<number>.db / before-import-<when>.db: your data as it was before a new version
+                        converted it, or before an import (kept for good)
     updates/<student>/  the notes PDF of every update written (Write update)
     update_templates.json your update email templates
     update_words.json   your word for several recipients in those emails
@@ -43,18 +44,28 @@ Mac) and click **Change…**. **File → Change data folder…** does the same. 
 Settings also sets the **start time of a new session** (5:00 PM to begin with). It is kept on each
 computer, so set it on both if you change it.
 
-**Carrying on on another computer (Windows or Mac):** each computer keeps its own data folder, and the
-folder works on both systems.
+**Using two computers (Windows or Mac):** each computer keeps all the data in its own folder, and you carry a file between them.
 
-1. Close the app on the computer you are leaving.
-2. Copy the **whole** data folder to the other computer, for example with a USB stick (**File → Open data
-   folder** shows it). It holds your students' personal information, so delete copies you no longer need.
-3. On the other computer, update the app, then choose the copied folder with **File → Change data folder…**.
+1. On the computer you worked on: **File → Export data…**. It makes one file with everything in it. The file has no password, so
+   anyone who gets it can read it.
+2. Bring the file to the other computer, for example with a USB stick, and update the app there if it is older.
+3. There: **File → Import data…**. A window lists what would be added, changed and deleted. Nothing changes until you click
+   *Import*.
+4. Delete the file.
 
-The copy takes the place of what that computer had; the two are not combined. If both have changes you
-need, keep both folders and don't copy one over the other. Don't let two computers use one shared or
-synced folder: changes made on one can be lost. If the app finds that another computer has the folder
-open, it warns you and asks first.
+What you changed on either computer since last time comes together:
+
+- If the same box was changed on both, the one saved later is used (by each computer's clock), and the other text is kept. Look at the two side by
+  side under **File → Differences to look at…** whenever you like, and keep the one in use or use the other.
+- What you deleted on one is deleted on the other, unless something was added to it or changed in it there. Tick *Delete nothing here* to keep it.
+- If the app can't tell whether two students are the same person, it keeps both and asks you under *Differences to look at*.
+- **File → Undo last import…** puts back your data as it was before the import, together with everything changed since.
+
+The first time, if the other computer has no data yet: choose an empty folder there, then import. If both already have data, import works too;
+entries from before this version are matched by what is in them, and whatever is doubtful is kept and asked about.
+
+Your data from before each import stays in the backups folder (`before-import-…`). Don't let two computers use one shared or synced
+folder: changes made on one can be lost. If the app finds that another computer has the folder open, it warns you and asks first.
 
 ## Development copy (updates itself)
 
@@ -339,6 +350,11 @@ student_organizer/
     db.py                   SQLite storage, schema, upgrades, backups
     convert.py              converting older data: checked copy, compare, switch in one step
     recording.py            who is who and what changed, recorded by the database itself
+    exchange_window.py      the windows for export, import, differences and undo
+    exchange.py             the export file: everything in a data folder in one checked file
+    merge.py, merge_data.py    combining two computers' data
+    merge_check.py          checking the combined data separately
+    importing.py            the steps of an import, undoing it, what is left to decide
     unfinished.py           an unfinished save found beside the data: keep, repair, leave out or ask
     practice.py             problem library + log-completion dialog
     updates.py              updates for a development copy (git); picks the right updater

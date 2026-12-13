@@ -69,11 +69,14 @@ def _settle(path: Path, backups: Path, choice: str) -> str:
             shutil.copyfile(folder / p.name, repaired.parent / p.name)
         alone_whole, repaired_whole = _whole(alone), _whole(repaired)
         same = alone_whole and repaired_whole and not convert.differences(alone, repaired)
+        one_journal = len(files) == 2 and files[1].name.endswith("-journal")
+        ours = _belongs(folder / path.name, folder / files[1].name) if one_journal else None
+        if ours is not False and alone_whole and repaired_whole and not same:
+            seen = _same_openings(alone, repaired, _pages(folder / files[1].name) if one_journal else [])
+            ours = seen if not seen or ours else None       # (proof needs both; one can rule it out)
     finally:
         shutil.rmtree(trial, ignore_errors=True)
     copies = f"A copy of both, as they were, is in\n{folder}"
-    one_journal = len(files) == 2 and files[1].name.endswith("-journal")
-    ours = _belongs(*(folder / p.name for p in files)) if one_journal else None
     if same:
         do = REPAIR
     elif repaired_whole and ours is not False and (ours or not alone_whole):
@@ -105,11 +108,14 @@ def _settle(path: Path, backups: Path, choice: str) -> str:
                            f"is using it. Close it, then open the app again. {copies}")
     if same:
         return ""
+    if do == REPAIR and not ours and alone_whole:
+        return f"The unfinished save beside your data was used, as you chose.\n\n{copies}"
     if do == REPAIR:
         return ("The app, or the computer, stopped while your data was being saved last time. That last "
                 f"save was not complete, so the data was repaired.\n\n{copies}")
-    return ("Beside your data was an unfinished save that belongs to another copy of it. It was not used, "
-            f"and your data was left as it is.\n\n{copies}")
+    why = ("that belongs to another copy of it. It was not used" if ours is False else
+           "that would have damaged it. It was not used" if not repaired_whole else "that you chose to leave out")
+    return f"Beside your data was an unfinished save {why}, and your data was left as it is.\n\n{copies}"
 
 
 def _keep(files: list[Path], backups: Path) -> Path:
@@ -151,38 +157,65 @@ def _whole(path: Path) -> bool:
         return False
 
 
-def _belongs(data: Path, journal: Path) -> bool | None:
-    """Does this journal belong to this data file? None: can't tell.
+def _pages(journal: Path) -> list[tuple[int, bytes]]:
+    """(number, contents) of the pages a journal holds, as they were before the save it belongs to."""
+    old, out, at = journal.read_bytes(), [], 0
+    while old[at:at + 8] == JOURNAL_MAGIC and len(old) >= at + 28:
+        count, _, _, sector, page = struct.unpack(">5I", old[at + 8:at + 28])
+        if page < 512 or sector < 28:
+            break
+        record = page + 8
+        if count == 0xFFFFFFFF:
+            count = (len(old) - at - sector) // record
+        for n in range(count):
+            start = at + sector + n * record
+            if start + 4 + page > len(old):
+                break
+            out.append((struct.unpack(">I", old[start:start + 4])[0], old[start + 4:start + 4 + page]))
+        at += sector + count * record
+        at += -at % sector
+    return out
 
-    A journal holds pages as they were before the save; a save first raises the counter on page 1 by
-    one. So any other counter in the data than the journal's, or one more, proves it is not. With the
-    same counter and the same page 1 it does belong. A changed page 1 (a long save may write it
-    early) or one more (it can also be somebody else's finished save) proves nothing."""
+
+def _belongs(data: Path, journal: Path) -> bool | None:
+    """Could this journal belong to this data file, going by the counter on page 1 that every save raises
+    by one? False: surely not. True: nothing speaks against it, but another copy of the data with as many
+    saves looks the same (see ``_same_openings``). None: can't tell; with one more than the journal's
+    the save may have been finished, here or in another copy."""
     with data.open("rb") as f:
         head = f.read(100)
-        size = data.stat().st_size
-        now = struct.unpack(">I", head[24:28])[0]
-        old = journal.read_bytes()
-        at, first = 0, None
-        while old[at:at + 8] == JOURNAL_MAGIC and len(old) >= at + 28:
-            count, _, pages, sector, page = struct.unpack(">5I", old[at + 8:at + 28])
-            if page < 512 or sector < 28:
-                return None
-            if count == 0 and at == 0:      # stopped before the data was touched
-                return size == pages * page
-            record = page + 8
-            if count == 0xFFFFFFFF:
-                count = (len(old) - at - sector) // record
-            for n in range(count):
-                start = at + sector + n * record
-                if old[start:start + 4] == b"\0\0\0\1" and first is None:
-                    first = old[start + 4:start + 4 + page]
-            at += sector + count * record
-            at += -at % sector
-        if first is None or len(first) < 100:
+        with journal.open("rb") as j:
+            begin = j.read(28)
+        if len(begin) == 28 and begin[:8] == JOURNAL_MAGIC:
+            count, _, pages, sector, page = struct.unpack(">5I", begin[8:])
+            if count == 0 and page >= 512 and sector >= 28:     # stopped before the data was touched
+                return data.stat().st_size == pages * page
+        first = next((p for n, p in _pages(journal) if n == 1), b"")
+        if len(first) < 100:
             return None
-        was = struct.unpack(">I", first[24:28])[0]
+        now, was = struct.unpack(">I", head[24:28])[0], struct.unpack(">I", first[24:28])[0]
         if now == was:
             f.seek(0)
             return True if f.read(len(first)) == first else None
         return None if now == (was + 1) & 0xFFFFFFFF else False
+
+
+def _same_openings(alone: Path, repaired: Path, pages: list) -> bool | None:
+    """Every opening of the app that saves leaves its own random mark in the data (recording.py), so two
+    copies that were both used since they were the same hold different ones. False: the journal comes from
+    data with another history than this file. True: it was made from data with this file's newest opening
+    in it. None: the marks can't tell (data from before them, or the journal doesn't have them)."""
+    found = []
+    for path in (alone, repaired):
+        with closing(convert._connect(path)) as conn:
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'writers'").fetchone():
+                return None
+            found.append(dict(conn.execute("SELECT uid, last FROM writers ORDER BY id").fetchall()))
+    now, before = found
+    if any(last > now.get(uid, -1) for uid, last in before.items()) \
+            or sum(before.get(uid) != last for uid, last in now.items()) > 1:
+        return False                        # (a save only ever adds, and to one opening)
+    if not before:
+        return None
+    newest = list(before)[-1].encode()
+    return True if any(newest in p for _, p in pages) else None

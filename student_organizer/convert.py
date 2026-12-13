@@ -298,10 +298,24 @@ def safely(path: Path, backups: Path, label: str, needed: Callable, change: Call
            intended: Callable[..., tuple[list[Intended], dict[str, Callable]]]):
     """Convert the database at ``path``. ``needed(conn)`` is asked again once nobody else can write, and
     of the converted copy (then it must be False); ``change(file)`` converts a copy; ``intended(conn)``
-    lists the changes that are meant to happen, and the functions their SQL uses. Returns (kept copy,
-    connection): keep the connection until the data is closed. It holds the lock on the replaced file,
-    so another copy of the app that still has that file open is told the data is locked instead of
-    saving into a file that is gone."""
+    lists the changes that are meant to happen, and the functions their SQL uses. Returns what
+    ``change_data`` does."""
+    def check(original, copy, holder):
+        _check(original, copy, *intended(holder))
+        with closing(_connect(copy)) as done:
+            if needed(done):
+                raise NotConverted("The conversion did not do everything it should.")
+    return change_data(path, backups, label, change, check, _message, needed)
+
+
+def change_data(path: Path, backups: Path, label: str, change: Callable[[Path], None],
+                check: Callable[[Path, Path, sqlite3.Connection], None],
+                words: Callable[[BaseException, Path | None], str], needed: Callable = lambda conn: True):
+    """The steps at the top of this file, for any change of a whole database. ``check(original, changed
+    copy, locked connection)`` raises NotConverted unless all is well; ``words(error, kept copy)`` is what
+    the person reads if anything fails. Returns (kept copy, connection): keep the connection until the
+    data is closed. It holds the lock on the replaced file, so another copy of the app that still has that
+    file open is told the data is locked instead of saving into a file that is gone."""
     if path.is_symlink():
         path = path.resolve()           # replace the data, not the shortcut to it
     work = path.with_name(f"{WORKING}{uuid.uuid4().hex}.db")
@@ -326,10 +340,7 @@ def safely(path: Path, backups: Path, label: str, needed: Callable, change: Call
         _copy(path, work)
         change(work)
         shutil.copymode(path, work)
-        _check(path, work, *intended(holder))
-        with closing(_connect(work)) as done:
-            if needed(done):
-                raise NotConverted("The conversion did not do everything it should.")
+        check(path, work, holder)
         save_to_disk(work)
         _swap(work, path, keep, holder, before)
     except BaseException as exc:
@@ -337,7 +348,7 @@ def safely(path: Path, backups: Path, label: str, needed: Callable, change: Call
             holder.close()
         _remove(work)
         if isinstance(exc, Exception):
-            raise NotConverted(_message(exc, keep)) from exc
+            raise NotConverted(words(exc, keep)) from exc
         raise
     try:
         save_to_disk(path.parent)

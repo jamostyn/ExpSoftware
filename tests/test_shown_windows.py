@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from student_organizer import app as appm
-from student_organizer import richtext, sessions, todos
+from student_organizer import exchange, exchange_window, importing, merge, merge_data, richtext, sessions, todos
 from student_organizer.datepicker import CalendarPopup
 from student_organizer.email_templates import TemplatesDialog
 from student_organizer.email_update import UpdateWindow
@@ -25,7 +25,7 @@ from tests.app_case import AppCase
 from tests.helpers import ON_GITHUB
 
 # The buttons that finish or leave a window: never inside a part that scrolls.
-MAIN_BUTTONS = ("Save", "Cancel", "Close", "Done", "Write update")
+MAIN_BUTTONS = ("Save", "Cancel", "Close", "Done", "Write update", "OK", "Import", "Same student", "Use the other")
 LONG_NAME = "Made-up " + "Longnamed " * 14
 LONG_TITLE = "a made-up session title that goes on and on " * 4
 LONG_NOTE = ("A made-up note that goes on for several lines, with a verylongwordthatcannotbebrokenanywhere"
@@ -173,6 +173,14 @@ class ShownWindows(AppCase):
                                        lambda t: None), SettingsDialog),
             "calendar": lambda: self.open_windows(
                 lambda: CalendarPopup(app, date(2027, 1, 1)), CalendarPopup),
+            "export done": lambda: self.open_windows(lambda: exchange_window.Ask(
+                app, "Export data", LONG_NOTE, ["Show in folder", "OK"], "OK"), exchange_window.Ask),
+            "undo last import": lambda: self.open_windows(lambda: exchange_window.Ask(
+                app, "Undo last import", LONG_NOTE, ["Undo import and everything since", "Cancel"], "Cancel"),
+                exchange_window.Ask),
+            "import": self.import_window,
+            "differences, a text": lambda: self.differences(False),
+            "differences, a student": lambda: self.differences(True),
             "library": lambda: [ProblemLibrary(app, db)],
             "templates": lambda: [TemplatesDialog(app, db)],
             "write update, step 1": lambda: [UpdateWindow(app, db, self.sid)],
@@ -185,6 +193,20 @@ class ShownWindows(AppCase):
             found += self.check_smallest(opened[0], label)
             self.close(opened[0])
         self.finish(found)
+
+    def import_window(self):
+        rec = merge_data.Rec("students", "x", row={"name": LONG_NAME})
+        report = merge.Report(added=[rec] * 150, deleted=[(rec, [rec] * 150)] * 40)
+        prepared = importing.Prepared(self.tmp, self.tmp, exchange.Exported("x", LONG_NAME, "2026-12-13T10:00:00Z", None, {}),
+                                      report, {}, {})
+        return self.open_windows(lambda: exchange_window.ImportWindow(self.app, prepared, importing.preview(prepared)),
+                                 exchange_window.ImportWindow)
+
+    def differences(self, student):
+        item = importing.Difference("x", LONG_TITLE, "Primary parent / counselor", LONG_NOTE, LONG_NOTE,
+                                    (LONG_NAME, "2026-12-13T10:00:00Z"), (LONG_NAME, "2026-12-13T10:00:00Z"), student)
+        with mock.patch.object(importing, "open_questions", return_value=[item] * 125):
+            return self.open_windows(lambda: exchange_window.DifferencesWindow(self.app), exchange_window.DifferencesWindow)
 
     def finished_update(self):
         win = UpdateWindow(self.app, self.db, self.sid)

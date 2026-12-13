@@ -58,8 +58,41 @@ CREATE TABLE IF NOT EXISTS field_changes (  -- the latest change of each part of
     base     TEXT,                          -- of a row older than these records: what the part held then
     UNIQUE (record, part)
 );
+
+CREATE TABLE IF NOT EXISTS aliases (        -- another identity found to be the same row (merge.py)
+    uid      TEXT PRIMARY KEY,
+    record   INTEGER NOT NULL REFERENCES identity(id),
+    old_key,                                -- as in identity: to know the row again in an old backup
+    old_at   TEXT,
+    old_print TEXT
+);
+
+CREATE TABLE IF NOT EXISTS questions (      -- left for the person to decide after an import; kept once decided
+    id       INTEGER PRIMARY KEY,
+    uid      TEXT NOT NULL UNIQUE,          -- made from what it is about: the same on both computers
+    record   INTEGER NOT NULL REFERENCES identity(id),
+    other    INTEGER REFERENCES identity(id),   -- the same student? Then the second one
+    part     TEXT NOT NULL DEFAULT '',      -- or which part was changed on both computers
+    unused   TEXT NOT NULL DEFAULT '',      -- the text that is not in use, {column: value}
+    used_by  TEXT NOT NULL DEFAULT '',      -- where and when (UTC) each of the two was saved
+    used_at  TEXT NOT NULL DEFAULT '',
+    unused_by TEXT NOT NULL DEFAULT '',
+    unused_at TEXT NOT NULL DEFAULT '',
+    made     TEXT NOT NULL,                 -- UTC
+    decided  TEXT NOT NULL DEFAULT ''       -- empty: open; else what was chosen
+);
+
+CREATE TABLE IF NOT EXISTS imports (        -- every import that is part of this data
+    id       INTEGER PRIMARY KEY,
+    file_id  TEXT NOT NULL,                 -- the export file's own id
+    computer TEXT NOT NULL DEFAULT '',
+    exported_at TEXT NOT NULL DEFAULT '',   -- UTC
+    at       TEXT NOT NULL,                 -- UTC
+    kept     TEXT NOT NULL DEFAULT '',      -- the copy from just before, in backups/
+    changes  INTEGER NOT NULL DEFAULT 0     -- how many changes the records held then
+);
 """
-OURS = ("writers", "identity", "field_changes")
+OURS = ("writers", "identity", "field_changes", "aliases", "questions", "imports")
 
 # Columns that only make sense together count as one part, named after the first. Every other
 # column is a part of its own.
@@ -104,11 +137,16 @@ def fingerprint(*values) -> str:
     return h.hexdigest()[:32]
 
 
+def quoted(name: str) -> str:
+    """A column's name in SQL. Another tool may have added one called 'order' or 'shoe size'."""
+    return '"' + name.replace('"', '""') + '"'
+
+
 def _print_sql(row: str, columns) -> str:
     """``fingerprint`` of these columns of a row, in SQL."""
     return "fingerprint({})".format(", ".join(
-        f"typeof({row}.{c}), CASE typeof({row}.{c}) WHEN 'text' THEN CAST({row}.{c} AS BLOB) ELSE {row}.{c} END"
-        for c in columns))
+        f"typeof({v}), CASE typeof({v}) WHEN 'text' THEN CAST({v} AS BLOB) ELSE {v} END"
+        for v in (f"{row}.{quoted(c)}" for c in columns)))
 
 
 def _columns(conn, table: str) -> tuple[list[str], list[str]]:
@@ -159,12 +197,13 @@ def start(conn, tables, computer: str = "") -> None:
             f"CREATE TEMP TRIGGER record_key_{t} BEFORE UPDATE OF {', '.join(keys)} ON main.{t} WHEN {moved} "
             f"BEGIN SELECT RAISE(ABORT, 'the id of a row must not change'); END")
         for part, columns in parts_of(conn, t).items():
-            changed = " OR ".join(f"old.{c} IS NOT new.{c} COLLATE BINARY" for c in columns)
+            changed = " OR ".join(f"old.{quoted(c)} IS NOT new.{quoted(c)} COLLATE BINARY" for c in columns)
+            named = part.replace("'", "''")
             base = _print_sql("old", [c for c in columns if c != "utc_offset"])
             conn.execute(
-                f"CREATE TEMP TRIGGER record_{t}_{part} AFTER UPDATE OF {', '.join(columns)} ON main.{t} "
+                f"CREATE TEMP TRIGGER {quoted(f'record_{t}_{part}')} AFTER UPDATE OF {', '.join(map(quoted, columns))} ON main.{t} "
                 f"WHEN {changed} BEGIN {stamp}"
-                f"INSERT INTO field_changes (record, part, writer, n, at, base) SELECT i.id, '{part}', w.id, w.last, "
+                f"INSERT INTO field_changes (record, part, writer, n, at, base) SELECT i.id, '{named}', w.id, w.last, "
                 f"{NOW}, CASE WHEN i.writer IS NULL THEN {base} END FROM identity i, writers w "
                 f"WHERE i.{new.replace(' AND ', ' AND i.')} AND w.uid = {ME} "
                 "ON CONFLICT (record, part) DO UPDATE SET writer = excluded.writer, n = excluded.n, at = excluded.at; "

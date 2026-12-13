@@ -59,11 +59,13 @@ here before the release script will run.
   every entry with your original. Only if everything is there does the converted copy take its place. If anything goes
   wrong, your data stays exactly as it was and you are told why. Before you say yes, close the app everywhere else it
   has this data open.
-- **Each computer keeps its own data.** The app no longer suggests a folder shared through Google Drive or a similar
-  service. To carry on on another computer: close the app, copy the whole data folder there, and choose the copy (the
-  README has the steps). Copying replaces what that computer had; it does not combine the two.
-- Getting ready for combining the data of two computers in a later version: the app now remembers, inside your data,
-  which entries are the same ones and what was changed or deleted when. Nothing looks different yet.
+- **Work on two computers.** **File → Export data…** puts everything in one file; **File → Import data…** on the other
+  computer adds what is new there to what that computer has. You first see a list of what would be added, changed and deleted, and nothing
+  happens until you click *Import*. If the same box was changed on both computers, the one saved later is used and the
+  other text is kept: **File → Differences to look at…** shows the two side by side, and you choose. If the app can't tell
+  whether two students are the same person, it keeps both and asks there. **File → Undo last import…** takes an import back.
+  The export file has no password: delete it once you have imported it. Both computers need this version.
+- Each computer keeps its own data folder. The app no longer suggests a folder shared through Google Drive or a similar service.
 - If the app or the computer stopped in the middle of a save, the app now says so when it opens your data, keeps a copy
   of everything as it was, and asks you when it can't tell whether the unfinished save belongs to this data.
 - A data folder whose main file is missing (moved, only partly copied, or taken off the computer by iCloud) no longer gets a

@@ -28,7 +28,7 @@ def changes(conn) -> dict:
 
 
 def everything(conn) -> list:
-    return [tuple(r) for t in recording.OURS for r in conn.execute(f"SELECT * FROM {t} ORDER BY id")]
+    return [tuple(r) for t in recording.OURS for r in conn.execute(f"SELECT * FROM {t} ORDER BY rowid")]
 
 
 class Recorded(Case):
@@ -57,6 +57,19 @@ class Recorded(Case):
                         db.conn.execute("DELETE FROM field_changes")
                         db.conn.execute(f"UPDATE {table} SET {column} = ? WHERE rowid = ?", (new, rowid))
                         self.assertEqual([(t, p) for t, _, p in changes(db.conn)], [(table, part)])
+
+    def test_columns_another_tool_added_do_not_stop_the_app(self):
+        """Catches: data that converts and then can't be opened, because somebody added a column whose name
+        needs quotes; or its changes not being recorded."""
+        folder = self.old("13")
+        names = ["shoe size", "order", 'a "b"', "it's"]
+        with closing(sqlite3.connect(folder / "organizer.db")) as conn:
+            for name in names:
+                conn.execute(f"ALTER TABLE todos ADD COLUMN {recording.quoted(name)} TEXT DEFAULT 'x'")
+        db = self.open_db(folder)
+        for name in names:
+            db.conn.execute(f"UPDATE todos SET {recording.quoted(name)} = 'y' WHERE id = 3")
+        self.assertEqual({p for _, _, p in changes(db.conn)}, set(names))
 
     def test_columns_that_only_make_sense_together_are_one_part(self):
         """Catches: a text recorded apart from its formatting, or a time from its zone, so that combining

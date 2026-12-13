@@ -74,12 +74,15 @@ relies on `PRAGMA foreign_keys = ON` being set at connect time.
 | `writers` | one opening of the app that changed something | `uid` (random, new at every opening), `computer` (network name, only for people to read), `started` (UTC), `last` (the highest number it has given out; stored, never worked out again) |
 | `identity` | who a row of any table above is, deleted rows too | `uid` (random, permanent); `tbl`, `row_key` (the row's id, `student,subject` or `student,tag` for a link); `writer`, `n`, `at`: who made it, with which number, when (all empty: older than these records); `deleted_writer`, `deleted_n`, `deleted_at` (empty text in the last: gone before these records began, or deleted by a program that doesn't record); `old_key`, `old_at`, `old_print`: of an older row, its id, `created_at` and fingerprint when it got its identity |
 | `field_changes` | the latest change of one part of a row | `record` (-> `identity.id`), `part`, `writer`, `n`, `at`; `base`: of an older row, the fingerprint of what the part held before its first change. Removed when the row is deleted |
+| `aliases` | another identity found to be the same row (joined by an import) | `uid`; `record` (-> `identity.id`); `old_key`, `old_at`, `old_print` as in `identity` |
+| `questions` | what an import left for the person to decide; stays once decided | `uid` (made from what it is about: the same on both computers); `record`; `other`: the second of two students that may be the same; or `part` with `unused`: the text not in use, as JSON `{column: value}` (a row as `{"row": identity}`, bytes as `{"hex": ...}`); `used_by`/`used_at`, `unused_by`/`unused_at`: computer and time (UTC) of each; `made`; `decided`: empty = open, else `kept`, `swapped`, `same`, `different` |
+| `imports` | every import that is part of this data | `file_id` (the export's `id`), `computer`, `exported_at`, `at` (UTC), `kept` (the copy from before it, in `backups/`), `changes` (the sum of `writers.last` then: what came since can be counted) |
 
 ### Who is who and what changed (`recording.py`, inside version 14)
 
-Meant for combining the data of two computers later; nothing in the app reads it yet. A row's id is only a counter of this
+What an import rests on (see "Import" below). A row's id is only a counter of this
 one file, so every row also has a random identity. **The database does the recording itself**: at every opening
-`recording.start` makes triggers for every table in `db.RECORDED` (all but the three above) from its columns as they are.
+`recording.start` makes triggers for every table in `db.RECORDED` (all but these six) from its columns as they are.
 They belong to the connection and are not in the file. They also see rows deleted because their student was, and are part
 of the same save, so an undone save leaves no record. A change to the same value records nothing.
 
@@ -137,8 +140,11 @@ Converting stored data never loses any. How that is met (`convert.py`, used by `
 1. `settle_unfinished()` (`unfinished.py`), on every opening, before SQLite sees the data: a file of an unfinished save
    beside it (`-journal`, `-wal`) would be used by SQLite without asking whose it is. Both files are copied to
    `backups/unfinished-<when>-<random>/` (never pruned; the same pair only once), then the data is tried on copies with
-   and without it. It is used if it is this data's (its counter and page 1 say so) or only the repaired data is whole;
-   left out if it is another copy's or doesn't help; if neither can be told, the app asks (`Unsettled`). Either way the
+   and without it. It is used if it is surely this data's or if only the repaired data is whole; left
+   out if it is surely another copy's or doesn't help; if neither can be told, the app asks (`Unsettled`). The counter of
+   saves on page 1 can only rule it out (another copy may have been saved as often). Proof is in the marks each opening
+   leaves (`writers`, below): the repaired data holds an opening this file doesn't know, or more than one differs: another
+   copy's; the journal's pages hold this file's newest opening: its own. Data from before those marks has no proof. Either way the
    person is told where the copies are. Empty or finished leftovers and `-shm` are harmless and only removed when converting.
    Missing or empty data where there are signs of some (the app's other files, `organizer*`, iCloud's `.<name>.icloud`
    stubs) is refused, never replaced by a new database, and so is data from a newer version or that can't be read.
@@ -224,6 +230,52 @@ rows and a message; the file is still kept.
 Known problem: in a table CSV, a `Section` header is mapped to **topic**, and
 if the sheet also has a `Topic` column the real topic is dropped
 (`importers.py:64`, `:80`).
+
+## Export file
+
+`ExpSoftware data YYYY-MM-DD.expsoftware` (`exchange.py`): a zip file, without a password, with
+
+- `contents.json`: `kind` ("ExpSoftware data"), `format` (1; raised when an older app could not read the file properly), `app`,
+  `data_version` (the database's version), `id` (random), `computer`, `exported_at` (UTC), and `files`: `name`, `size` and `sha256`
+  of every file in it;
+- `organizer.db`: a copy of the database, compared with the original, then packed so that deleted entries can't be read in it;
+- `update_templates.json`, `update_words.json` and everything under `problem_files/` and `updates/` (not names that begin with a
+  dot). Not the backups.
+
+It appears under its name only when it has been read back whole. Reading one (`exchange.unpack`) refuses, with nothing
+changed: anything not listed or not matching its size and SHA-256, names outside those places, a newer `format` or
+`data_version`, a damaged database. A database of an older version is converted in the unpacked copy. The unpacked files get names
+of our own in `exchange-<random>/` in the data folder, removed afterwards.
+
+## Import
+
+`importing.py` (the steps), `merge.py` (the rules, on `merge_data.py`), `merge_check.py` (the check, its own code). Nothing is changed until the person
+says Import; then: files are added (never overwritten: a taken name gets a mark made from the contents, names are made safe for
+Windows), a checked copy is kept as `backups/before-import-<when>.db` (with `...-update_templates.json` and `...-update_words.json`;
+never pruned), the merge is done on another copy, checked against both originals, and put in place in one step. Email templates are
+added after that; ours are never changed.
+
+**Rules.** A side *knows* a change if it has seen that number of that writer. Where a part of a row differs:
+- exactly one side knows the other's change: it saw that text and changed it. Its text is used, nobody is asked;
+- otherwise the one saved later is used, by each computer's clock, and the other goes into `questions`. Without times (from before the records) a text wins
+  from an empty one, then the longer one;
+- a part of an older row whose `base` is what the other side still holds: the changed one is used, nobody is asked;
+- `position` and `done_attempt_id` follow the newer one without a question; a blank that loses is not asked about.
+
+A row deleted there goes here only if the deletion is recorded and that side had seen everything in it and under it. Otherwise it stays, with what
+was deleted along with it. Never because of something from before the records, nor while it is open whether a student is the same as another.
+
+Rows with different identities are matched by what they held when the records began, then by id, time and name, then by being the
+same in every detail under the same student; subjects and tags by name, contacts by name and relationship. Students only by the first two;
+the same name, or the same id and time, makes a question. Joining two rows makes one identity an alias of the other (the smaller one
+stays) and is never a deletion. "Two different students" is remembered; if they were joined on the other computer, the person is asked
+before anything is imported.
+
+Every choice comes out the same on both computers, and gets the same stamp (a `writers` row made from what was chosen between), so after each has imported
+the other both hold the same. Our own row ids never change, and a new row never gets an id that was ever used here.
+
+**Undo** puts `kept` back through the same steps, after keeping the data as it is (`before-undo-<when>.db`). **Use the other** (Differences) is
+an ordinary change, and the text it replaces takes its place in `questions`. **Same student** joins on a copy, also checked (`before-joining-<when>.db`).
 
 ## Window row ids
 

@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import sqlite3
 import sys
 import tkinter as tk
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from . import __version__, config, in_use, sessions, times, todos, updates
+from . import __version__, config, exchange_window, importing, in_use, sessions, times, todos, updates
 from .compat import (ACCENT, FILE_MANAGER, IS_MAC, IS_WIN, MOD_KEY, MOD_LABEL, MUTED,
                      RIGHT_CLICK_EVENTS, TAB_TITLE_PADDING, TABBED_AREA_PADDING, TEXT_FG,
                      enable_dpi_awareness, open_path, refresh_timezone, resource_path,
@@ -155,6 +157,14 @@ class App(tk.Tk):
         filem.add_command(label="Settings…", command=self._open_settings)
         filem.add_command(label="Change data folder…", command=self._choose_folder)
         filem.add_command(label=f"Open data folder in {FILE_MANAGER}", command=self._open_folder)
+        filem.add_separator()
+        filem.add_command(label="Export data…", command=lambda: self._exchange(exchange_window.export_data, alone=False))
+        filem.add_command(label="Import data…", command=lambda: self._exchange(exchange_window.import_data))
+        filem.add_separator()
+        self._file_menu, self._differences_at = filem, filem.index("end") + 1
+        filem.add_command(label="", command=lambda: self._exchange(exchange_window.DifferencesWindow))
+        filem.add_command(label="", command=lambda: self._exchange(exchange_window.undo_import))
+        self.count_differences()
         filem.add_separator()
         filem.add_command(label="Exit", command=self._quit)
         menubar.add_cascade(label="File", menu=filem)
@@ -788,6 +798,7 @@ class App(tk.Tk):
         self._load_students()
         self.todo_tab.reload()      # (the student's own tab is redone by _load_students)
         self.nav.reset()            # places in the old data folder mean nothing here
+        self.count_differences()
         return True
 
     def _settle_unfinished(self, folder: Path) -> bool:
@@ -948,7 +959,10 @@ class App(tk.Tk):
         if not confirm(self, "Delete student",
                        f"Permanently delete {row['name']} and ALL of their contacts, sessions, "
                        "parent messages and practice history?\n\nTip: to just hide a student, edit "
-                       "them and untick 'Active student' instead."):
+                       "them and untick 'Active student' instead."
+                       + ("\n\nAfter an import the app could not tell whether this is the same student as another "
+                          "one. If so, don't delete it: choose File > Differences to look at, then Same student."
+                          if importing.maybe_the_same(self.db.conn, self.student_id) else "")):
             return
         self.db.delete_student(self.student_id)
         self.student_id = None
@@ -1530,6 +1544,66 @@ class App(tk.Tk):
             in_use.release(self.db.data_dir, self._lock)
             self.db.close()
         self._lock = ""
+
+    # -- carrying data between computers (exchange_window.py) ----------------
+    def _exchange(self, action, alone: bool = True):
+        """One of the File menu's export and import commands. ``alone``: it may replace the data, so no
+        other window may still be using it."""
+        if not self.db:
+            return
+        others = [w for w in self.winfo_children() if isinstance(w, tk.Toplevel) and w.winfo_exists()]
+        if alone and others:
+            messagebox.showinfo(APP_TITLE, "Close the other windows of the app first.", parent=self)
+            return
+        action(self)
+        self.count_differences()
+
+    def count_differences(self):
+        """The menu says how much is left to look at, and which import can be undone."""
+        left, last = 0, None
+        if self.db:
+            left, last = importing.count_open(self.db.conn), importing.last_import(self.db.conn, self.db.data_dir)
+        day = exchange_window.local_time(last.at).split(", ")[0] if last else ""
+        for at, label, on in ((0, f"Differences to look at ({left})…" if left else "Differences to look at…", left),
+                              (1, f"Undo last import ({day})…" if last else "Undo last import…", last)):
+            self._file_menu.entryconfigure(self._differences_at + at, label=label, state="normal" if on else "disabled")
+
+    @contextmanager
+    def busy(self):
+        self.configure(cursor="watch")
+        self.update_idletasks()
+        try:
+            yield
+        finally:
+            self.configure(cursor="")
+
+    def data_changed(self):
+        """Anything may be different: show everything again."""
+        self._load_students()
+        self.todo_tab.reload()
+        self.nav.reset()
+
+    def replace_data(self, title: str, work, parent=None):
+        """Close the data, let ``work(folder)`` put other data in its place, open it again. -> what it
+        returned; None (and the person is told) if it failed, with the data as it was."""
+        folder, sid = self.db.data_dir, self.student_id
+        done = failed = None
+        with self.busy():
+            self._let_go()
+            self.db = None
+            try:
+                done = work(folder)
+            except (NotConverted, OSError, sqlite3.Error) as exc:
+                failed = reason(exc)
+        opened = self._open_db(folder)
+        if done:
+            self.db.hold(done.holder) if opened else done.holder.close()
+        if opened and sid is not None and self.db.get_student(sid):
+            self.student_id = sid
+            self._load_students()
+        if failed:
+            messagebox.showwarning(title, failed, parent=parent or self)
+        return done
 
     def _watch_in_use(self):
         """Say so, once, if another computer has opened our data since we did."""
