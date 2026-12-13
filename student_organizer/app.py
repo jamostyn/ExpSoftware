@@ -24,14 +24,15 @@ from .places import Place
 from .places import exists as place_exists
 from .datepicker import DateTimeField
 from .session_form import MEETING_FIELDS, subject_choices, validate_meeting
-from .convert import NotConverted
-from .db import Database, NewerData, must_convert
+from .convert import NotConverted, reason
+from .db import Database, NewerData, must_convert, settle_unfinished
 from .practice import CompletionDialog, ProblemLibrary, assignment_label, result_text, score_of
 from .settings_dialog import SettingsDialog
 from .school import format_grad, year_label
 from .student_form import STUDENT_FIELDS, contact_fields, form_values, validate_student
 from .name_lists import NameListDialog
 from .times import DATETIME_FMT, normalize_datetime, now_str
+from .unfinished import LEAVE_OUT, REPAIR, Unsettled
 from .update_button import CHECK, UpdateButton
 from .rich_box import RichText
 from .scroll_body import ScrollBody
@@ -764,6 +765,8 @@ class App(tk.Tk):
             self._kept_out = True
             return False
         try:
+            if not self._settle_unfinished(folder):
+                return False
             if must_convert(folder) and not self._agree_to_convert(folder):
                 return False
             new_db = Database(folder)
@@ -772,7 +775,7 @@ class App(tk.Tk):
             messagebox.showwarning(APP_TITLE, str(exc), parent=self)
             return False
         except Exception as exc:
-            messagebox.showerror(APP_TITLE, f"Couldn't open data in {folder}:\n\n{exc}",
+            messagebox.showerror(APP_TITLE, f"Couldn't open data in {folder}:\n\n{reason(exc)}",
                                  parent=self)
             return False
         self._let_go()
@@ -785,6 +788,25 @@ class App(tk.Tk):
         self._load_students()
         self.todo_tab.reload()      # (the student's own tab is redone by _load_students)
         self.nav.reset()            # places in the old data folder mean nothing here
+        return True
+
+    def _settle_unfinished(self, folder: Path) -> bool:
+        """Deal with an unfinished save beside the data, and say what was done. False: open nothing."""
+        try:
+            done = settle_unfinished(folder)
+        except Unsettled as exc:
+            answer = messagebox.askyesnocancel(
+                APP_TITLE, f"{exc}\n\nHow should the data be opened?\n\n"
+                "Yes: the app or this computer stopped while saving here. Repair the data with it.\n"
+                "No: the folder was copied, or used on another computer, since. Leave the unfinished save "
+                "out and use the data as it is.\nCancel: open nothing for now.",
+                icon="warning", parent=self)
+            if answer is None:
+                self._kept_out = True
+                return False
+            done = settle_unfinished(folder, REPAIR if answer else LEAVE_OUT)
+        if done:
+            messagebox.showinfo(APP_TITLE, done, parent=self)
         return True
 
     def _agree_to_convert(self, folder: Path) -> bool:

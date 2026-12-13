@@ -333,6 +333,7 @@ student_organizer/
     app.py                  main window
     db.py                   SQLite storage, schema, upgrades, backups
     convert.py              converting older data: checked copy, compare, switch in one step
+    unfinished.py           an unfinished save found beside the data: keep, repair, leave out or ask
     practice.py             problem library + log-completion dialog
     updates.py              updates for a development copy (git); picks the right updater
     release_update.py       updates for the packaged app: find, download, check

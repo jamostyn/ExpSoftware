@@ -15,8 +15,9 @@ from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
-from student_organizer import convert
+from student_organizer import convert, unfinished
 from student_organizer import db as dbm
+from student_organizer.times import local_offset
 from tests import old_folders
 from tests.helpers import PROJECT_ROOT, TempFolderCase, all_tables
 
@@ -45,7 +46,8 @@ def meant(table: str, column: str, was: dict, now: dict, version: str) -> bool:
     """Is this changed value one the conversion is supposed to change, and to the right thing?"""
     old, new = was[column], now[column]
     if column == "utc_offset":
-        return old[1] is None and new[0] == b"integer"
+        at = was[dbm.TIMES[table]]
+        return old[1] is None and new == (b"integer", local_offset(words(at)))
     if table == "students" and column in ("first_name", "last_name"):
         name = words(was["name"]).split()
         before = f"{words(was['first_name'])} {words(was['last_name'])}".split()
@@ -56,6 +58,10 @@ def meant(table: str, column: str, was: dict, now: dict, version: str) -> bool:
     if table == "students" and column == "notes" and version == "earliest":
         notes, grade = words(old), words(was["grade"])
         return bool(grade) and words(new) == notes + ("\n\n" if notes else "") + f"(Old grade setting: {grade})"
+    if table == "students" and column == "notes" and "first_name" in was:
+        notes, first, last = words(old), words(was["first_name"]), words(was["last_name"])
+        return (f"{first}{last}" != "" and f"{first} {last}".split() != words(was["name"]).split() and words(new)
+                == notes + ("\n\n" if notes else "") + f"(First and last name before: {first} / {last})")
     return False
 
 
@@ -285,6 +291,116 @@ class Refused(Case):
                     self.refused(folder, "did not match")
         dbm.Database(original).close()              # and without the planted mistakes it converts
 
+    def test_wrong_values_where_the_conversion_fills_something_in_are_refused(self):
+        """Catches: a wrong time zone, name, year, subject, role or mark written by the conversion itself
+        getting through because only old values are compared; or a new row that belongs to nobody."""
+        spoil = {
+            "zone": ("12", "UPDATE meetings SET utc_offset = 99999 WHERE utc_offset <> -300"),
+            "zone, new": ("6", "UPDATE meetings SET utc_offset = 99999"),
+            "names": ("12", "UPDATE students SET first_name = last_name, last_name = first_name"),
+            "no parent": ("12", "UPDATE students SET no_parent = 1"),
+            "no counselor": ("12", "UPDATE students SET no_counselor = 1"),
+            "role, new": ("13", "UPDATE contacts SET role = ''"),
+            "subject": ("10", "UPDATE meetings SET subject = 'Other'"),
+            "year": ("earliest", "UPDATE students SET grad_date = '1999'"),
+            "empty new column": ("13", "UPDATE todos SET due = '2026-01-01'"),
+            "orphan": ("5", "INSERT INTO contacts (student_id, name) VALUES (4242, 'x')")}
+        real = dbm.Database._mark_contact_roles
+        for name, (version, sql) in spoil.items():
+            with self.subTest(name):
+                folder = self.old(version, name)
+
+                def spoiled(db, sql=sql):
+                    real(db)
+                    db.conn.commit()            # (the next line does nothing within a transaction)
+                    db.conn.execute("PRAGMA foreign_keys = OFF")
+                    db.conn.execute(sql)
+                with mock.patch.object(dbm.Database, "_mark_contact_roles", spoiled):
+                    self.refused(folder, "no longer belong to anything" if name == "orphan" else "did not match")
+
+    def test_a_typed_split_that_no_longer_fits_the_name_stays_readable(self):
+        """Catches: a first and last name somebody typed replaced without a trace they can see."""
+        folder = self.old("13")
+        with closing(sqlite3.connect(folder / "organizer.db")) as conn:
+            conn.execute("UPDATE students SET name = 'Beth Other', first_name = 'Mary Ann', last_name = 'Smith', "
+                         "notes = 'mine' WHERE id = 3")
+            conn.commit()
+        db = dbm.Database(folder)
+        self.addCleanup(db.close)
+        got = db.get_student(3)
+        self.assertEqual((got["first_name"], got["last_name"]), ("Beth", "Other"))
+        self.assertEqual(got["notes"], "mine\n\n(First and last name before: Mary Ann / Smith)")
+
+    def test_both_copies_are_on_the_disk_before_the_switch(self):
+        """Catches: a power cut just after the switch leaving an empty or cut-short file, because the
+        converted copy (after its last change) or the kept copy was never really written."""
+        steps = []
+        names = {"save_to_disk": lambda path: f"saved {path.name.split('-')[0]}",
+                 "_check": lambda *a: "checked", "_swap": lambda *a: "switched"}
+        with mock.patch.multiple(convert, **{
+                name: (lambda *a, real=getattr(convert, name), say=say: (steps.append(say(*a)), real(*a))[1])
+                for name, say in names.items()}):
+            dbm.Database(self.old()).close()
+        done = steps[:steps.index("switched")]
+        self.assertIn("saved unchecked", done)
+        self.assertIn("saved converting", done[done.index("checked"):])
+
+    def test_technical_errors_become_plain_words(self):
+        """Catches: "UNIQUE constraint failed: ..." shown to a tutor as the whole explanation."""
+        folder = self.old("half converted")
+        with closing(sqlite3.connect(folder / "organizer.db")) as conn:
+            conn.execute("DROP INDEX idx_contacts_role")
+            conn.execute("UPDATE contacts SET role = 'counselor', student_id = 3")
+            conn.commit()
+        self.refused(folder, "can't go together")
+
+    def test_data_that_cannot_be_looked_at_is_not_opened(self):
+        """Catches: a moment's trouble reading the data taken for "nothing to convert", and old data
+        opened as it is."""
+        folder = self.old()
+        was = (folder / "organizer.db").read_bytes()
+        for trouble in (sqlite3.OperationalError("disk I/O error"), TypeError("made up")):
+            with mock.patch.object(dbm, "_needs_conversion", side_effect=trouble), \
+                    self.assertRaises(convert.NotConverted) as caught:
+                dbm.Database(folder)
+            self.assertIn("could not be read", str(caught.exception))
+        self.assertEqual((folder / "organizer.db").read_bytes(), was)
+
+    def test_any_sign_of_earlier_data_stops_a_new_empty_database(self):
+        """Catches: a folder whose database iCloud has taken away (a hidden stub), or that still holds the
+        app's other files, silently getting a new empty one."""
+        for n, sign in enumerate((".organizer.db.icloud", "backups/.before-v14.db.icloud", "update_templates.json",
+                                  "update_words.json", "updates/Sam Lee/x.pdf", "problem_files/x.csv", "in-use.json",
+                                  "organizer.db-journal", "organizer (1).db", "converting-x.db")):
+            with self.subTest(sign):
+                folder = self.tmp / f"signs {n}"
+                (folder / sign).parent.mkdir(parents=True)
+                (folder / sign).write_bytes(b"x")
+                with self.assertRaises(convert.NotConverted) as caught:
+                    dbm.Database(folder)
+                self.assertIn("there was some here before", str(caught.exception))
+                self.assertFalse((folder / "organizer.db").exists())
+        fresh = self.tmp / "fresh"
+        fresh.mkdir()
+        (fresh / ".DS_Store").write_bytes(b"x")
+        dbm.Database(fresh).close()                 # an ordinary empty folder still starts empty
+
+    def test_cleaning_up_backups_never_takes_the_kept_copies(self):
+        """Catches: before-v14.db (or the files of an unfinished save) deleted as one of the oldest
+        backups after enough openings."""
+        folder = self.old()
+        backups = folder / "backups"
+        dbm.Database(folder).close()
+        for name in ("before-v14-2.db", "unfinished-x.db"):
+            shutil.copy(backups / KEPT, backups / name)
+        for n in range(dbm.MAX_BACKUPS + 5):
+            (backups / f"organizer-20260201-0000{n:02}.db").write_bytes(b"x")
+        kept = {p: p.read_bytes() for p in (backups / KEPT, backups / "before-v14-2.db", backups / "unfinished-x.db")}
+        for _ in range(2):
+            dbm.Database(folder).close()
+        self.assertEqual({p: p.read_bytes() for p in kept if p.exists()}, kept)
+        self.assertEqual(len(list(backups.glob("organizer-*.db"))), dbm.MAX_BACKUPS)
+
     def test_a_full_disk(self):
         """Catches: data damaged or half converted when there is no room left, at any of the three
         places that need room."""
@@ -334,7 +450,7 @@ class Refused(Case):
         for _ in range(2):                          # missing, then empty
             with self.assertRaises(convert.NotConverted) as caught:
                 dbm.Database(folder)
-            self.assertIn("let it finish", str(caught.exception))
+            self.assertIn("let it", str(caught.exception))
             self.assertFalse(path.exists() and path.stat().st_size)
             path.write_bytes(b"")
 
@@ -390,15 +506,36 @@ class OthersUsingTheData(Case):
         path, arrived = folder / "organizer.db", self.tmp / "arrived.db"
         shutil.copy(path, arrived)
         self.write(arrived, "from the other computer")
-        newer = arrived.read_bytes()
-        try:
-            with self.during("_swap", lambda: os.replace(arrived, path)), \
-                    self.assertRaises(convert.NotConverted) as caught:
-                dbm.Database(folder)
-        except PermissionError:
-            self.skipTest("Windows doesn't let an open file be replaced")
+        newer, before, blocked = arrived.read_bytes(), contents(path), []
+
+        def arrives():
+            try:
+                os.replace(arrived, path)
+            except PermissionError as exc:          # Windows: not while we have the file open
+                blocked.append(exc)
+        with self.during("_swap", arrives):
+            try:
+                dbm.Database(folder).close()
+            except convert.NotConverted as exc:
+                self.assertEqual(blocked, [])
+                self.assertIn("changed by another program", str(exc))
+                self.assertEqual(path.read_bytes(), newer)
+                return
+        self.assertTrue(blocked, "converted over the newer data")
+        self.assertEqual(arrived.read_bytes(), newer)       # the sync app still has it, to try again
+        self.assertNothingLost(before, path, "13")
+
+    def test_a_file_that_appears_beside_the_data_stops_the_switch(self):
+        """Catches: the converted data put beside another program's unfinished save, which SQLite would
+        then use on it."""
+        folder = self.old()
+        path, journal = folder / "organizer.db", folder / "organizer.db-journal"
+        was = path.read_bytes()
+        with self.during("_swap", lambda: journal.write_bytes(convert.JOURNAL_MAGIC + bytes(600))), \
+                self.assertRaises(convert.NotConverted) as caught:
+            dbm.Database(folder)
         self.assertIn("changed by another program", str(caught.exception))
-        self.assertEqual(path.read_bytes(), newer)
+        self.assertEqual(path.read_bytes(), was)
 
     def test_where_an_open_file_cannot_be_replaced(self):
         """Catches (what Windows does, acted out): the last step failing for good because we have the
@@ -480,6 +617,9 @@ class OthersUsingTheData(Case):
         folder = shutil.copytree(source, self.tmp / "copy", ignore=shutil.ignore_patterns("*-shm"))
         path = folder / "organizer.db"
         both = {p.name: p.read_bytes() for p in (path, folder / "organizer.db-wal")}
+        with self.assertRaises(unfinished.Unsettled):       # whose it is can't be told: ask
+            dbm.Database(folder)
+        dbm.settle_unfinished(folder, unfinished.REPAIR)
         dbm.Database(folder).close()
         self.assertIn(b"only in the second file", [r["text"][1] for r in contents(path)["todos"].values()])
         self.assertEqual(convert.side_files(path), [])

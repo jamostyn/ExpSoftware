@@ -8,6 +8,7 @@ it has not been guessed.
 |---|---|---|---|
 | Backups kept | 15 | `db.MAX_BACKUPS` | Why: not recorded |
 | Waiting for other programs while converting data | 5 s to get the data to itself, 6 s for the last step | `convert.BUSY_SECONDS`, `SWAP_SECONDS` | Long enough for a virus scanner or sync app to let go of the file; then it is refused with nothing changed |
+| Waiting for a save in progress | 1 s | `unfinished.WAIT_SECONDS` | Only when a file of an unfinished save lies beside the data: another program may be saving at that moment |
 | "Needs work" line | below 80% | `app._load_practice` (filter, and row colour), the filter's label `Needs work (<80%)` in `app._build_practice_tab`, and `README.md` | Why: not recorded. **Four copies**; a test checks the two code copies agree at exactly 80% |
 | School year boundary | July 1 | `school.school_year_end`, `school._grad_end` (June 30 for a year-only date) | Stated in `school.py`: school years run July 1 – June 30 |
 | Default tag list | Before Software | `db.DEFAULT_TAGS` | Asked for by the owner (2026-12-09). Added once to every data folder; the user edits it in the app |

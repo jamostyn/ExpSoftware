@@ -110,9 +110,14 @@ not shown.
 
 Converting stored data never loses any. How that is met (`convert.py`, used by `Database.__init__`):
 
-1. Files of an unfinished write beside the database (`-journal`, `-wal`) are copied with it to
-   `backups/unfinished-<when>/` before anything opens it. Missing or empty data where `backups/` holds copies is refused
-   (a sync that hasn't finished), and so is data from a newer version.
+1. `settle_unfinished()` (`unfinished.py`), on every opening, before SQLite sees the data: a file of an unfinished save
+   beside it (`-journal`, `-wal`) would be used by SQLite without asking whose it is. Both files are copied to
+   `backups/unfinished-<when>-<random>/` (never pruned; the same pair only once), then the data is tried on copies with
+   and without it. It is used if it is this data's (its counter and page 1 say so) or only the repaired data is whole;
+   left out if it is another copy's or doesn't help; if neither can be told, the app asks (`Unsettled`). Either way the
+   person is told where the copies are. Empty or finished leftovers and `-shm` are harmless and only removed when converting.
+   Missing or empty data where there are signs of some (the app's other files, `organizer*`, iCloud's `.<name>.icloud`
+   stubs) is refused, never replaced by a new database, and so is data from a newer version or that can't be read.
 2. `must_convert()`: is anything not in today's form? That is an older version number, a missing table, column or index, a
    time without `utc_offset`, or a first / last name that doesn't say what `name` says. If not, opening writes nothing
    to the database (it only makes the usual backup). If so, the app asks the person first.
@@ -123,8 +128,9 @@ Converting stored data never loses any. How that is met (`convert.py`, used by `
    not exist before → if the `contacts` table did not exist before, the version 6 conversion → roles (version 14) → stamp
    `user_version`.
 5. That copy is compared with the original: every table, column, index and row still there, no row added to an old table,
-   every old value the same in content and kind, except what `db._intended_changes` lists (times that had no zone, first
-   and last names, contact roles below version 14, an old grade added under the notes). Rows that already belonged to
+   every old value the same in content and kind, except what `db._intended_changes` lists, each with the exact value it
+   must get (times that had no zone, first and last names, contact roles below version 14, an old grade or an old first
+   and last name added under the notes). New columns are checked too: by the same list, or else for their default. Rows that already belonged to
    nothing are kept; no new ones may appear.
 6. Only then one rename puts it in the original's place. On any problem before that the original is untouched and the
    person is told why (`NotConverted`). Leftover `converting-*` / `unchecked-*` files of an app that was stopped are
@@ -139,6 +145,7 @@ Version 14: `_mark_contact_roles()` marks, for each student, the first parent-ty
 (`db.split_name`: first word, then the rest; the same rule the update email slots use). It never changes `name`. It only
 writes when first + last, with spaces collapsed, no longer equal `name` with spaces collapsed (or both are empty), so a split
 corrected by hand, and a name stored with double spaces, are left alone, and a `name` changed by an older copy of the app is split again.
+What the first and last name said before then goes under `notes` ("Earlier notes" on the Overview tab): `(First and last name before: … / …)`.
 
 The student form's Email box is not a column: it is the email of the first "Student themself" contact that has one
 (`contacts.own_email` / `merge_own_email`). Nothing refers to a contact's id (checked: no table or code has a column or

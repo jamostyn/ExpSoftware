@@ -16,9 +16,10 @@ from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 
-from . import convert
+from . import convert, unfinished
 from .convert import Intended, NotConverted
 from .contact_roles import PARENT, ROLE_COUNSELOR, ROLE_PRIMARY, choose_roles
+from .in_use import NOTE
 from .times import DATE_FMT, local_offset, now_str, to_local, to_utc
 
 DB_FILENAME = "organizer.db"
@@ -322,42 +323,101 @@ def _needs_conversion(conn) -> bool:
             or bool(_names_to_fill(conn)))
 
 
-def _intended_changes(conn) -> list[Intended]:
-    """THE list of changes a conversion makes to values that are already there (``conn``: the data
-    before it). Everything else must come out exactly the same; convert.py checks that on the
-    person's own data. A new step in ``_upgrade`` that changes an old value needs a line here."""
-    changes = [Intended(t, "utc_offset", "o.utc_offset IS NULL AND typeof(n.utc_offset) = 'integer'")
-               for t in TIMES]
-    # First and last name follow `name` (which never changes) where they did not say the same.
-    follow = ("collapse(COALESCE(o.first_name, '') || ' ' || COALESCE(o.last_name, '')) <> collapse(o.name) "
-              "AND collapse(n.first_name || ' ' || n.last_name) = collapse(o.name)")
-    changes += [Intended("students", c, follow) for c in ("first_name", "last_name")]
-    if _version(conn) < 14:
-        changes.append(Intended("contacts", "role",
-                                f"o.role = '' AND n.role IN ('{ROLE_PRIMARY}', '{ROLE_COUNSELOR}')"))
-    if ("students", "grad_date") not in _shape(conn):
-        # An old grade that isn't a school year is written under the notes, which stay whole.
+def _intended_changes(conn) -> tuple[list[Intended], dict]:
+    """THE list of changes a conversion makes (``conn``: the data before it): which values already
+    there may change and to what, and what a column the old data doesn't have must hold. Everything
+    else must come out exactly the same; convert.py checks that on the person's own data. A new step
+    in ``_upgrade`` needs a line here. Also returns the functions these lines use."""
+    from .school import grad_from_grade
+    shape = _shape(conn)
+    under_notes = ("n.notes = COALESCE(o.notes, '') || CASE WHEN COALESCE(o.notes, '') = '' THEN '' "
+                   "ELSE char(10, 10) END || ")
+    changes = []
+    for table, at in TIMES.items():
+        known = "o.utc_offset IS NULL AND " if (table, "utc_offset") in shape else ""
+        changes.append(Intended(table, "utc_offset", f"{known}n.utc_offset IS local_offset(o.{at})"))
+    # First and last name follow `name` (which never changes) where they did not say the same. What
+    # they said before goes under the notes.
+    right = "n.first_name = first_of(o.name) AND n.last_name = last_of(o.name)"
+    if ("students", "first_name") in shape:
+        was = "COALESCE(o.first_name, '') || ' ' || COALESCE(o.last_name, '')"
+        right += f" AND (collapse({was}) <> collapse(o.name) OR collapse({was}) = '')"
         changes.append(Intended("students", "notes", (
-            "n.notes = COALESCE(o.notes, '') || CASE WHEN COALESCE(o.notes, '') = '' THEN '' "
-            "ELSE char(10, 10) END || '(Old grade setting: ' || o.grade || ')'")))
+            f"collapse({was}) NOT IN ('', collapse(o.name)) AND {under_notes}"
+            "'(First and last name before: ' || COALESCE(o.first_name, '') || ' / ' || "
+            "COALESCE(o.last_name, '') || ')'")))
+    changes += [Intended("students", c, right) for c in ("first_name", "last_name")]
+    roles = _roles_to_mark(conn)
+    if _version(conn) < 14:
+        known = "COALESCE(o.role, '') = '' AND " if ("contacts", "role") in shape else ""
+        changes.append(Intended("contacts", "role", f"{known}n.role = role_for(o.id)"))
+    if ("students", "grad_date") not in shape:
+        changes.append(Intended("students", "grad_date", "n.grad_date = year_for(o.grade)"))
+        # An old grade that isn't a school year is written under the notes, which stay whole.
+        changes.append(Intended("students", "notes", "year_for(o.grade) = '' AND o.grade <> '' AND "
+                                f"{under_notes}'(Old grade setting: ' || o.grade || ')'"))
+    if ("meetings", "subject") not in shape:
+        only = ("CASE WHEN (SELECT COUNT(*) FROM old.student_subjects l WHERE l.student_id = o.student_id) = 1 "
+                "THEN (SELECT s.name FROM old.student_subjects l JOIN old.subjects s ON s.id = l.subject_id "
+                "WHERE l.student_id = o.student_id) ELSE '' END")
+        changes.append(Intended("meetings", "subject", "n.subject IS "
+                                + (only if ("student_subjects", "student_id") in shape else "''")))
     # SQLite's own list of the last id used in each table. It may rise, never fall: saved updates
     # name sessions by id, so an id must never be given out again.
-    return [*changes, Intended("sqlite_sequence", "seq", "n.seq >= o.seq")]
+    changes.append(Intended("sqlite_sequence", "seq", "n.seq >= o.seq"))
+    return changes, {
+        "collapse": collapse, "local_offset": lambda at: local_offset(at),
+        "first_of": lambda name: split_name(name)[0], "last_of": lambda name: split_name(name)[1],
+        "role_for": lambda contact: roles.get(contact, ""),
+        "year_for": lambda grade: grad_from_grade(grade) or ""}
+
+
+def _roles_to_mark(conn) -> dict[int, str]:
+    """{contact id: role} the version 14 upgrade gives (``contact_roles.choose_roles``), for the
+    students who have no mark yet."""
+    if ("contacts", "id") not in _shape(conn):
+        return {}
+    rows: dict = {}
+    cursor = conn.cursor()
+    cursor.row_factory = sqlite3.Row
+    marked = set()
+    for c in cursor.execute("SELECT * FROM contacts ORDER BY id"):
+        rows.setdefault(c["student_id"], []).append(c)
+        if "role" in c.keys() and c["role"]:
+            marked.add(c["student_id"])
+    return {c["id"]: role for sid, people in rows.items() if sid not in marked
+            for c, role in zip(people, choose_roles(people)) if role}
+
+
+def settle_unfinished(folder: Path, choice: str = "") -> str:
+    """Call before anything else opens the data: see unfinished.settle."""
+    return unfinished.settle(Path(folder) / DB_FILENAME, Path(folder) / BACKUPS_DIR, choice)
+
+
+def _is_sign_of_data(name: str) -> bool:
+    """Would the app (or iCloud, which leaves '.<name>.icloud' for a file it has taken away) have left
+    a file or folder of this name in a data folder?"""
+    name = name.lower()
+    return name != DB_FILENAME and (
+        name in (BACKUPS_DIR, UPDATES_DIR, PROBLEM_FILES_DIR, TEMPLATES_FILENAME, UPDATE_WORDS_FILENAME, NOTE)
+        or name.endswith(".icloud") or name.startswith(("organizer", convert.WORKING)))
 
 
 def must_convert(folder: Path) -> bool:
     """True if the data in this folder is from an older version and would be converted on opening.
-    False also when there is none, it is from a newer version, or it can't be read (``Database``
-    then says what is wrong)."""
+    False also when there is none or it is from a newer version (``Database`` then says so). Raises
+    NotConverted if that can't be found out: data nobody could look at must not be opened."""
     path = Path(folder) / DB_FILENAME
-    if not path.exists() or not path.stat().st_size:
-        return False
-    convert.keep_unfinished(path, path.parent / BACKUPS_DIR)
     try:
+        if not path.exists() or not path.stat().st_size:
+            return False
+        if unfinished.waiting(path.resolve()):
+            raise NotConverted("An unfinished save is beside the data.")
         with closing(sqlite3.connect(path)) as conn:
             return _version(conn) <= SCHEMA_VERSION and _needs_conversion(conn)
-    except sqlite3.Error:
-        return False
+    except Exception as exc:
+        raise NotConverted("Your data could not be read, so it was not opened, and nothing was changed."
+                           f"\n\nWhat went wrong: {convert.reason(exc)}") from exc
 
 
 class Database:
@@ -366,17 +426,17 @@ class Database:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.path = self.data_dir / DB_FILENAME
         self._replaced = kept = None      # convert.safely's lock on the file it replaced
-        if self.path.exists():
-            convert.keep_unfinished(self.path, self.data_dir / BACKUPS_DIR)     # before any opening
+        self.settled = settle_unfinished(self.data_dir)     # before any opening
         self._refuse_lost()
         if self.path.exists() and self.path.stat().st_size:
+            converts = must_convert(self.data_dir)
             self._refuse_newer()
-            if must_convert(self.data_dir):
+            if converts:
                 # Its kept copy takes the place of the usual one, so that trying again and again
                 # can't push out the older backups.
                 kept, self._replaced = convert.safely(
                     self.path, self.data_dir / BACKUPS_DIR, f"before-v{SCHEMA_VERSION}",
-                    _needs_conversion, self._convert, _intended_changes, {"collapse": collapse})
+                    _needs_conversion, self._convert, _intended_changes)
             else:
                 self._backup()
         try:
@@ -387,7 +447,7 @@ class Database:
             self.close()
             if kept:
                 raise RuntimeError("Your data was converted to this version and checked, but could "
-                                   f"not be opened after that:\n{exc}\n\nOpen the app again. Your data "
+                                   f"not be opened after that:\n{convert.reason(exc)}\n\nOpen the app again. Your data "
                                    f"as it was before is in\n{kept}") from exc
             raise
         (self.data_dir / PROBLEM_FILES_DIR).mkdir(exist_ok=True)
@@ -398,6 +458,7 @@ class Database:
         self.conn.create_function("to_local", 2, to_local)
         self.conn.create_function("to_utc", 2, to_utc)
         self.conn.create_function("local_offset", 1, local_offset)
+        self.conn.create_function("collapse", 1, collapse)
         self.conn.execute("PRAGMA foreign_keys = ON")
 
     def _convert(self, copy: Path) -> None:
@@ -443,19 +504,24 @@ class Database:
                             "Nothing was changed.")
 
     def _refuse_lost(self) -> None:
-        """No data where there are backups of some: most likely a sync app that hasn't finished.
-        Starting an empty database here would take the place of the real one."""
-        if not any((self.data_dir / BACKUPS_DIR).glob("*.db")):
+        """No data where there are signs of some: moved, or not downloaded by a sync app. Starting an
+        empty database here would take the place of the real one."""
+        signs = sorted(p.name for p in self.data_dir.iterdir() if _is_sign_of_data(p.name))
+        if not signs:
             return
         if self.path.exists() and self.path.stat().st_size:
-            with closing(sqlite3.connect(self.path)) as conn:
-                if _shape(conn) & {("students", "name")}:
-                    return
+            try:
+                with closing(sqlite3.connect(self.path)) as conn:
+                    if _shape(conn) & {("students", "name")}:
+                        return
+            except sqlite3.Error:
+                return                      # there is something: must_convert says what is wrong
         raise NotConverted(
-            f"There is no student data in {self.path}, but the backups folder beside it holds copies "
-            "of some. If the folder is synced (Google Drive, OneDrive, iCloud), let it finish, then "
-            "open the app again.\n\nNothing was changed. To start with no data, choose an empty "
-            "folder.")
+            f"There is no student data in {self.path}, but there was some here before (found: "
+            f"{', '.join(signs[:4])}). If the folder is synced (iCloud, Google Drive, OneDrive), let it "
+            "finish and have all its files downloaded, then open the app again. If the file was "
+            "moved, put it back.\n\nNothing was changed. To start with no data, choose an empty folder "
+            "(File > Change data folder).")
 
     def _backup(self) -> None:
         """Copy the database to backups/ each time it's opened; keep the newest few."""
@@ -516,8 +582,14 @@ class Database:
         """Give every student a first and last name worked out from `name` (version 13), and
         do it again for a student whose `name` an older copy of the app changed since. `name`
         itself is never changed here. Names are compared with spaces collapsed, so a name
-        stored with double spaces, or a split the tutor corrected by hand, is left alone."""
+        stored with double spaces, or a split the tutor corrected by hand, is left alone.
+        A first and last name that were filled in are kept under the notes (Earlier notes)."""
         for sid, first, last in _names_to_fill(self.conn):
+            self.conn.execute(
+                "UPDATE students SET notes = COALESCE(notes, '') || CASE WHEN COALESCE(notes, '') = '' "
+                "THEN '' ELSE char(10, 10) END || '(First and last name before: ' || "
+                "COALESCE(first_name, '') || ' / ' || COALESCE(last_name, '') || ')' WHERE id = ? "
+                "AND collapse(COALESCE(first_name, '') || COALESCE(last_name, '')) <> ''", (sid,))
             self.conn.execute("UPDATE students SET first_name = ?, last_name = ? WHERE id = ?",
                               (first, last, sid))
 

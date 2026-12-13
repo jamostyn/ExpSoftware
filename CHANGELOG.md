@@ -59,6 +59,10 @@ here before the release script will run.
   every entry with your original. Only if everything is there does the converted copy take its place. If anything goes
   wrong, your data stays exactly as it was and you are told why. Before you say yes, close the app on your other
   computers and let Google Drive (or your other sync app) finish.
+- If the app or the computer stopped in the middle of a save, the app now says so when it opens your data, keeps a copy
+  of everything as it was, and asks you when it can't tell whether the unfinished save belongs to this data.
+- A data folder whose main file is missing (moved, or not downloaded yet by iCloud or another sync app) no longer gets a
+  new, empty one: the app tells you what it found and changes nothing.
 - Phone numbers have a small country code box (digits, starts at +1) and a ten-digit number box that shows
   (555) 123-4567 as you type; both only take digits, and you can paste "+1 555-123-4567". A number with
   1 to 9 digits is refused. Numbers already saved are not changed unless you edit them; ones that aren't

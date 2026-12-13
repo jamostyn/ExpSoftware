@@ -1294,6 +1294,24 @@ class HiddenApp(AppCase):
         self.assertEqual((folder / "organizer.db").read_bytes(), before)
         self.assertEqual(self.app.db.data_dir, self.tmp / "data")
 
+    def test_an_unfinished_save_is_asked_about_and_reported(self):
+        """Catches: Cancel opening the data anyway, Yes and No swapped, or what was done (and where the
+        copy is) never shown."""
+        from student_organizer import unfinished
+        self.addCleanup(setattr, self.app, "_kept_out", False)
+        for answer, choice in ((None, None), (True, unfinished.REPAIR), (False, unfinished.LEAVE_OUT)):
+            self.app._kept_out = False
+            with self.subTest(answer=answer), mock.patch.object(appm, "messagebox") as box, mock.patch.object(
+                    appm, "settle_unfinished", side_effect=[unfinished.Unsettled("asked"), "it is in X"]) as settle:
+                box.askyesnocancel.return_value = answer
+                self.assertEqual(self.app._settle_unfinished(self.tmp), answer is not None)
+                self.assertEqual(self.app._kept_out, answer is None)
+                if answer is None:
+                    settle.assert_called_once()
+                else:
+                    self.assertEqual(settle.call_args.args, (self.tmp, choice))
+                    self.assertEqual(box.showinfo.call_args.args[1], "it is in X")
+
     def test_data_open_elsewhere_warns_first(self):
         """Catches: opening data that another computer has open without a word, or 'No'
         opening it anyway (or closing the app instead of leaving it open to choose)."""

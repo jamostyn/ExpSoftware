@@ -30,6 +30,8 @@ from .compat import save_to_disk
 BUSY_SECONDS = 5          # how long to wait for another program that is writing to the data
 SWAP_SECONDS = 6          # how long to retry the last step while another program has the file open
 SIDE_FILES = ("-journal", "-wal", "-shm")      # what SQLite may keep beside a database
+JOURNAL_MAGIC = bytes.fromhex("d9d505f920a163d7")       # how a journal that counts begins
+WAL_MAGIC = (bytes.fromhex("377f0682"), bytes.fromhex("377f0683"))
 UNCHECKED, WORKING = "unchecked-", "converting-"   # our own files until they are done
 
 
@@ -38,8 +40,10 @@ class NotConverted(Exception):
 
 
 class Intended(NamedTuple):
-    """One change to existing values that is meant to happen. ``when`` is SQL about the old row (o)
-    and the new row (n); a changed value it doesn't hold for stops the conversion."""
+    """One change that is meant to happen. ``when`` is SQL about the old row (o) and the new row (n)
+    (and the old tables, ``old.<table>``); a changed value it doesn't hold for stops the conversion.
+    For a column the old table doesn't have, it must hold for every row; a new column without an
+    entry must hold its default in every row."""
     table: str
     column: str
     when: str
@@ -54,21 +58,17 @@ def side_files(path: Path) -> list[Path]:
     return [p for end in SIDE_FILES if (p := path.with_name(path.name + end)).exists()]
 
 
-def keep_unfinished(path: Path, backups: Path) -> None:
-    """An unfinished write (a crash, or a half-synced folder) left a journal beside the data. SQLite
-    repairs the data with it when it opens the file; if the journal belongs to another copy of the
-    file that does damage, so both are first copied as they are. Call before opening."""
-    beside = [p for p in side_files(path) if not p.name.endswith("-shm") and p.stat().st_size]
-    if not beside:
-        return
-    try:
-        folder = backups / f"unfinished-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
-        folder.mkdir(parents=True)
-        for p in (path, *beside):
-            shutil.copy2(p, folder / p.name)
-            save_to_disk(folder / p.name)
-    except OSError as exc:
-        raise NotConverted(_message(exc, None)) from exc
+def harmless(side: Path) -> bool:
+    """True if SQLite would not change the data with this file beside it: an index of a -wal file that
+    is made anew, an empty file, or one whose header was blanked when its save was finished. (Anything
+    else: unfinished.py.)"""
+    if side.name.endswith("-shm"):
+        return True
+    with side.open("rb") as f:
+        head = f.read(56)
+    if side.name.endswith("-wal"):      # needs a first frame with the header's own two random numbers
+        return len(head) < 56 or head[:4] not in WAL_MAGIC or head[16:24] != head[40:48]
+    return head[:8] != JOURNAL_MAGIC
 
 
 # -- comparing --------------------------------------------------------------------------------
@@ -139,6 +139,12 @@ def _table_differences(conn, table: str, exact: bool, intended: list[Intended]) 
                                f"IS NOT {n} COLLATE BINARY) AND NOT COALESCE(({allowed or '0'}), 0)")
         if changed:
             found.append(f"{table}.{column}: {changed} value(s) changed")
+    for column in () if exact else [c for c in now if c not in was]:
+        rules = [f"({i.when})" for i in intended if (i.table, i.column) == (table, column)]
+        right = " OR ".join(rules) or f"n.{_q(column)} IS ({now[column][2] or 'NULL'})"
+        wrong = _count(conn, f"{both} WHERE NOT COALESCE(({right}), 0)")
+        if wrong:
+            found.append(f"{table}.{column}: {wrong} new value(s) not as they should be")
     return found
 
 
@@ -244,12 +250,12 @@ def _check(path: Path, work: Path, intended, functions) -> None:
         raise NotConverted("The converted copy did not match your data: " + "; ".join(found[:5]) + ".")
 
 
-def _stamp(path: Path) -> tuple:
+def stamp(path: Path) -> tuple:
     s = path.stat()
     return s.st_ino, s.st_size, s.st_mtime_ns
 
 
-def _swap(work: Path, path: Path, keep: Path, holder, stamp: tuple) -> None:
+def _swap(work: Path, path: Path, keep: Path, holder, before: tuple) -> None:
     """Put the converted copy in the original's place: one rename, so the file is always either
     the old one or the new one. ``holder`` keeps the lock throughout where the system allows that
     (Mac); Windows refuses while anything has the file open, us included, so there the lock is let
@@ -259,7 +265,7 @@ def _swap(work: Path, path: Path, keep: Path, holder, stamp: tuple) -> None:
     while True:
         if not locked and not _same(path, keep):
             raise NotConverted("The data was changed by another program meanwhile.")
-        if side_files(path) or _stamp(path) != stamp:
+        if side_files(path) or stamp(path) != before:
             raise NotConverted("The data was changed by another program meanwhile.")
         try:
             os.replace(work, path)
@@ -275,10 +281,10 @@ def _swap(work: Path, path: Path, keep: Path, holder, stamp: tuple) -> None:
 
 
 def safely(path: Path, backups: Path, label: str, needed: Callable, change: Callable[[Path], None],
-           intended: Callable[..., list[Intended]], functions: dict[str, Callable] | None = None):
+           intended: Callable[..., tuple[list[Intended], dict[str, Callable]]]):
     """Convert the database at ``path``. ``needed(conn)`` is asked again once nobody else can
-    write; ``change(file)`` converts a copy; ``intended(conn)`` lists the changes to existing values
-    that are meant to happen. Returns (kept copy, connection): keep the connection until the data
+    write; ``change(file)`` converts a copy; ``intended(conn)`` lists the changes that are meant to
+    happen, and the functions their SQL uses. Returns (kept copy, connection): keep the connection until the data
     is closed. It holds the lock on the replaced file, so another copy of the app that still has that
     file open is told the data is locked instead of saving into a file that is gone."""
     if path.is_symlink():
@@ -291,17 +297,23 @@ def safely(path: Path, backups: Path, label: str, needed: Callable, change: Call
             holder.close()
             return None, None
         _remove(*path.parent.glob(f"{WORKING}*.db"), *backups.glob(f"{UNCHECKED}*.db"))
-        stamp = _stamp(path)
+        for trial in backups.glob(f"{UNCHECKED}*"):     # (unfinished.py's, if it was stopped)
+            shutil.rmtree(trial, ignore_errors=True)
+        for side in side_files(path):   # left by a program that has finished (nobody can write now)
+            if not harmless(side):
+                raise NotConverted("The data was changed by another program meanwhile.")
+            side.unlink()
+        before = stamp(path)
         problems = _sound(path)
         if problems:
-            raise NotConverted("The data file is damaged (" + "; ".join(problems) + ").")
+            raise NotConverted(f"{DAMAGED} (Technical detail: {'; '.join(problems)})")
         keep = _keep(path, backups, label)
         _copy(path, work)
         change(work)
         shutil.copymode(path, work)
-        _check(path, work, intended(holder), functions)
+        _check(path, work, *intended(holder))
         save_to_disk(work)
-        _swap(work, path, keep, holder, stamp)
+        _swap(work, path, keep, holder, before)
     except BaseException as exc:
         if holder is not None:
             holder.close()
@@ -317,9 +329,13 @@ def safely(path: Path, backups: Path, label: str, needed: Callable, change: Call
 
 
 # -- words for the person ---------------------------------------------------------------------
-def _reason(exc: BaseException) -> str:
+DAMAGED = "The data file is damaged."
+
+
+def reason(exc: BaseException) -> str:
+    """What went wrong, in plain words; the technical text only at the end, for whoever helps."""
     text = str(exc)
-    if isinstance(exc, NotConverted):
+    if isinstance(exc, (NotConverted, RuntimeError)):       # our own words already
         return text
     if getattr(exc, "errno", None) == errno.ENOSPC or "disk is full" in text:
         return "There is not enough free space on the disk."
@@ -330,10 +346,16 @@ def _reason(exc: BaseException) -> str:
             or "readonly" in text or "unable to open" in text:
         return ("A file in the data folder can't be written: the folder is read-only, or another "
                 "program has the file open.")
-    return text or type(exc).__name__
+    detail = f" (Technical detail: {text or type(exc).__name__})"
+    if "malformed" in text or "not a database" in text:
+        return DAMAGED + detail
+    if isinstance(exc, sqlite3.IntegrityError):
+        return ("Two entries in the data can't go together, for example two primary parents for one "
+                "student." + detail)
+    return "Something in the data folder could not be read or written as expected." + detail
 
 
 def _message(exc: BaseException, keep: Path | None) -> str:
     return ("Your data is from an older version of the app and could not be converted, so it was "
-            f"left exactly as it was.\n\nWhat went wrong: {_reason(exc)}"
+            f"left exactly as it was.\n\nWhat went wrong: {reason(exc)}"
             + (f"\n\nA checked copy of your data is also in\n{keep}" if keep else ""))
