@@ -90,6 +90,15 @@ def same_value(a, b) -> bool:
     return (blank(a) and blank(b)) or (a == b and isinstance(a, bytes) == isinstance(b, bytes))
 
 
+def plain(v):
+    """A value as it can be kept in a question."""
+    if isinstance(v, Rec):
+        return {"row": v.uid}
+    if isinstance(v, tuple):
+        return [plain(x) for x in v]
+    return {"hex": v.hex()} if isinstance(v, bytes) else v
+
+
 def fingerprint(values) -> str:
     """As the database makes it (recording._print_sql)."""
     kinds = {type(None): "null", int: "integer", float: "real", str: "text", bytes: "blob"}
@@ -191,6 +200,29 @@ class Side:
                 out.setdefault(p, []).append(r)
         return out
 
+    def text(self, unused: str) -> dict:
+        """The text of a question. A row it names goes by its present identity: it may have been joined since."""
+        def now_(v):
+            if isinstance(v, list):
+                return [now_(x) for x in v]
+            if isinstance(v, dict) and "row" in v:
+                return {"row": self.by_uid[v["row"]].uid if v["row"] in self.by_uid else v["row"]}
+            return v
+        return {c: now_(v) for c, v in json.loads(unused).items()}
+
+    def in_use(self, q: Question) -> bool:
+        """Is the text that this question says is not in use the one in use?"""
+        rec = q.record
+        return bool(q.part) and rec.row is not None and self.text(q.unused) == {
+            c: plain(rec.row.get(c)) for c in self.parts[rec.tbl].get(q.part, ())}
+
+    def ask_again(self, q: Question, why: str) -> None:
+        """Have the text of ``q`` wait in a question of its own (unless it is in use)."""
+        text = json.dumps(self.text(q.unused), ensure_ascii=False)
+        extra = replace(q, uid=_hash(why, q.uid, text), unused=text, decided="")
+        if not self.in_use(q) and extra.uid not in {x.uid for x in self.questions}:
+            self.questions.append(extra)
+
     def ask(self, q: Question) -> None:
         """Add a question. One that is here already keeps its decision, or gets that of the other computer;
         where both decided, the one that changed the data counts."""
@@ -199,13 +231,20 @@ class Side:
             self.questions.append(q)
             return
         rank = {"": 0, KEPT: 1, DIFFERENT: 1, SWAPPED: 2, SAME: 2}
-        ours, theirs = (rank[old.decided], old.unused), (rank[q.decided], q.unused)
-        if ours[0] == theirs[0] == 2 and old.unused != q.unused:
+        ours, theirs = ((rank[x.decided], not self.in_use(x), json.dumps(self.text(x.unused)) if x.part else "")
+                        for x in (old, q))
+        if ours[0] == theirs[0] == 2 and ours[2] != theirs[2]:
             # Both put the other text in use, in place of different ones: neither of those may be lost.
             for text in (old.unused, q.unused):
                 extra = replace(q, uid=_hash("swapped", q.uid, text), record=old.record, unused=text)
                 if extra.uid not in {x.uid for x in self.questions}:
                     self.questions.append(extra)
+        elif ours[2] != theirs[2] and max(ours, theirs)[0] < 2:
+            # Another text waits on each computer: both go on waiting.
+            # (Decided on both, each against the other's text: that is open again.)
+            for text in (old.unused, q.unused) if ours[0] == theirs[0] == 1 else (
+                    [min((ours, old.unused), (theirs, q.unused))[1]] if min(ours, theirs)[0] == 0 else []):
+                self.ask_again(replace(q, record=old.record, unused=text), "again")
         if theirs > ours:
             old.decided, old.unused = q.decided, q.unused
 

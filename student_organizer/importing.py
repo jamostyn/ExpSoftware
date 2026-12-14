@@ -367,6 +367,10 @@ def _named_files(path: Path) -> set:
     return out
 
 
+class Refused(convert.NotConverted):
+    """merge_check found something missing."""
+
+
 def _all_well(original: Path, copy: Path, theirs: Path | None, places: Places | None) -> None:
     found = convert._sound(copy) or merge_check.problems(original, theirs, copy, places)
     allowed = len(convert._broken_links(original)) + (len(convert._broken_links(theirs)) if theirs else 0)
@@ -378,7 +382,7 @@ def _all_well(original: Path, copy: Path, theirs: Path | None, places: Places | 
         if not found and _needs_conversion(conn):
             found = ["the result is not in today's form"]
     if found:
-        raise convert.NotConverted("The combined data did not hold everything it should: " + "; ".join(found[:5]) + "."
+        raise Refused("The combined data did not hold everything it should: " + "; ".join(found[:5]) + "."
                                    + (WHAT_TO_DO if theirs else ""))
 
 
@@ -387,17 +391,23 @@ WHAT_TO_DO = ("\n\nBoth computers still have all of their own data. What you can
               "go on working on each computer, and pass on this message.")
 
 
+CAREFUL = ("The check found something missing in the combined data, so it was combined again in a more careful way: nothing was "
+           "deleted, entries deleted on either computer are here again, and every text that differs is under Differences to look at.")
+
+
 def carry_out(prepared: Prepared, keep_deleted=False, agreed=()) -> Done:
-    """Import. Raises convert.NotConverted with everything as it was."""
+    """Import. Raises convert.NotConverted with everything as it was. If merge_check finds something missing, it is done
+    again in the careful way (merge.combine), and checked again: better too many questions than an import that is refused."""
     data_dir, exported = prepared.data_dir, prepared.exported
     path, label = data_dir / DB_FILENAME, _fresh_label(data_dir, "before-import")
-    places, done = prepared.places, []
+    places, done, notes = prepared.places, [], []
     words = _words("The import could not be finished")
+    careful = False
 
     def change(copy: Path) -> None:
         with closing(sqlite3.connect(copy, isolation_level=None)) as conn:
             side = merge_data.Side(conn)
-            report = merge.combine(side, _side(exported.database), places, keep_deleted, agreed)
+            report = merge.combine(side, _side(exported.database), places, keep_deleted, agreed, careful=careful)
             side.imports.append((exported.id, exported.computer, exported.at, merge_data.now(), f"{label}.db",
                                  sum(w[2] for w in side.writers.values())))
             side.save(conn)
@@ -405,18 +415,27 @@ def carry_out(prepared: Prepared, keep_deleted=False, agreed=()) -> Done:
     added = []
     try:
         added = _add_files(data_dir, prepared.new_files)
-        kept, holder = convert.change_data(
-            path, data_dir / BACKUPS_DIR, label, change,
-            lambda original, copy, _: _all_well(original, copy, exported.database, places), words)
+
+        def go():
+            return convert.change_data(path, data_dir / BACKUPS_DIR, label, change,
+                                       lambda original, copy, _: _all_well(original, copy, exported.database, places), words)
+        try:
+            kept, holder = go()
+        except convert.NotConverted as exc:
+            if not isinstance(exc.__cause__, Refused):
+                raise
+            careful, label = True, _fresh_label(data_dir, "before-import")
+            kept, holder = go()
+            notes.append(f"{CAREFUL} (Technical detail: {str(exc.__cause__).split(WHAT_TO_DO)[0]})")
     except BaseException as exc:
         _take_away(added)
         if isinstance(exc, OSError):
             raise convert.NotConverted(words(exc, None)) from exc
         raise
     try:
-        notes = _bring_words(data_dir, label, exported)
+        notes += _bring_words(data_dir, label, exported)
     except OSError as exc:
-        notes = [f"The email templates could not be brought over: {convert.reason(exc)}"]
+        notes.append(f"The email templates could not be brought over: {convert.reason(exc)}")
     try:
         _write_json(data_dir / BACKUPS_DIR / f"{label}-after.json", _as_it_is(path, data_dir))
     except OSError:
@@ -510,8 +529,8 @@ def preview(prepared: Prepared, newest: str = "") -> list[tuple[str, list[str]]]
     def rest(recs):
         return [r for r in recs if r not in report.last]
     for heading, recs in (("Will be added here", report.added), ("Will be changed here", report.changed),
-                          (f"One of two copies stays: one was deleted here, the other on {them}, and then none would be left",
-                           report.last),
+                          (f"One of two copies stays: one was deleted here, the other on {them}, and then none would be left. "
+                           "If the two differed in a detail, you find it under Differences to look at", report.last),
                           (f"Stays here, although it was deleted on {them}: it holds something that computer had not seen, "
                            "or it is not certain that it is the same", rest(report.kept)),
                           (f"Comes back here, although it was deleted here: it stayed on {them}, because it holds something that was "

@@ -22,7 +22,8 @@ line if users will notice the change.
    primary key, and goes in `SCHEMA` (not only in `_migrate`). A table that names rows by id in a way SQLite can't see
    (like `updates.meeting_ids`) also goes in `db._gone_ids` and `merge_data.NAMED_IDS`. What an import does with a new column needs no work;
    if it changes all the time without meaning much, add it to `QUIET` in both `merge.py` and `merge_check.py`; if it holds a file's path, to
-   `merge.PATHS` and `merge_check.FILES`. A new table needs a line in `importing.KINDS` and `describe`, a column whose name isn't plain
+   `merge.PATHS` and `merge_check.FILES`; if it is a detail in which two copies of one entry may differ, to `merge.DETAILS` and
+   `merge_check.NEARLY`. A new table needs a line in `importing.KINDS` and `describe`, a column whose name isn't plain
    words one in `importing.PARTS`.
 4. If a window should save it: the matching `*_FIELDS` tuple in `db.py`.
 5. `docs/DATA_FORMATS.md`.

@@ -17,6 +17,16 @@ from .db import RECORDED
 
 FILES = {"source_file", "pdf_file"}
 QUIET = {"position", "done_attempt_id"}         # (the newer wins without a word, on purpose)
+# Entries there twice: what they may differ in (one of it), and the texts of which one must be there. Written out here as well,
+# on purpose: if merge.py's list loses a line, the check notices.
+NEARLY = {"meetings": (("meeting_at utc_offset", "duration_min", "title", "subject"), ("notes", "ai_summary")),
+          "messages": (("sent_at utc_offset", "channel", "recipient", "cc", "subject"), ("body",)),
+          "updates": (("created_at utc_offset", "recipients", "cc"), ("body",)), "todos": (("due", "done_at"), ("text",)),
+          "attempts": (("attempted_at utc_offset", "context", "num_questions", "num_missed", "time_spent_min"),
+                       ("notes", "student_answer")),
+          "contacts": (("relationship", "email", "phone", "role"), ("name",)),
+          "problem_sets": (("name", "subject"), ("notes", "source_file")),
+          "problems": (("section", "number", "topic", "difficulty"), ("prompt", "answer"))}
 
 
 class _Read:
@@ -95,6 +105,14 @@ class _Read:
         return uid in self.rows and bool(part) and all(
             _stored(v, self) == _plain(self.rows[uid][1].get(c), self) for c, v in json.loads(unused).items())
 
+    def text(self, q: str, r: "_Read") -> dict:
+        """The text of this question, with rows named as ``r`` names them."""
+        return {c: _stored(v, r) for c, v in json.loads(self.asked[q][3]).items()}
+
+    def uses(self, uid: str, part: str, text: dict) -> bool:
+        """Is this the text in use?"""
+        return uid in self.rows and all(_plain(self.rows[uid][1].get(c), self) == v for c, v in text.items())
+
     def stamp(self, uid: str, part: str):
         return self.changes.get((uid, part)) or self.made[uid]
 
@@ -147,7 +165,8 @@ def problems(ours: Path, theirs: Path | None, result: Path, paths=None) -> list[
             if r.writers.get(w, -1) < last:
                 say("a change record is missing")
         for q, decided in x.questions.items():
-            if q not in r.questions or (decided and not r.questions[q] and x.asked[q][0] in x.rows and not x.undone(q)):
+            if q not in r.questions or (decided and not r.questions[q] and x.asked[q][0] in x.rows and not x.undone(q) and not (
+                    decided == "swapped" and r.uses(r.main.get(x.asked[q][0]), x.asked[q][2], x.text(q, r)))):     # (overtaken by this)
                 say("a difference left to look at is missing")
         if found:
             return found
@@ -170,10 +189,13 @@ def problems(ours: Path, theirs: Path | None, result: Path, paths=None) -> list[
                     continue
                 mine, print_ = x.stamp(uid, part), _print(row[c] for c in columns if c != "utc_offset")
                 twins = [p for side, p in here[now] if side is y]
-                if part in FILES and any(mine == y.stamp(p, part) or (mine[0] == y.stamp(p, part)[0] == "old" and
-                                                                      x.named[uid, part] == y.named[p, part]) for p in twins):
-                    continue                # (one file, named differently here; importing.py checks it is there)
+                if part in FILES and any(_one_file(x, uid, y, p, part, paths, k) and is_[part] in (row[part], y.rows[p][1][part])
+                                         for p in twins) and not (paths and paths.here(row[part]) and not paths.here(is_[part])):
+                    continue                # (one file, named differently here: the result must name it, and it must be there)
+                def over_another(p):        # (y typed over something else than this text, which nobody recorded)
+                    return mine[0] == "old" and print_ and part not in FILES and y.base.get((p, part)) not in (None, print_)
                 if y and y.knows(mine, x, uid) and any(
+                        not over_another(p) and
                         not x.knows(y.stamp(p, part), y, p) and y.stamp(p, part)[0] != "old" and any(
                             _same({c: _plain(y.rows[p][1].get(c), r) for c in columns}, v) for v in (is_, *kept))
                         for p in twins):
@@ -210,6 +232,17 @@ def problems(ours: Path, theirs: Path | None, result: Path, paths=None) -> list[
     return found
 
 
+def _one_file(x: _Read, uid: str, y: _Read, p: str, part: str, paths, k: int) -> bool:
+    """Do two entries name the same file, although its name differs?"""
+    a, b = x.stamp(uid, part), y.stamp(p, part)
+    if a == b:
+        return True
+    ours, theirs = ((x, uid), (y, p)) if k == 0 else ((y, p), (x, uid))
+    named = theirs[0].named[theirs[1], part]        # (of the same name, and both there: two files, unless they hold the same)
+    return a[0] == b[0] == "old" and ours[0].named[ours[1], part] == named and not (
+        paths and paths.has(named) and paths.here(ours[0].rows[ours[1]][1][part]))
+
+
 def _last_copies(x: _Read, y: _Read, r: _Read) -> list[str]:
     """Where each side had deleted another copy of what was there twice: is one left?"""
     def held(side, rows):
@@ -224,6 +257,24 @@ def _last_copies(x: _Read, y: _Read, r: _Read) -> list[str]:
         both = held(x, gone[0]).keys() & held(y, gone[1]).keys()
         if both - held(r, r.rows).keys():
             return [f"{next(iter(both))[0]}: the last copy of an entry is missing"]
+        alike: dict = {}                # (differing in a detail: chains of them, over the rows of both sides)
+        for k, side in enumerate((x, y)):
+            for uid, (t, row) in side.rows.items():
+                details, texts = NEARLY.get(t, ((), ()))
+                if any(not _blank(row.get(c)) for c in texts):
+                    inside = {c for d in details for c in d.split()}
+                    same = (t, *(_plain(row[c], r) or "" for c in sorted(row) if c not in QUIET | inside | {"created_at"}))
+                    alike.setdefault(same, []).append(
+                        (k, r.main[uid] in r.rows, [tuple(_plain(row.get(c), r) or "" for c in d.split()) for d in details]))
+        for (t, *_), rows in alike.items():
+            while rows:
+                chain = [rows.pop()]
+                for _, _, has in chain:     # (grows while it is gone through)
+                    near = [z for z in rows if sum(a != b for a, b in zip(has, z[2])) < 2]
+                    rows = [z for z in rows if not any(z is n for n in near)]
+                    chain += near
+                if not any(left for _, left, _ in chain) and {k for k, *_ in chain} == {0, 1}:
+                    return [f"{t}: the last of two entries that are nearly the same is missing"]
     open_ = [{r.main[one], r.main[other]} for side in (x, y) for q, (one, other, part, _) in side.asked.items()
              if not part and not side.questions[q]]
     there = [{r.main[u] for u in side.rows} for side in (x, y)]
@@ -255,9 +306,22 @@ def _questions(sides: list, r: _Read) -> list[str]:
         if part and record not in r.rows:
             continue                    # (the entry is gone, so it is about nothing)
         # (Not of an entry deleted there, nor a decision that no longer holds.)
-        there = [said(x.asked[uid]) for x in before if x.asked[uid][0] in x.rows and not x.undone(uid)]
+        there = [said(x.asked[uid]) for x in before if x.asked[uid][0] in x.rows and not x.undone(uid)
+                 and not (part and r.uses(record, part, x.text(uid, r)))]        # (nor one that is in use now)
         if there and said(r.asked[uid]) not in there:
             return ["a difference left to look at is about something else"]
+    for k, x in enumerate(sides):       # Can every text that waits still be had?
+        y = sides[1 - k] if len(sides) == 2 else None
+        for uid, (record, _, part, _) in x.asked.items():
+            row = r.main[record]
+            if not part or x.questions[uid] or record not in x.rows or row not in r.rows:
+                continue
+            text = x.text(uid, r)
+            if y and y.questions.get(uid) and (y.questions[uid] == "swapped" or y.text(uid, r) == text):
+                continue                # (decided there)
+            if not r.uses(row, part, text) and not any(
+                    r.main[a[0]] == row and a[2] == part and r.text(q, r) == text for q, a in r.asked.items()):
+                return [f"{r.rows[row][0]}.{part}: a text that waits for a decision is missing"]
     return []
 
 

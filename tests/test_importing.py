@@ -1,6 +1,7 @@
 """Combining two computers' data (merge.py, merge_check.py, importing.py). All data is made up."""
 
 import hashlib
+import itertools
 import json
 import shutil
 import sqlite3
@@ -75,6 +76,29 @@ class Case(QuickDisk, TempFolderCase):
         finally:
             prepared.close()
         return done
+
+    @staticmethod
+    def strictly():
+        """An import that the check refuses stays refused: it isn't done again the careful way."""
+        combine = merge.combine
+        return mock.patch.object(merge, "combine", lambda *a, careful=False, **k: combine(*a, **k))
+
+    def old_pair(self, change, names="ab"):
+        """Copies of one folder from before the records, each changed by ``change(conn, its name, a session)`` and then converted
+        by itself. -> the folders, the session"""
+        out = []
+        for name in names:
+            folder = old_folders.make(self.tmp / f"old {name}", "13")
+            with closing(sqlite3.connect(folder / "organizer.db")) as conn:
+                session, = conn.execute("SELECT MAX(id) FROM meetings WHERE meeting_at LIKE '2026-01%'").fetchone()
+                change(conn, name, session)
+                conn.commit()
+            self.edit(folder, lambda d: None)
+            out.append(folder)
+        return *out, session
+
+    def copy(self, folder, name):
+        return Path(shutil.copytree(folder, self.tmp / name))
 
     def rows(self, folder, table, columns="*"):
         with closing(sqlite3.connect(folder / "organizer.db")) as conn:
@@ -383,7 +407,7 @@ class Rules(Case):
         """``a`` imports ``b``, which has deleted something: the text must stay within reach. And the check must notice
         by itself if the rule lets it go."""
         prepared = importing.prepare(a, self.export(b))
-        with mock.patch.object(merge, "_seen", return_value=True), \
+        with mock.patch.object(merge, "_seen", return_value=True), self.strictly(), \
                 self.assertRaisesRegex(convert.NotConverted, "an entry is missing(.|\n)*What you can do"):
             importing.carry_out(prepared)
         done = importing.carry_out(prepared)
@@ -483,6 +507,201 @@ class Rules(Case):
             self.bring(into, other)
             self.assertEqual([q.b for q in self.questions(into)], ["only on a"])        # (once)
 
+    def entry_of_two_students(self):
+        """The same old session under another student on each computer, each with an export from before they met."""
+        def change(conn, name, session):
+            first, second = [i for i, in conn.execute("SELECT id FROM students ORDER BY id LIMIT 2")]
+            conn.execute("UPDATE meetings SET student_id = ? WHERE id = ?", (first if name == "a" else second, session))
+        a, b, session = self.old_pair(change)
+        who = "SELECT uid, id FROM identity WHERE tbl = 'meetings' AND row_key = ?"
+        with closing(sqlite3.connect(a / "organizer.db")) as one, closing(sqlite3.connect(b / "organizer.db")) as two:
+            two.execute("INSERT INTO aliases (uid, record) VALUES (?, ?)",
+                        (one.execute(who, (session,)).fetchone()[0], two.execute(who, (session,)).fetchone()[1]))
+            two.commit()
+        return a, b, session
+
+    def student_of(self, folder, session):
+        return dict(self.rows(folder, "meetings", "id, student_id"))[session]
+
+    def test_which_text_wins_does_not_change_with_another_entry(self):
+        """Catches: two computers that refuse each other's data for good: which student an entry belongs to was chosen by how much
+        is written in the students, so an edit of one of them between the two imports turned the choice round."""
+        a, b, session = self.entry_of_two_students()
+        before = self.copy(a, "before")
+        both = {self.student_of(a, session), self.student_of(b, session)}
+        with self.strictly():
+            self.bring(a, b)
+            loser, = both - {self.student_of(a, session)}
+            self.edit(b, lambda d: d.update_student(loser, preferred_name="a long name " * 9))
+            self.bring(b, before)
+            for into, other in ((a, b), (b, a), (a, b)):
+                self.bring(into, other)
+            self.assertEqual(self.student_of(a, session), self.student_of(b, session))
+            self.assertEqual(meaning(a / "organizer.db"), meaning(b / "organizer.db"))
+            self.assertEqual([len([q for q in self.questions(f) if q.where == "Student"]) for f in (a, b)], [1, 1])
+
+    def test_two_computers_that_chose_differently_get_free_again(self):
+        """Catches: data of the earlier rule that stays stuck: each has the same question, about the other one's text."""
+        a, b, session = self.entry_of_two_students()
+        with self.strictly():
+            self.bring(a, b)
+            self.bring(b, a)
+            with closing(sqlite3.connect(b / "organizer.db")) as conn:
+                uid, unused = conn.execute("SELECT uid, unused FROM questions WHERE part = 'student_id'").fetchone()
+                was = self.student_of(b, session)
+                other, = conn.execute("SELECT row_key FROM identity WHERE uid = ?1 OR id = (SELECT record FROM aliases WHERE uid = ?1)",
+                                      (json.loads(unused)["student_id"]["row"],)).fetchone()
+                mine, = conn.execute("SELECT uid FROM identity WHERE tbl = 'students' AND row_key = ?", (was,)).fetchone()
+                conn.execute("UPDATE meetings SET student_id = ? WHERE id = ?", (other, session))
+                conn.execute("UPDATE questions SET unused = ? WHERE uid = ?", (json.dumps({"student_id": {"row": mine}}), uid))
+                conn.commit()
+            self.assertNotEqual(self.student_of(a, session), self.student_of(b, session))
+            for n, student in enumerate((was, other)):          # (by the earlier rule this one then won)
+                start = [self.copy(f, f"stuck {n} {f.name}") for f in (a, b)]
+                self.edit(start[0], lambda d: d.update_student(student, preferred_name="a long name " * 9))
+                again = [self.copy(f, f"again {f.name}") for f in start]
+                for one, two in (start, again[::-1]):
+                    self.bring(one, two)
+                    self.bring(two, one)
+                    self.assertEqual(self.student_of(one, session), self.student_of(two, session))
+                    for f in (one, two):
+                        (q,) = [q for q in self.questions(f) if q.where == "Student"]
+                        self.assertNotEqual(q.a, q.b)
+
+    def test_texts_decided_against_each_other_are_open_again(self):
+        """Catches: a text in use that the person here had decided against, with nothing left to look at: each computer kept
+        its own one of two, or another text than the other's waits there."""
+        for decided, other, left in (("", "", ["two"]), ("kept", "kept", ["two"]), ("kept", "", ["two"])):
+            side = two_computers.t2(self.a / "organizer.db")
+            rec = next(r for r in side.live("todos")) if side.live("todos") else next(r for r in side.live("problem_sets"))
+            part = "text" if rec.tbl == "todos" else "name"
+            rec.row[part] = "one"
+            ask = lambda text, d: side.ask(merge_data.Question("q", rec, None, part, json.dumps({part: text}), "", "", "", "", "", d))
+            with self.subTest(f"{decided} {other}"):
+                ask("one", decided)                     # (here: 'two' was in use, this is the one that waited)
+                ask("two", other)
+                self.assertEqual(sorted(json.loads(q.unused)[part] for q in side.questions if not q.decided), left)
+                ask("three", "")
+                self.assertIn("three", [json.loads(q.unused)[part] for q in side.questions if not q.decided])
+
+    def test_an_overtaken_decision_of_either_computer(self):
+        """Catches: three computers of which two refuse each other for good: one holds 'the other text was put in use', the
+        other one still has the question, and the text put away is the one in use after the import."""
+        def change(conn, name, session):
+            conn.execute("UPDATE meetings SET notes = ? WHERE id = ?", ("only on a" if name == "a" else "on b and c, and longer", session))
+        a, b, c, session = self.old_pair(change, "abc")
+        with self.strictly():
+            self.bring(b, a)
+            self.bring(c, b)
+            (q,) = [q for q in self.questions(b) if q.where == "Notes"]
+            self.edit(b, lambda d: (importing.use_other(d, q.uid), d.delete_meeting(session)))
+            self.bring(a, b, keep_deleted=True)
+            for into, other in ((a, c), (c, a), (a, c)):
+                self.bring(into, other)
+                self.assertEqual(sorted({q.a, q.b} for q in self.questions(into) if q.where == "Notes"), [{"only on a", "on b and c, and longer"}])
+            self.assertEqual(meaning(a / "organizer.db"), meaning(c / "organizer.db"))
+
+    def test_three_computers_converted_by_themselves(self):
+        """Catches: every student there twice on the third computer, because the entry of the second already has two identities
+        that say the same."""
+        a, b, c, _ = self.old_pair(lambda *_: None, "abc")
+        count = len(self.rows(c, "students"))
+        self.bring(b, a)
+        self.bring(c, b)
+        self.assertEqual(len(self.rows(c, "students")), count)
+
+    def test_a_text_written_by_a_program_that_does_not_record(self):
+        """Catches: a text gone without a word: an old version of the app wrote it here, and the other computer, which never saw
+        it, typed over the one before."""
+        a, b, session = self.old_pair(lambda *_: None)
+        self.bring(a, b)
+        self.bring(b, a)
+        with closing(sqlite3.connect(a / "organizer.db")) as conn:
+            conn.execute("UPDATE meetings SET notes = 'by an old version' WHERE id = ?", (session,))
+            conn.commit()
+        self.edit(b, lambda d: d.update_meeting(session, notes="typed on b"))      # (b has the same number for it)
+        before = self.copy(a, "before")
+        self.bring(a, b)
+        self.bring(b, before)
+        for folder in (a, b):
+            self.assertIn(("typed on b",), self.rows(folder, "meetings", "notes"))
+            self.assertEqual([q.b for q in self.questions(folder)], ["by an old version"])
+        with closing(sqlite3.connect(a / "organizer.db")) as conn:
+            conn.execute("DELETE FROM questions")
+            conn.commit()
+        self.assertIn("meetings.notes: a value is missing", merge_check.problems(*(f / "organizer.db" for f in (before, b, a))))
+
+    def test_each_computer_deletes_another_copy_that_differs_in_a_detail(self):
+        """Catches: a session with its notes gone on both computers: it was there twice, differing only in the date or the title,
+        and each deleted another one. Or the two ending with different ones, or the person not told about the detail."""
+        base = {"meeting_at": "2026-12-04 10:00", "notes": "twice", "title": "one"}
+        for n, (detail, value, where) in enumerate((("meeting_at", "2026-12-05 10:00", "Date and time"), ("title", "x", "Title"),
+                                                    ("duration_min", 50, "Length"), ("subject", "Math", "Subject"))):
+            a, b = self.copy(self.a, f"a{n}"), self.copy(self.b, f"b{n}")
+            one, two = self.edit(a, lambda d: [d.add_meeting(self.ben, **v) for v in (base, {**base, detail: value})])
+            self.bring(b, a)
+            self.assertEqual(self.rows(a, "meetings", "id, notes"), self.rows(b, "meetings", "id, notes"))      # (the same numbers)
+            self.edit(a, lambda d: d.delete_meeting(one))
+            self.edit(b, lambda d: d.delete_meeting(two))
+            before = self.copy(a, f"before{n}")
+            with self.subTest(detail), self.strictly():
+                prepared = importing.prepare(a, self.export(b))
+                self.assertIn("One of two copies stays", " ".join(h for h, _ in importing.preview(prepared)))
+                with mock.patch.object(merge, "_copies", return_value=[]), self.assertRaisesRegex(convert.NotConverted, "nearly the same"):
+                    importing.carry_out(prepared)
+                prepared.close()
+                for into, other in ((a, b), (b, before), (a, b), (b, a)):
+                    self.bring(into, other)
+                    self.assertEqual([x for x, in self.rows(into, "meetings", "notes")], ["first", "twice"])
+                    self.assertEqual([q.where for q in self.questions(into)], [where])
+                self.assertEqual(meaning(a / "organizer.db"), meaning(b / "organizer.db"))
+
+    def test_the_rule_and_the_check_mean_the_same_details(self):
+        """Catches: a detail added to merge.py's list only (or misspelt in one), so that good imports are refused or a lost copy
+        isn't noticed."""
+        side = two_computers.t2(self.a / "organizer.db")
+        self.assertEqual({t: {tuple(d.split()) for d in details} for t, (details, _) in merge_check.NEARLY.items()},
+                         {t: {side.parts[t][p] for p in parts} for t, parts in merge.DETAILS.items()})
+        self.assertEqual({t: texts for t, (_, texts) in merge_check.NEARLY.items()}, merge.MAIN)
+        for t, texts in merge.MAIN.items():
+            self.assertLessEqual(set(texts), {c for columns in side.parts[t].values() for c in columns})
+
+    def test_two_different_entries_deleted_one_on_each(self):
+        """Catches: deleted entries back, because two that are only alike count as one that is there twice."""
+        made = self.edit(self.a, lambda d: [d.add_todo("call the mother", self.ben), d.add_todo("call the father", self.ben),
+                                            d.add_meeting(self.ben, meeting_at="2026-12-04 10:00"),
+                                            d.add_meeting(self.ben, meeting_at="2026-12-05 10:00")])
+        self.bring(self.b, self.a)
+        for folder, n in ((self.a, 0), (self.b, 1)):
+            self.edit(folder, lambda d: (d.delete_todo(made[n]), d.delete_meeting(made[2 + n])))
+        self.both_ways()
+        for folder in (self.a, self.b):
+            self.assertEqual(self.rows(folder, "todos"), [])
+            self.assertEqual(len(self.rows(folder, "meetings")), 1)
+
+    def test_an_import_that_the_check_refuses_is_done_again_carefully(self):
+        """Catches: two computers that can't exchange data any more because of a mistake in the rules nobody knows of yet: here a
+        deletion that should not count, and a text replaced without a question. And that the other computer, for which the
+        check finds nothing wrong, then ends up with something else."""
+        self.edit(self.a, lambda d: d.update_meeting(self.session, notes="typed here"))
+        self.edit(self.b, lambda d: d.delete_meeting(self.session))
+        for wrong in ({"_seen": mock.Mock(return_value=True)}, {"_knows": mock.Mock(side_effect=itertools.cycle((False, True)))}):
+            a, b = self.copy(self.a, f"a {len(wrong)} {next(iter(wrong))}"), self.copy(self.b, f"b {next(iter(wrong))}")
+            if "_knows" in wrong:
+                self.bring(b, a)
+                self.edit(a, lambda d: d.update_meeting(self.session, notes="typed here, and more"))
+                self.edit(b, lambda d: d.update_meeting(self.rows(b, "meetings", "id")[0][0], notes="b's, later"))
+            with self.subTest(next(iter(wrong))):
+                with mock.patch.multiple(merge, **wrong):
+                    done = self.bring(a, b)
+                self.assertIn(importing.CAREFUL, " ".join(done.notes))
+                self.assertFalse(done.report.deleted)
+                self.assertTrue([n for n, in self.rows(a, "meetings", "notes") if "typed here" in n]
+                                + [q.b for q in self.questions(a) if "typed here" in q.b])
+                for into, other in ((b, a), (a, b)):
+                    self.assertEqual(self.bring(into, other).notes, [])
+                self.assertEqual(meaning(a / "organizer.db"), meaning(b / "organizer.db"))
+
     def both_have_dee(self):
         """The same student made on both, with a session; each has imported the other. -> the question"""
         for folder in (self.a, self.b):
@@ -570,7 +789,7 @@ class Rules(Case):
                     self.edit(folder, delete(folder, n))
                 prepared = importing.prepare(a, self.export(b))
                 self.assertIn("One of two copies stays", " ".join(h for h, _ in importing.preview(prepared)))
-                with mock.patch.object(merge, "_copies", return_value=[]), self.assertRaisesRegex(convert.NotConverted, "the last"):
+                with mock.patch.object(merge, "_copies", return_value=[]), self.strictly(), self.assertRaisesRegex(convert.NotConverted, "the last"):
                     importing.carry_out(prepared)
                 prepared.close()
                 for into, other in ((a, b), (b, old), (b, a), (a, b)):      # (crossed, then in turn)
@@ -600,7 +819,7 @@ class Rules(Case):
         self.edit(other, lambda d: d.delete_student(dee(other, "c")))
         mixed = lambda f: sorted(n for n, in self.rows(f, "students", "preferred_name") if n in ("a", "b", "c"))
         prepared = importing.prepare(self.a, self.export(other))
-        with mock.patch.object(merge, "_copies", return_value=[]), self.assertRaisesRegex(convert.NotConverted, "the last"):
+        with mock.patch.object(merge, "_copies", return_value=[]), self.strictly(), self.assertRaisesRegex(convert.NotConverted, "the last"):
             importing.carry_out(prepared)
         prepared.close()
         self.bring(self.a, other)
@@ -944,6 +1163,32 @@ class Files(Case):
         self.assertEqual((self.b / files["of a"]).read_text(), "a")
         self.assertEqual(files["of b"], "problem_files/Work.csv")
         self.assertFalse((self.b / files["of b"]).exists())
+
+    def test_a_lost_or_changed_file_name_is_noticed(self):
+        """Catches: the check letting an entry through that lost the name of its file or got that of another one: it once took
+        every difference of a file's name for 'the same file, called something else here'."""
+        def change(conn, name, session):
+            conn.execute("UPDATE problem_sets SET source_file = 'problem_files/same.csv' WHERE id = (SELECT MIN(id) FROM problem_sets)")
+        a, b, _ = self.old_pair(change)
+        for folder in (a, b):
+            (folder / "problem_files").mkdir(exist_ok=True)
+            (folder / "problem_files" / "same.csv").write_text(folder.name)
+        before, file = self.copy(a, "before") / "organizer.db", self.export(b)
+        prepared = importing.prepare(a, file)
+        importing.carry_out(prepared).holder.close()
+        theirs, good = prepared.exported.database, a / "organizer.db"
+        self.addCleanup(prepared.close)
+        self.assertEqual(merge_check.problems(before, theirs, good, prepared.places), [])
+        for sql in ("UPDATE problem_sets SET source_file = ''", "DELETE FROM questions WHERE part = 'source_file'",
+                    "UPDATE problem_sets SET source_file = 'problem_files/other.csv' WHERE source_file > ''",
+                    "UPDATE updates SET pdf_file = ''"):
+            bad = self.tmp / "bad.db"
+            shutil.copy(good, bad)
+            with closing(sqlite3.connect(bad)) as conn:
+                self.assertGreater(conn.execute(sql).rowcount, 0)
+                conn.commit()
+            with self.subTest(sql):
+                self.assertTrue(merge_check.problems(before, theirs, bad, prepared.places))
 
     def test_what_only_a_file_or_template_is_new(self):
         """Catches: 'There is nothing new in this file' with a file or email template in it that isn't here, also after an

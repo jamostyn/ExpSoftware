@@ -70,7 +70,9 @@ here before the release script will run.
 - Importing is careful with what you have: before each import a checked copy of your data and your email templates is kept
   in the backups folder, files that come along are compared with the originals before they are used, and if anything
   fails your data stays exactly as it was. When both computers deleted a different copy of the same session, parent or
-  student, one copy stays and the preview says so; two different old texts that can't be told apart by date are always shown
+  student, one copy stays and the preview says so, also when the two differed in one detail such as the date or title (you find
+  the other one's detail under Differences). If the app's own check finds something missing in the combined data, it combines
+  again without deleting anything, keeps every text that differs for you to look at, and tells you; two different old texts that can't be told apart by date are always shown
   under Differences. Working files an export or import leaves behind if the app is stopped are removed the next time it
   starts.
 - **Safer updates.** *Check for updates* only talks to GitHub's own addresses over a secure connection, also after GitHub

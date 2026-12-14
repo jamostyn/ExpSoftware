@@ -271,20 +271,37 @@ what an undo would take back.
   has its own text from before the records: it saw the change in another row, deleted since, that turned out to be this one. Then it is asked.);
 - two different texts that are both from before the records are always asked about (once): knowing the entry doesn't prove that the text was seen;
 - otherwise the one saved later is used, by each computer's clock, and the other goes into `questions`. Without times (from before the records) a text wins
-  from an empty one, then the longer one;
+  from an empty one, then the longer one (not where the text names another entry: how much is written in that changes), then by a hash of both. So the winner depends
+  only on what the question's `uid` is made of, or the two computers could each keep the other one's text in the same question;
 - a part of an older row whose `base` is what the other side still holds: the changed one is used, nobody is asked. Not where two entries
-  of one computer are joined: who changed one of them left the other as it was;
+  of one computer are joined: who changed one of them left the other as it was. If `base` is something else than the text from before the records that stands here,
+  a program that doesn't record wrote this one since, and the other side never saw it: it is asked about;
 - `position` and `done_attempt_id` follow the newer one without a question; a blank that loses is not asked about.
 
 A row deleted there goes here only if the deletion is recorded and that side had seen everything in it and under it: every identity of the row, every
 change, and every question that still waits here: a text, or whether a student is the same as another one (whichever of the two the question names first). So after two folders were converted separately, deletions carry over once each has imported the other. Otherwise it stays, with what
 was deleted along with it. A decision made about a row that was then deleted there doesn't count here: the text waits as before, also if the row came back
-there since. Never because of something from before the records. If a student deleted there turns out to be the same as one that is still there, what belonged
+there since. `swapped` doesn't count either, on whichever side, once the text it put away is the one in use after the import: the other side's version of the
+question stands. The same question with another text waiting on each computer: the one that is in use needs no question, each other one goes on waiting, in a
+question of its own if need be. A row never goes because of something from before the records. If a student deleted there turns out to be the same as one that is still there, what belonged
 to the deleted one stays too.
 
 **Copies.** Where nothing would be left of a row that is there more than once, because each computer deleted another copy, one copy stays, the same one on both,
 and the preview says so. Copies: the same in every detail, under the same parents or parents that are copies; students while it is open whether they are the same one.
-Who deletes all copies, or the last one knowing that it is the last, deletes the entry.
+Who deletes all copies, or the last one knowing that it is the last, deletes the entry. Also copies: those that differ in ONE part of `merge.DETAILS` (a date,
+title, length, subject, deadline ...) with the rest the same and a text of `merge.MAIN` in it (`created_at` is left out). The one with the smallest identity stays, and the
+other one's detail waits in `questions`. `merge_check.NEARLY` is its own copy of the two lists, on purpose.
+
+**When the check refuses** (`importing.Refused`), the merge is done once more with `careful`: no deletion counts, on either side, and every text that loses
+waits in `questions`, also one that was typed over. That is checked too, and the person is told. Only if it fails as well is the import refused. The next import on
+the other computer is an ordinary one, and both then hold the same.
+
+**Known limits.** 1. An entry whose file is missing on both computers under the same name opens the other one's file if that one is put back by hand, and passes it on to a
+third computer: the data holds only names, no size or checksum of a file, so nothing can tell them apart. 2. A text written by a program that doesn't record
+(the app before 2026-12-07, another SQLite tool) into an entry that was made or already changed since the records began, and then typed over on the other
+computer, goes without a question: nothing in the data says that it differs from what was recorded. 3. If an entry's file was away while
+another computer imported it, and the entry is then deleted where the file is and comes back from there, it shows its file as missing: that computer only had the name. The file
+itself stays in the folder.
 
 Rows with different identities are matched by what they held when the records began, then by id, time and name, then by being the
 same in every detail under the same student; subjects and tags by name, contacts by name and relationship. Students only by the first two;
