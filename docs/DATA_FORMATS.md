@@ -256,7 +256,8 @@ the folder (and the half-written export named in its `half-written.txt`) goes at
 says Import; then: files are added (never overwritten: a taken name gets a mark made from the contents. Names are made ones that
 Windows and Macs both accept, and that differ in more than capitals or the way an accent is stored: characters, endings and device names
 that Windows refuses are changed, a path stays under `LONGEST_PATH`; the entries point to the new name. An entry whose file is not in the export gets a name that no file here has, `... (missing)`, if its
-own is taken, and gets the file once an export has it), a checked copy is kept as `backups/before-import-<when>.db` (with `...-update_templates.json` and `...-update_words.json`;
+own is taken, and gets the file once an export has it. A name that an entry here uses is taken too, also if its file is missing: so
+no other file lands under it), a checked copy is kept as `backups/before-import-<when>.db` (with `...-update_templates.json` and `...-update_words.json`;
 never pruned), the merge is done on another copy, checked against both originals, and put in place in one step. Email templates are
 added after that; ours are never changed. `before-import-<when>-after.json` holds what was decided, and the templates, just after the import: to count
 what an undo would take back.
@@ -266,14 +267,22 @@ what an undo would take back.
   them, as the text may have come with any;
 - exactly one side knows the other's change: it saw that text and changed it. Its text is used, nobody is asked. (Except when it still
   has its own text from before the records: it saw the change in another row, deleted since, that turned out to be this one. Then it is asked.);
+- two different texts that are both from before the records are always asked about (once): knowing the entry doesn't prove that the text was seen;
 - otherwise the one saved later is used, by each computer's clock, and the other goes into `questions`. Without times (from before the records) a text wins
   from an empty one, then the longer one;
-- a part of an older row whose `base` is what the other side still holds: the changed one is used, nobody is asked;
+- a part of an older row whose `base` is what the other side still holds: the changed one is used, nobody is asked. Not where two entries
+  of one computer are joined: who changed one of them left the other as it was;
 - `position` and `done_attempt_id` follow the newer one without a question; a blank that loses is not asked about.
 
 A row deleted there goes here only if the deletion is recorded and that side had seen everything in it and under it: every identity of the row, every
-change, and every text that still waits in `questions` here. So after two folders were converted separately, deletions carry over once each has imported the other. Otherwise it stays, with what
-was deleted along with it. A decision made about a row that was then deleted there doesn't count here: the text waits as before. Never because of something from before the records, nor while it is open whether a student is the same as another.
+change, and every question that still waits here: a text, or whether a student is the same as another one (whichever of the two the question names first). So after two folders were converted separately, deletions carry over once each has imported the other. Otherwise it stays, with what
+was deleted along with it. A decision made about a row that was then deleted there doesn't count here: the text waits as before, also if the row came back
+there since. Never because of something from before the records. If a student deleted there turns out to be the same as one that is still there, what belonged
+to the deleted one stays too.
+
+**Copies.** Where nothing would be left of a row that is there more than once, because each computer deleted another copy, one copy stays, the same one on both,
+and the preview says so. Copies: the same in every detail, under the same parents or parents that are copies; students while it is open whether they are the same one.
+Who deletes all copies, or the last one knowing that it is the last, deletes the entry.
 
 Rows with different identities are matched by what they held when the records began, then by id, time and name, then by being the
 same in every detail under the same student; subjects and tags by name, contacts by name and relationship. Students only by the first two;

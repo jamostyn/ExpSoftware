@@ -183,6 +183,8 @@ class Combining(Case):
         importing.same_student(self.a, q.uid).holder.close()
         self.assertEqual([n for n, in self.rows(self.a, "students", "name")].count("Dee Poe"), 1)
         self.assertEqual(len(self.rows(self.a, "meetings")), 3)
+        # (A session that only has its student under another identity now was changed by nobody: with a mark, it would win later.)
+        self.assertEqual([r for r in self.rows(self.a, "field_changes", "part") if r == ("student_id",)], [])
         self.assertEqual([(q.where, {q.a, q.b}) for q in self.questions(self.a)], [("Preferred name", {"on a", "b-too"})])
         self.bring(self.b, self.a)                      # the join reaches the other computer
         self.assertEqual([n for n, in self.rows(self.b, "students", "name")].count("Dee Poe"), 1)
@@ -220,6 +222,28 @@ class Combining(Case):
         self.assertEqual(sorted(after.values()), ["", "", "primary_parent"])
         self.assertNotEqual(after, roles)
 
+    def test_the_same_student_with_a_primary_parent_each(self):
+        """Catches: 'Same student', and every import of that decision, refused for good: the parent who keeps the role has to
+        move to the student whose own parent still has it."""
+        for folder, parent in ((self.a, "Kim"), (self.b, "Pat")):
+            self.edit(folder, lambda d: d.add_student(name="Dee Poe", preferred_name=parent))
+        self.edit(self.b, lambda d: self.contact(d, 3, "Mother", "Pat", "primary_parent"))
+        self.bring(self.a, self.b)
+        self.edit(self.a, lambda d: self.contact(d, 3, "Mother", "Kim", "primary_parent"))      # (a higher number than Pat)
+        pat = next(i for i, n in self.rows(self.a, "contacts", "id, name") if n == "Pat")
+        for role in ("", "primary_parent"):                     # (given again: the later one)
+            self.edit(self.a, lambda d: d._update("contacts", pat, {"role": role}))
+        self.bring(self.b, self.a)
+        before = Path(shutil.copytree(self.a, self.tmp / "before"))
+        (q,) = self.questions(self.b)
+        for folder in (self.a, self.b):
+            importing.same_student(folder, q.uid).holder.close()
+        self.bring(before, self.b)
+        for folder in (self.a, self.b, before):
+            roles = {n: (sid, role) for n, sid, role in self.rows(folder, "contacts", "name, student_id, role")}
+            self.assertEqual((roles["Pat"][1], roles["Kim"][1], roles["Pat"][0]), ("primary_parent", "", roles["Kim"][0]))
+            self.assertIn(importing.part_name("role"), [q.where for q in self.questions(folder)])
+
     def test_importing_ones_own_or_the_same_file_again_changes_nothing(self):
         """Catches: everything there twice."""
         before = meaning(self.a / "organizer.db")
@@ -244,12 +268,16 @@ class Combining(Case):
         with closing(sqlite3.connect(b / "organizer.db")) as conn:
             conn.execute("UPDATE meetings SET notes = 'and b wrote this here' WHERE id = ?", (session,))
             conn.commit()
-        (b / "problem_files" / "Zoë sheet.csv").unlink()        # (its name is the same on both: no question about it)
+        (b / "problem_files" / "Zoë sheet.csv").unlink()        # (the same entry on both: no question about it)
         self.edit(a, lambda d: None)                    # (opening converts it)
         counts = {t: len(old_rows(b, t)) for t in ("students", "meetings", "contacts", "todos", "attempts")}
         self.bring(a, b)
         self.bring(b, a)
-        self.assertEqual(meaning(a / "organizer.db"), meaning(b / "organizer.db"))
+        one, two = ({k: {c: v for c, v in row.items() if c != "source_file"} for k, row in meaning(f / "organizer.db").items()}
+                    for f in (a, b))                    # (the file that was missing there has another name now)
+        self.assertEqual(one, two)
+        names = [p for p, in self.rows(b, "problem_sets", "source_file") if "sheet" in (p or "")]
+        self.assertTrue(names and all((b / p).read_bytes() == b"MATH,\n" for p in names), names)
         self.assertEqual({t: len(old_rows(a, t)) for t in counts}, counts)
         self.assertEqual([(q.where, q.a, q.b) for q in self.questions(a)],
                          [("Notes", "and b wrote this here", "a wrote this")])
@@ -436,14 +464,177 @@ class Rules(Case):
             with self.subTest(first):
                 self.assertEqual([q.b for q in self.questions(a)], ["only on a"])
 
+    def test_two_old_texts_are_always_asked_about(self):
+        """Catches: a text from before the records going without a question, because the other computer knows the entry
+        (it met it in one of two copies, say) and holds another text from before the records."""
+        a, b = (old_folders.make(self.tmp / n, "13") for n in ("old a", "old b"))
+        for folder, text in ((a, "only on a"), (b, "only on b, and longer")):
+            with closing(sqlite3.connect(folder / "organizer.db")) as conn:
+                session, = conn.execute("SELECT MAX(id) FROM meetings WHERE meeting_at LIKE '2026-01%'").fetchone()
+                conn.execute("UPDATE meetings SET notes = ? WHERE id = ?", (text, session))
+                conn.commit()
+            self.edit(folder, lambda d: None)
+        who = "SELECT uid, id FROM identity WHERE tbl = 'meetings' AND row_key = ?"
+        with closing(sqlite3.connect(a / "organizer.db")) as one, closing(sqlite3.connect(b / "organizer.db")) as two:
+            two.execute("INSERT INTO aliases (uid, record) VALUES (?, ?)",
+                        (one.execute(who, (session,)).fetchone()[0], two.execute(who, (session,)).fetchone()[1]))
+            two.commit()
+        for into, other in ((a, b), (b, a), (a, b)):
+            self.bring(into, other)
+            self.assertEqual([q.b for q in self.questions(into)], ["only on a"])        # (once)
+
+    def both_have_dee(self):
+        """The same student made on both, with a session; each has imported the other. -> the question"""
+        for folder in (self.a, self.b):
+            self.edit(folder, lambda d: d.add_meeting(d.add_student(name="Dee Poe", preferred_name=folder.name),
+                                                      meeting_at="2026-12-03 10:00", notes=f"dee on {folder.name}"))
+        self.both_ways()
+        (q,) = self.questions(self.a)
+        return q
+
+    def dees(self, folder):
+        return sorted(n for n, in self.rows(folder, "students", "preferred_name") if n in ("a", "b"))
+
+    def test_a_student_asked_about_can_be_deleted(self):
+        """Catches: a deleted student back after every exchange, as long as 'the same student?' is open. But it stays with who
+        has that question if the one who deleted it never saw it."""
+        self.edit(self.a, lambda d: d.add_meeting(d.add_student(name="Dee Poe", preferred_name="a"), meeting_at="2026-12-03 10:00"))
+        self.edit(self.b, lambda d: d.add_student(name="Dee Poe", preferred_name="b"))
+        self.bring(self.a, self.b)
+        never = Path(shutil.copytree(self.b, self.tmp / "never"))
+        self.edit(never, lambda d: d.delete_student(3))
+        kept = Path(shutil.copytree(self.a, self.tmp / "kept"))
+        for into, other in ((kept, never), (never, kept)):
+            prepared = importing.prepare(into, self.export(other))
+            prepared.close()
+            said = " ".join(heading for heading, _ in importing.preview(prepared))
+            self.assertIn("Stays here" if into == kept else "Comes back here", said)
+            self.bring(into, other)
+            self.assertEqual(self.dees(into), ["a", "b"])
+        self.bring(self.b, self.a)
+        self.edit(self.a, lambda d: d.delete_student(dict(self.rows(self.a, "students", "preferred_name, id"))["b"]))
+        for into, other in ((self.b, self.a), (self.a, self.b)):
+            self.bring(into, other)
+            self.assertEqual(self.dees(into), ["a"])
+
+    def test_the_same_student_after_one_of_them_was_deleted(self):
+        """Catches: what belonged to a student gone, or an import refused: one computer said 'same student', the other one had
+        deleted one of the two."""
+        q = self.both_have_dee()
+        importing.same_student(self.a, q.uid).holder.close()
+        for gone in "ab":
+            a, b = (Path(shutil.copytree(f, self.tmp / f"{f.name} {gone}")) for f in (self.a, self.b))
+            self.edit(b, lambda d: d.delete_student(dict(self.rows(b, "students", "preferred_name, id"))[gone]))
+            old = Path(shutil.copytree(b, self.tmp / f"old {gone}"))
+            for into, other in ((b, a), (a, old)):
+                with self.subTest(gone=gone, into=into.name):
+                    self.bring(into, other)
+                    self.assertEqual(len(self.dees(into)), 1)
+                    self.assertEqual({n for n, in self.rows(into, "meetings", "notes")}, {"first", "dee on a", "dee on b"})
+
+    def test_joined_decided_deleted_and_back(self):
+        """Catches: every later import refused: two students were joined, a text chosen and the student deleted, and one of the two
+        came back from a computer that had only that one. A computer that has both, not joined, then asks the same question anew."""
+        self.both_have_dee()
+        third = Path(shutil.copytree(self.b, self.tmp / "third"))
+        of = lambda f, name: next(i for i, n in self.rows(f, "students", "id, preferred_name") if n == name)
+        self.edit(third, lambda d: d.delete_student(of(third, "a")))
+        (q,) = self.questions(self.b)
+        importing.same_student(self.b, q.uid).holder.close()
+        (text,) = self.questions(self.b)
+        self.assertEqual((text.a, text.b), ("b", "a"))          # (the later one is in use)
+        self.edit(self.b, lambda d: (importing.use_other(d, text.uid), d.delete_student(of(self.b, "a"))))
+        self.edit(third, lambda d: d.add_meeting(of(third, "b"), meeting_at="2026-12-05 10:00", notes="new"))
+        for into, other in ((self.b, third), (self.a, self.b), (self.b, self.a)):
+            self.bring(into, other)
+            self.assertEqual(self.dees(into), ["b"])
+            if into == self.a or other == self.a:
+                self.assertEqual([q.b for q in self.questions(into)], ["a"])
+
+    def test_each_computer_deletes_another_copy(self):
+        """Catches: an entry that was there twice gone for good, because each computer deleted another copy of it; or a copy
+        back that one computer deleted knowing that there was no other."""
+        def twice(d):
+            for _ in range(2):
+                d.add_meeting(self.ben, meeting_at="2026-12-04 10:00", notes="twice")
+        self.edit(self.a, twice)
+        self.both_have_dee()
+        twins = lambda f: [i for i, n in self.rows(f, "meetings", "id, notes") if n == "twice"]
+        dee = lambda f, name: dict(self.rows(f, "students", "preferred_name, id"))[name]
+        ways = {"a session": (lambda f, n: lambda d: d.delete_meeting(twins(f)[n]), lambda f: len(twins(f))),
+                "maybe the same student": (lambda f, n: lambda d: d.delete_student(dee(f, "ab"[n])), lambda f: len(self.dees(f)))}
+        for what, (delete, left) in ways.items():
+            a, b, old = (Path(shutil.copytree(f, self.tmp / f"{what} {n}")) for n, f in zip(("a", "b", "old"), (self.a, self.b, self.a)))
+            with self.subTest(what):
+                for folder, n in ((a, 0), (b, 1), (old, 0)):
+                    self.edit(folder, delete(folder, n))
+                prepared = importing.prepare(a, self.export(b))
+                self.assertIn("One of two copies stays", " ".join(h for h, _ in importing.preview(prepared)))
+                with mock.patch.object(merge, "_copies", return_value=[]), self.assertRaisesRegex(convert.NotConverted, "the last"):
+                    importing.carry_out(prepared)
+                prepared.close()
+                for into, other in ((a, b), (b, old), (b, a), (a, b)):      # (crossed, then in turn)
+                    self.bring(into, other)
+                    self.assertEqual(left(into), 1)
+                self.assertEqual(meaning(a / "organizer.db"), meaning(b / "organizer.db"))
+                last = twins(a)[0] if what == "a session" else None
+                if last:
+                    self.edit(a, lambda d: d.delete_meeting(last))
+                    self.bring(b, a)
+                    self.assertEqual(left(b), 0)
+
+    def test_the_same_parent_under_two_students_that_may_be_one(self):
+        """Catches: a parent gone for good: there under each of two students that may be the same; one computer deleted one of
+        the students, the other one the parent of the other."""
+        for folder in (self.a, self.b):
+            self.edit(folder, lambda d: self.contact(d, d.add_student(name="Dee Poe", preferred_name=folder.name), "Mother", "Pia Poe"))
+        self.both_ways()
+        of = lambda f, name: next(i for i, n in self.rows(f, "students", "id, preferred_name") if n == name)
+        self.edit(self.a, lambda d: d.delete_student(of(self.a, "a")))
+        self.edit(self.b, lambda d: (d.conn.execute("DELETE FROM contacts WHERE student_id = ?", (of(self.b, "b"),)), d.conn.commit()))
+        self.both_ways()
+        for folder in (self.a, self.b):
+            self.assertEqual(self.dees(folder), ["b"])
+            self.assertEqual([n for n, in self.rows(folder, "contacts", "name")].count("Pia Poe"), 1)
+
+    def test_decided_on_both_and_deleted_on_one(self):
+        """Catches: a deletion refused, because the two computers had decided differently about a text in the entry."""
+        for folder, text in ((self.a, "from a"), (self.b, "from b, later")):
+            self.edit(folder, lambda d: d.update_meeting(self.session, notes=text))
+        self.both_ways()
+        (q,) = self.questions(self.a)
+        self.edit(self.a, lambda d: importing.keep_used(d, q.uid))
+        self.edit(self.b, lambda d: (importing.use_other(d, q.uid), d.delete_meeting(self.session)))
+        self.both_ways()
+        for folder in (self.a, self.b):
+            self.assertEqual(self.rows(folder, "meetings"), [])
+        self.assertEqual(meaning(self.a / "organizer.db"), meaning(self.b / "organizer.db"))
+
+    def test_a_decision_about_an_entry_that_went_and_came_back(self):
+        """Catches: a text that waits here gone without a word: another computer had put it in use and deleted the entry, which
+        then came back to it from a third one, with the other text."""
+        self.edit(self.a, lambda d: d.update_meeting(self.session, notes="from a"))
+        self.edit(self.b, lambda d: d.update_meeting(self.session, notes="from b, later"))
+        third = Path(shutil.copytree(self.b, self.tmp / "third"))
+        self.both_ways()
+        (q,) = self.questions(self.b)
+        self.edit(self.b, lambda d: (importing.use_other(d, q.uid), d.delete_meeting(self.session)))
+        self.edit(third, lambda d: d.update_meeting(self.session, title="new there"))
+        self.bring(self.b, third)
+        self.assertEqual(self.rows(self.b, "meetings", "notes"), [("from b, later",)])
+        for into, other in ((self.a, self.b), (self.b, self.a)):
+            self.bring(into, other)
+            self.assertEqual([q.b for q in self.questions(into)], ["from a"])
+
     def test_which_identity_and_which_mark_come_first(self):
         """Catches: the mark of a choice giving way to 'from before the records', or an old entry that takes on the
         identity of a new one, so that its texts count as typed later."""
+        side = two_computers.t2(self.a / "organizer.db")
         for old, new in (("a", "b"), ("b", "a")):
             for swap in (False, True):
                 recs = [merge_data.Rec("todos", old, evidence=(1, "", "x")), merge_data.Rec("todos", new, made=merge_data.Stamp("w", 1))]
                 recs = recs[::-1] if swap else recs
-                merge._unify(*recs)
+                merge._unify(side, *recs)
                 self.assertEqual((recs[0].uid, recs[0].made, set(recs[0].others)), (old, None, {new}))
         self.assertTrue(merge._newer(merge_data.Stamp("0", 1), merge_data.Stamp(merge_data.OLD + "x", 0)))
 
@@ -715,6 +906,20 @@ class Files(Case):
         self.bring(self.a, self.b)
         self.assertEqual(shown()["gone"], b"found again")
 
+    def test_a_file_never_lands_under_the_name_of_a_missing_one(self):
+        """Catches: an entry here whose file is missing opening the file of another entry that came with an import."""
+        for folder in (self.a, self.b):
+            def add(d):
+                (folder / "problem_files" / "Work.csv").write_text(folder.name)
+                d.add_problem_set(f"of {folder.name}", source_file="problem_files/Work.csv")
+            self.edit(folder, add)
+        (self.b / "problem_files" / "Work.csv").unlink()
+        self.bring(self.b, self.a)
+        files = dict(self.rows(self.b, "problem_sets", "name, source_file"))
+        self.assertEqual((self.b / files["of a"]).read_text(), "a")
+        self.assertEqual(files["of b"], "problem_files/Work.csv")
+        self.assertFalse((self.b / files["of b"]).exists())
+
     def test_what_only_a_file_or_template_is_new(self):
         """Catches: 'There is nothing new in this file' with a file or email template in it that isn't here, also after an
         import that could not bring the templates."""
@@ -818,7 +1023,7 @@ def old_rows_of(path, table) -> int:
 class Checker(Case):
     def test_one_of_two_entries_that_are_the_same_was_edited(self):
         """Catches: an import or 'Same student' refused for no reason: the same student twice from before the records, one
-        of them edited since. The text typed over is not missing."""
+        of them edited since. Or the other one's text gone without a word, as if it had been typed over too."""
         old = old_folders.make(self.tmp / "old", "13")
         with closing(sqlite3.connect(old / "organizer.db")) as conn:
             conn.executemany("INSERT INTO students (name, preferred_name, created_at) VALUES ('Dee Poe', 'Dee', ?)", [("1",), ("2",)])
@@ -834,6 +1039,12 @@ class Checker(Case):
             merge.tidy(side, [])
             side.save(conn)
         self.assertEqual(merge_check.problems(before, None, after), [])
+        with closing(sqlite3.connect(after)) as conn:
+            self.assertEqual([json.loads(u)["preferred_name"] for u, in conn.execute("SELECT unused FROM questions WHERE part = 'preferred_name'")],
+                             ["Dee"])
+            conn.execute("DELETE FROM questions")
+            conn.commit()
+        self.assertIn("students.preferred_name: a value is missing", merge_check.problems(before, None, after))
 
     def test_a_text_typed_again_as_it_first_was(self):
         """Catches: the check taking a text for one that was typed over, because an earlier change began with the same."""

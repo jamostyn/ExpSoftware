@@ -52,7 +52,8 @@ class _Read:
                     "SELECT uid, record, other, part, unused, decided FROM questions"):
                 self.questions[uid] = decided
                 if not decided:
-                    self.waiting.setdefault(by_id[record], set()).add(uid)
+                    for end in {record, other} & by_id.keys():      # (either may be named first)
+                        self.waiting.setdefault(by_id[end], set()).add(uid)
                 self.asked[uid] = (by_id[record], by_id.get(other), part, unused)
                 if part:
                     self.kept.setdefault((by_id[record], part), []).append(json.loads(unused))
@@ -87,6 +88,12 @@ class _Read:
         """Has this side seen change ``s`` of row ``uid`` of ``x``? (A text from before the records may have come
         with any of the row's identities: each must be known here.)"""
         return x.uids[uid] <= self.main.keys() if s[0] == "old" else self.writers.get(s[0], 0) >= s[1]
+
+    def undone(self, q: str) -> bool:
+        """Was the text that this decision put out of use in use again? (The entry was deleted, and came back.)"""
+        uid, _, part, unused = self.asked[q]
+        return uid in self.rows and bool(part) and all(
+            _stored(v, self) == _plain(self.rows[uid][1].get(c), self) for c, v in json.loads(unused).items())
 
     def stamp(self, uid: str, part: str):
         return self.changes.get((uid, part)) or self.made[uid]
@@ -140,7 +147,7 @@ def problems(ours: Path, theirs: Path | None, result: Path, paths=None) -> list[
             if r.writers.get(w, -1) < last:
                 say("a change record is missing")
         for q, decided in x.questions.items():
-            if q not in r.questions or (decided and not r.questions[q] and x.asked[q][0] in x.rows):
+            if q not in r.questions or (decided and not r.questions[q] and x.asked[q][0] in x.rows and not x.undone(q)):
                 say("a difference left to look at is missing")
         if found:
             return found
@@ -167,13 +174,15 @@ def problems(ours: Path, theirs: Path | None, result: Path, paths=None) -> list[
                                                                       x.named[uid, part] == y.named[p, part]) for p in twins):
                     continue                # (one file, named differently here; importing.py checks it is there)
                 if y and y.knows(mine, x, uid) and any(
-                        not x.knows(y.stamp(p, part), y, p) and not (y.stamp(p, part)[0] == "old" != mine[0]) and any(
+                        not x.knows(y.stamp(p, part), y, p) and y.stamp(p, part)[0] != "old" and any(
                             _same({c: _plain(y.rows[p][1].get(c), r) for c in columns}, v) for v in (is_, *kept))
                         for p in twins):
                     continue                # they had seen this value, and changed it to what is there now (or asked about)
-                if print_ and any(side.base.get((p, part)) == print_ for side, p in here[now] if (side, p) != (x, uid)):
-                    continue                # (exactly this was typed over, in what turned out to be the same row)
+                if print_ and any(side.base.get((p, part)) == print_ for side, p in here[now] if side is not x):
+                    continue                # (exactly this was typed over there; in a second entry here it would not count)
                 say(f"{t}.{part}: a value is missing")
+    if y:
+        found += _last_copies(*sides, r)
     origin: dict = {}
     for x in sides:
         for uid, (t, row) in x.rows.items():
@@ -201,6 +210,33 @@ def problems(ours: Path, theirs: Path | None, result: Path, paths=None) -> list[
     return found
 
 
+def _last_copies(x: _Read, y: _Read, r: _Read) -> list[str]:
+    """Where each side had deleted another copy of what was there twice: is one left?"""
+    def held(side, rows):
+        out = {}
+        for uid in rows:
+            t, row = side.rows[uid]
+            if t != "students":         # (those have their question, below)
+                out.setdefault((t, *(_plain(row[c], r) or "" for c in sorted(row) if c not in QUIET)), []).append(uid)
+        return out
+    gone = [[uid for uid in side.rows if r.main[uid] not in r.rows] for side in (x, y)]
+    if all(gone):
+        both = held(x, gone[0]).keys() & held(y, gone[1]).keys()
+        if both - held(r, r.rows).keys():
+            return [f"{next(iter(both))[0]}: the last copy of an entry is missing"]
+    open_ = [{r.main[one], r.main[other]} for side in (x, y) for q, (one, other, part, _) in side.asked.items()
+             if not part and not side.questions[q]]
+    there = [{r.main[u] for u in side.rows} for side in (x, y)]
+    for first in there[0] - r.rows.keys():      # (a chain of students that may be the same: is one of them left?)
+        chain, more = set(), {first}
+        while more > chain:
+            chain = more
+            more = chain.union(*(pair for pair in open_ if pair & chain and pair <= there[0] | there[1]))
+        if not chain & r.rows.keys() and chain & there[1]:
+            return ["students: the last of two that may be the same is missing"]
+    return []
+
+
 def _questions(sides: list, r: _Read) -> list[str]:
     """Is every difference about the same entry and text as before, and decided only if somebody decided it?"""
     def said(asked):                    # (a row named in a text may have got another of its identities)
@@ -216,7 +252,10 @@ def _questions(sides: list, r: _Read) -> list[str]:
         if decided and not joined and decided not in {x.questions[uid] for x in before} and (
                 before or ((part, unused), decided) not in again):     # (both chose, each another text: kept twice)
             return ["a difference is marked as decided, but nobody did"]
-        there = [said(x.asked[uid]) for x in before if x.asked[uid][0] in x.rows]      # (not of an entry deleted there)
+        if part and record not in r.rows:
+            continue                    # (the entry is gone, so it is about nothing)
+        # (Not of an entry deleted there, nor a decision that no longer holds.)
+        there = [said(x.asked[uid]) for x in before if x.asked[uid][0] in x.rows and not x.undone(uid)]
         if there and said(r.asked[uid]) not in there:
             return ["a difference left to look at is about something else"]
     return []

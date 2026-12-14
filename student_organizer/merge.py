@@ -11,7 +11,8 @@ How it decides (recording.py made the records this rests on):
 - A row from before the records may have several identities, one per computer it was matched with. Its texts without a
   stamp are known only to a side that has ALL of them, as any may be the one the text came with.
 - A row deleted on one side goes only if that side had seen everything the other has in it and under it: every
-  identity, every change, and every text that still waits as a question (``_seen``).
+  identity, every change, and every question that still waits (``_seen``).
+- Where each side deleted another copy of what is there twice, one copy stays (``_copies``).
 - Rows from before the records have other identities on each computer. They are matched by what they
   were (``_match``); students only if that is certain, else the person is asked. Such a match never deletes.
 - Every choice, and the stamp it gets, must come out the same on both computers, whichever imports:
@@ -25,7 +26,7 @@ import json
 from dataclasses import dataclass, field
 
 from .db import collapse
-from .merge_data import (BY_NAME, DIFFERENT, NAMED_IDS, OLD, SAME, Question, Rec, Side, Stamp, _hash, blank,
+from .merge_data import (BY_NAME, DIFFERENT, NAMED_IDS, OLD, SAME, SWAPPED, Question, Rec, Side, Stamp, _hash, blank,
                          fingerprint, now, same_value)
 
 # Changed all the time without meaning much: the newer wins, nobody is asked, and it keeps nothing alive.
@@ -110,12 +111,15 @@ def _seen(side: Side, other: Side, rec: Rec) -> bool:
     """Has ``other`` seen everything ``side`` has in ``rec``? (What is under it has its own say.)"""
     return (rec.uids <= other.by_uid.keys()
             and all(other.knows(s) for part, s in rec.changes.items() if part not in QUIET)
-            and {q.uid for q in side.questions if q.record is rec and not q.decided} <= {q.uid for q in other.questions})
+            and {q.uid for q in side.questions if rec in (q.record, q.other) and not q.decided}
+            <= {q.uid for q in other.questions})
 
 
-def _unify(m: Rec, t: Rec) -> None:
+def _unify(side: Side, m: Rec, t: Rec) -> None:
     """One identity stays, the other becomes an alias: the same on every computer. One from before the records
-    first (so a text without a stamp stays one), then the smaller."""
+    first (so a text without a stamp stays one), then the smaller. Who wrote the texts of ``m`` (a row of ``side``) is
+    still known after, although its maker may be the other one's now."""
+    stamps = {p: m.stamp(p) for p in side.parts[m.tbl]} if m.row is not None else {}
     if t.uid != m.uid and (t.made is not None, t.uid) < (m.made is not None, m.uid):
         m.others[m.uid] = m.evidence
         m.uid, m.made, m.evidence = t.uid, t.made, t.evidence
@@ -124,6 +128,8 @@ def _unify(m: Rec, t: Rec) -> None:
     for uid, old in t.others.items():
         m.others.setdefault(uid, old)
     m.others.pop(m.uid, None)
+    for part, s in stamps.items():
+        side.put(m, part, {}, s)
 
 
 def _settle(into: Side, m: Rec, t: Rec, theirs: Side, see, lines: list, paths=None) -> bool:
@@ -138,7 +144,8 @@ def _settle(into: Side, m: Rec, t: Rec, theirs: Side, see, lines: list, paths=No
             same_value(vm.get("utc_offset"), vt.get("utc_offset")))
         old = sm.w.startswith(OLD) and st.w.startswith(OLD)
         same = m.uids == t.uids if old else sm.same_as(st)
-        if (table, part) in PATHS and (same or old and paths and t.row[part] == m.row[part] and not paths.has(t.row[part])):
+        if (table, part) in PATHS and (same or old and paths and t.row[part] == m.row[part] and not (
+                paths.has(t.row[part]) and paths.here(m.row[part]))):
             # The same file may have another name on each computer. Theirs only counts if ours isn't there.
             if paths and paths.has(t.row[part]) and not paths.here(m.row[part]):
                 vm, changed = vt, changed or not equal
@@ -154,16 +161,17 @@ def _settle(into: Side, m: Rec, t: Rec, theirs: Side, see, lines: list, paths=No
             plan.append((part, vm, st if take else sm, None))
             continue
         first = columns[0]
-        if not same and m_knows != t_knows:
+        if not same and not old and m_knows != t_knows:
             plan.append((part, vt, st, None) if t_knows else (part, vm, sm, None))
             changed = changed or t_knows
             continue
         refs = any(isinstance(v, (Rec, tuple)) for v in (*vm.values(), *vt.values()))
         plain = [c for c in columns if c != "utc_offset"]
-        if not refs and sm.base and st.w.startswith(OLD) and sm.base == fingerprint([t.row[c] for c in plain]):
+        one = into is theirs                # (two entries of one computer: who changed one of them didn't type over the other)
+        if not one and not refs and sm.base and st.w.startswith(OLD) and sm.base == fingerprint([t.row[c] for c in plain]):
             plan.append((part, vm, sm, None))
             continue
-        if not refs and st.base and sm.w.startswith(OLD) and st.base == fingerprint([m.row[c] for c in plain]):
+        if not one and not refs and st.base and sm.w.startswith(OLD) and st.base == fingerprint([m.row[c] for c in plain]):
             plan.append((part, vt, st, None))
             changed = True
             continue
@@ -176,15 +184,18 @@ def _settle(into: Side, m: Rec, t: Rec, theirs: Side, see, lines: list, paths=No
         mine = rank(vm, sm) > rank(vt, st)
         (win, sw, lose, sl) = (vm, sm, vt, st) if mine else (vt, st, vm, sm)
         question = None
-        if part not in QUIET and not blank(lose[first]):
+        unused = {c: _plain(v) for c, v in lose.items()}
+        if part not in QUIET and not blank(lose[first]) and not (old and any(
+                q.part == part and q.record in (m, t) and json.loads(q.unused) == unused
+                for q in (*into.questions, *theirs.questions))):        # (asked already, under another identity)
             name = {m: into, t: theirs}
             question = (_hash("part", part, sorted([sm[:2], st[:2]]),
                               sorted(_hash([_plain(x) for x in v.values()]) for v in (vm, vt))),
-                        json.dumps({c: _plain(v) for c, v in lose.items()}, ensure_ascii=False),
+                        json.dumps(unused, ensure_ascii=False),
                         name[m if mine else t].computer(sw), sw.at, name[t if mine else m].computer(sl), sl.at)
         plan.append((part, win, sw, question))
         changed = changed or not mine
-    _unify(m, t)
+    _unify(into, m, t)
     for part, values, stamp, question in plan:
         into.put(m, part, values, stamp)
         if question:
@@ -230,7 +241,6 @@ def join(side: Side, a: Rec, b: Rec, lines: list) -> Rec:
     for r in side.children().get(keep, ()) if any(
             (keep.tbl, True) in side.refs[t].values() for t in side.order) else ():
         under.setdefault(r.tbl, ([], []))[0].append(r)
-    marks = [Stamp(OLD + keep.uid, 0), Stamp(OLD + lose.uid, 0)]
     naming = {t for t in side.order if any(to == keep.tbl for to, _ in side.refs[t].values())}
     naming |= {t for (t, _), to in NAMED_IDS.items() if to == keep.tbl}
     for r in side.live() if naming else ():
@@ -241,19 +251,20 @@ def join(side: Side, a: Rec, b: Rec, lines: list) -> Rec:
                 v = r.row.get(c)
                 if v is lose or (isinstance(v, tuple) and lose in v):
                     new = keep if v is lose else tuple(dict.fromkeys(keep if x is lose else x for x in v))
-                    side.put(r, part, {c: new}, side.auto(part, r.stamp(part), *marks))
+                    r.row[c] = new          # (the same one under its other identity: nobody changed anything, so no mark)
                     if side.refs[r.tbl].get(c, (0, 0))[1]:
                         under.setdefault(r.tbl, ([], []))[1].append(r)
         for c in side.keys[r.tbl]:
             if c != "id" and r.row[c] is lose:
                 r.row[c], r.orig = keep, None       # a link: written as a new row
                 under.setdefault(r.tbl, ([], []))[1].append(r)
+    keep.revived = keep.revived or lose.revived or keep.row is not None and lose.row is None
     if keep.row is not None and lose.row is not None:
         _settle(side, keep, lose, side, lambda r, c: r.row[c], lines)
     else:
         if keep.gone and lose.gone:
             keep.gone = _keep_gone(side, side, keep.gone, lose.gone)
-        _unify(keep, lose)
+        _unify(side, keep, lose)
     side.recs.remove(lose)
     for q in side.questions:
         q.record = keep if q.record is lose else q.record
@@ -284,7 +295,8 @@ class Report:
     changed: list = field(default_factory=list)
     deleted: list = field(default_factory=list)     # (Rec, [what goes with it])
     kept: list = field(default_factory=list)        # deleted there, but stays
-    back: list = field(default_factory=list)        # deleted here, but the other side has news in it
+    back: list = field(default_factory=list)        # deleted here, but it stays there
+    last: list = field(default_factory=list)        # of kept and back: each side had deleted another copy of it
     both: list = field(default_factory=list)        # Question: changed on both computers
     ask: list = field(default_factory=list)         # Question: the same student?
     joined: list = field(default_factory=list)
@@ -299,6 +311,7 @@ def combine(m: Side, t: Side, paths=None, keep_deleted=False, agreed=()) -> Repo
                     and {u for r in t.recs for u in r.uids} <= m.by_uid.keys()
                     and {(q.uid, q.decided) for q in t.questions}
                     <= {(q.uid, d) for q in m.questions for d in ("", q.decided)})
+    moot_here, moot_there = ({q.uid for q in side.questions if _moot(side, q)} for side in (m, t))
     _join_what_the_other_joined(m, t, agreed, report)
     pairs = {r: next(m.by_uid[u] for u in r.uids if u in m.by_uid) for r in t.recs if r.uids & m.by_uid.keys()}
 
@@ -340,12 +353,13 @@ def combine(m: Side, t: Side, paths=None, keep_deleted=False, agreed=()) -> Repo
         if table == "students":
             _doubtful(m, t, pairs, back, report)
     # 2. What is there afterwards.
-    stays, kept, dead = _what_stays(m, t, pairs, back, fresh, keep_deleted)
+    stays, kept, last = _what_stays(m, t, pairs, back, fresh, keep_deleted, see)
+    dead = {r for r in m.live() if r not in stays}
+    report.last = [pairs.get(r, r) for r in last]
     under = m.children()
     for r in dead:
         if not any(p in dead for p in m.parents(r)):
             report.deleted.append((r, _below(r, under)))
-    gone_here = {r for r in m.recs if r.row is None}
     # 3. New rows, rows that come back, and rows there on both sides.
     for r in sorted(t.recs, key=lambda r: (m.order.index(r.tbl), r.key if isinstance(r.key, int) else 0)):
         if r not in pairs:
@@ -357,32 +371,28 @@ def combine(m: Side, t: Side, paths=None, keep_deleted=False, agreed=()) -> Repo
             a = pairs[r]
             if r.row is not None and a.row is None and r in stays:
                 revived = a.gone is not None and a in back
-                a.row = {c: see(r, c) for c in r.row}
                 stamps = {p: r.stamp(p) for p in m.parts[table]}
                 if a in back:
-                    _unify(a, r)
-                a.gone, a.changes = None, {}
+                    _unify(m, a, r)
+                a.row, a.gone, a.changes = {c: see(r, c) for c in r.row}, None, {}
                 for part, s in stamps.items():
                     m.put(a, part, {}, s)
-                (report.back if revived and r in kept else report.added).append(a)
+                (report.back if revived else report.added).append(a)
             elif r.row is not None and a.row is not None:
                 if _settle(m, a, r, t, see, report.both, paths):
                     report.changed.append(a)
             elif r.row is None and a.row is None:
                 if a in back and a.gone is not None and r.gone is not None:
                     a.gone = _keep_gone(m, t, a.gone, r.gone)
-                _unify(a, r)
+                _unify(m, a, r)
             elif r.row is None:
                 if a in dead:
                     a.was, a.row, a.changes, a.gone = a.row, None, {}, r.gone
-                stamps = {p: a.stamp(p) for p in m.parts[table]} if a.row is not None else {}
-                _unify(a, r)
-                for part, s in stamps.items():      # (its maker may be the other one's now; who wrote its texts is not)
-                    m.put(a, part, {}, s)
+                _unify(m, a, r)
                 if a in kept:
                     report.kept.append(a)
             else:                           # deleted here, and that counts
-                _unify(a, r)
+                _unify(m, a, r)
     for name in ("kept", "back"):           # (only the topmost of what belongs together)
         rows = set(getattr(report, name))
         setattr(report, name, [r for r in getattr(report, name) if not rows.intersection(m.parents(r))])
@@ -392,10 +402,11 @@ def combine(m: Side, t: Side, paths=None, keep_deleted=False, agreed=()) -> Repo
     m.index()
     asked = {q.uid: q for q in m.questions}
     for q in t.questions:
-        ours, was_gone = asked.get(q.uid), pairs[q.record] in gone_here
-        if ours and q.part and (q.record.row is None) != was_gone:
-            # Deleted on one side: what was decided there went with the text it was about. The other side's stands.
-            if was_gone:
+        ours = asked.get(q.uid)
+        here = ours and (q.uid in moot_here or bool(q.decided) and _moot(m, ours))      # (before, or by this import)
+        if ours and (q.uid in moot_there) != here:
+            # What was decided on one side went with the text it was about. The other side's stands.
+            if here:
                 ours.decided, ours.unused = q.decided, q.unused
             continue
         m.ask(Question(q.uid, pairs[q.record], pairs.get(q.other), q.part, q.unused, q.used_by, q.used_at, q.unused_by,
@@ -412,6 +423,15 @@ def combine(m: Side, t: Side, paths=None, keep_deleted=False, agreed=()) -> Repo
     for name in ("added", "changed", "kept", "back"):
         setattr(report, name, [r for r in getattr(report, name) if r in m.recs])
     return report
+
+
+def _moot(side: Side, q: Question) -> bool:
+    """A difference whose entry was deleted there. Also if the entry came back since, with the text in use that the
+    decision had put out of use."""
+    if not q.part or q.record.row is None:
+        return bool(q.part)
+    return q.decided == SWAPPED and json.loads(q.unused) == {
+        c: _plain(q.record.row.get(c)) for c in side.parts[q.record.tbl].get(q.part, ())}
 
 
 def _join_what_the_other_joined(m: Side, t: Side, agreed, report: Report) -> None:
@@ -460,40 +480,83 @@ def _below(r: Rec, under: dict) -> list[Rec]:
     return out
 
 
-def _what_stays(m: Side, t: Side, pairs: dict, back: dict, fresh: set, keep_deleted: bool):
+def _what_stays(m: Side, t: Side, pairs: dict, back: dict, fresh: set, keep_deleted: bool, see):
     """-> (rows of either side that are there afterwards, those that stay although the other side deleted
-    them, rows here that go)."""
+    them, those of them that are the last copy)."""
     sides = {**dict.fromkeys(m.recs, (m, t, back)), **dict.fromkeys(t.recs, (t, m, pairs))}
     under = {**m.children(), **t.children()}
-    open_students = {r for q in (*m.questions, *t.questions) if not q.part and not q.decided for r in (q.record, q.other)}
+    stays, kept, last = set(), set(), []
 
-    stays, kept = set(), set()
+    def stay(rows) -> None:
+        todo = list(rows)
+        stays.update(todo)
+        while todo:
+            r = todo.pop()
+            own, _, partner = sides[r]
+            more = own.parents(r)                   # what it belongs to stays too
+            p = partner.get(r)
+            # It stays against a deletion (or that of another one there, that it turns out to be): so does all that went with it.
+            if p is not None and (p.row is None or p.revived):
+                more = more + under.get(r, [])
+            for x in more:
+                if x.row is not None and x not in stays:
+                    stays.add(x)
+                    kept.add(x)
+                    todo.append(x)
+    first = []
     for r, (own, other, partner) in sides.items():
         if r.row is None:
             continue
         p = partner.get(r)
         if p is None or p.row is not None:
-            stays.add(r)
+            first.append(r)
         elif p.gone.w and own.knows(p.gone):        # put back after that deletion
-            stays.add(r)
-        elif (not p.gone.w or r in fresh or p in fresh or r in open_students or not _seen(own, other, r)
-              or (keep_deleted and own is m)):
-            stays.add(r)
+            first.append(r)
+        elif not p.gone.w or r in fresh or p in fresh or not _seen(own, other, r) or (keep_deleted and own is m):
+            first.append(r)
             kept.add(r)
-    todo = list(stays)
-    while todo:
-        r = todo.pop()
-        own, _, partner = sides[r]
-        more = own.parents(r)                       # what it belongs to stays too
-        p = partner.get(r)
-        if p is not None and p.row is None:         # it stays against a deletion: so does all that went with it
-            more = more + under.get(r, [])
-        for x in more:
-            if x.row is not None and x not in stays:
-                stays.add(x)
-                kept.add(x)
-                todo.append(x)
-    return stays, kept, {r for r in m.recs if r.row is not None and r not in stays}
+    stay(first)
+    for copies in _copies(m, t, pairs, stays, see):
+        # Each side deleted another one, and left the rest: so nobody meant to lose them all.
+        if not stays.intersection(copies) and {sides[r][0] is m for r in copies} == {True, False}:
+            one = min(copies, key=lambda r: (not stays.issuperset(sides[r][0].parents(r)), min(r.uids | sides[r][2][r].uids)))
+            kept.add(one)
+            last.append(one)
+            stay([one])
+    return stays, kept, last
+
+
+def _copies(m: Side, t: Side, pairs: dict, stays: set, see) -> list[list[Rec]]:
+    """Rows of either side that are copies of each other: the same in every detail, under parents that are copies too. Students
+    if it is open whether they are the same one. What others belong to comes first."""
+    def one(v):
+        return pairs.get(v, v)
+    if any(all(r in stays for r in side.live()) for side in (m, t)):
+        return []                                           # (the usual case: at most one side deleted anything)
+    live = [r for side in (m, t) for r in side.live()]
+    group = {one(r): {one(r)} for r in live if r.tbl == "students"}
+    for q in (*m.questions, *t.questions):
+        a, b = one(q.record), one(q.other)
+        if not q.part and not q.decided and a in group and b in group and group[a] is not group[b]:
+            group[a] |= group[b]
+            for r in group[b]:
+                group[r] = group[a]
+    alike: dict = {}                    # row -> the same for all copies
+
+    def value(r, c):
+        v = r.row[c]
+        if isinstance(v, (Rec, tuple)):
+            return tuple(alike.get(x, one(x)) for x in (v if isinstance(v, tuple) else (v,)))
+        v = see(r, c)
+        return "" if blank(v) else (v, isinstance(v, bytes))
+    found: dict = {}
+    for table in (t_ for t_ in m.order if len(m.keys[t_]) == 1):
+        for r in live:
+            if r.tbl == table:
+                alike[r] = (table, id(group[one(r)]) if table == "students" else tuple(
+                    value(r, c) for c in sorted(r.row) if c not in QUIET))
+                found.setdefault(alike[r], []).append(r)
+    return [rows for rows in found.values() if len(rows) > 1]
 
 
 def tidy(m: Side, lines: list) -> None:

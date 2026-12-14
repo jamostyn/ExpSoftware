@@ -16,6 +16,8 @@ from .db import RECORDED
 
 BY_NAME = ("subjects", "tags")         # (unique names, whatever the capitals)
 NAMED_IDS = {("updates", "meeting_ids"): "meetings"}        # '4,7,9': ids SQLite doesn't know about
+# What can't be there twice, besides ids: table -> (column, all columns that count together).
+UNIQUE = {"contacts": ("role", {"student_id", "role"}), **{t: ("name", {"name"}) for t in BY_NAME}}
 SAME, DIFFERENT, KEPT, SWAPPED = "same", "different", "kept", "swapped"     # questions.decided
 OLD = "old:"
 
@@ -47,6 +49,7 @@ class Rec:
     changes: dict = field(default_factory=dict)     # part -> Stamp
     orig: dict | None = None        # the row as it is in the file
     was: dict | None = None         # what a row deleted by an import held (to name it to the person)
+    revived: bool = False           # it was deleted on this side, and turned out to be one with a row that is there
 
     @property
     def uids(self) -> set:
@@ -259,10 +262,10 @@ class Side:
                 new = r.orig is None
                 changed = values if new else {c: v for c, v in values.items()
                                               if v != r.orig[c] or type(v) is not type(r.orig[c])}
-                for column in {"role"} & changed.keys() if t == "contacts" else \
-                        {"name"} & changed.keys() if t in BY_NAME else ():
-                    late.append((t, r, column, changed[column]))        # (unique: free the old ones first)
-                    changed = {**changed, column: "" if column == "role" else f"{changed[column]} {r.uid}"}
+                column, together = UNIQUE.get(t, ("", set()))
+                if together & changed.keys():       # first everybody gives up the old one, at the end each gets its own
+                    late.append((t, r, column, values[column]))
+                    changed = {**changed, column: "" if column == "role" else f"{values[column]} {r.uid}"}
                 if new:
                     if t in top:
                         changed = {"id": r.key, **changed}

@@ -81,7 +81,7 @@ class Places:
 
     def __init__(self, data_dir: Path, files: dict[str, Path]):
         self.data_dir = data_dir
-        self.at, self.new, self._taken = _file_places(data_dir, files)
+        self.at, self.new, self._taken = _file_places(data_dir, files, _named_files(data_dir / DB_FILENAME))
         self._missing: dict = {}
 
     def has(self, path) -> bool:
@@ -109,9 +109,10 @@ class Places:
         return self.at[name] if name else self._missing[path]
 
 
-def _file_places(data_dir: Path, files: dict[str, Path]) -> tuple[dict, dict, set]:
+def _file_places(data_dir: Path, files: dict[str, Path], named: set) -> tuple[dict, dict, set]:
     """({their path: path here}, {path here: file to add}, every name taken here). A file that is here already (same contents, in
-    the same main folder) is used. A new one keeps its name where both systems can have it; a name that is taken, also in other capitals, gets a mark made from the contents."""
+    the same main folder) is used. A new one keeps its name where both systems can have it; a name that is taken, also in other
+    capitals, or that an entry here uses (``named``: its file may be missing), gets a mark made from the contents."""
     here, taken, folders = {}, set(), set()         # (taken, folders: as ``alike`` writes them)
 
     def take(name: str) -> None:
@@ -128,6 +129,7 @@ def _file_places(data_dir: Path, files: dict[str, Path]) -> tuple[dict, dict, se
                 with p.open("rb") as f:
                     here.setdefault((top, exchange.digest(f)), name)
     places, new = {}, {}
+    ours = {exchange.alike(p) for p in named}
     for name, source in files.items():
         if name in exchange.WORDS_FILES:
             continue
@@ -138,7 +140,7 @@ def _file_places(data_dir: Path, files: dict[str, Path]) -> tuple[dict, dict, se
         if found is None:
             for mark in ("", f" ({sha[:6]})", f" ({sha})"):
                 found = _fitting(data_dir, name, mark, taken)
-                if exchange.alike(found) not in taken | folders:
+                if exchange.alike(found) not in taken | folders | ours:
                     break
             take(found)
             new[found] = source
@@ -473,11 +475,16 @@ def preview(prepared: Prepared, newest: str = "") -> list[tuple[str, list[str]]]
     if report.deleted:
         out.append((f"Will be deleted here, because it was deleted on {them} ({len(report.deleted)})",
                     _lines([f"{KINDS[r.tbl]}: {describe(r)}" + _with(below) for r, below in report.deleted], None)))
+
+    def rest(recs):
+        return [r for r in recs if r not in report.last]
     for heading, recs in (("Will be added here", report.added), ("Will be changed here", report.changed),
+                          (f"One of two copies stays: one was deleted here, the other on {them}, and then none would be left",
+                           report.last),
                           (f"Stays here, although it was deleted on {them}: it holds something that computer had not seen, "
-                           "or it is not certain that it is the same", report.kept),
-                          (f"Comes back here, although you deleted it: on {them} it holds something this computer had not seen",
-                           report.back)):
+                           "or it is not certain that it is the same", rest(report.kept)),
+                          (f"Comes back here, although it was deleted here: it stayed on {them}, because it holds something that was "
+                           "not known here, or somebody kept it", rest(report.back))):
         if recs:
             out.append((f"{heading} ({len(recs)})", _by_kind(recs)))
     if prepared.new_templates:

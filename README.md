@@ -59,7 +59,9 @@ What you changed on either computer since last time comes together:
   side under **File → Differences to look at…** whenever you like, and keep the one in use or use the other.
 - What you deleted on one is deleted on the other, unless it holds something there that this computer had not seen yet: something added or changed, or a text still
   waiting under *Differences to look at*. It then stays, and is listed. Tick *Delete nothing here* to keep it.
-- If the app can't tell whether two students are the same person, it keeps both and asks you under *Differences to look at*.
+- If an entry is there twice and each computer deleted a different copy, one stays, and the list says so.
+- If the app can't tell whether two students are the same person, it keeps both and asks you under *Differences to look at*. You can also delete one of
+  the two; that counts on the other computer as well.
 - **File → Undo last import…** puts back your data as it was before the import, together with everything changed, added or decided since,
   email templates included.
 - Export says which files are not in the file, if any. On the other computer such a file shows as missing until it comes with a later export.

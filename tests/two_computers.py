@@ -85,7 +85,7 @@ class World:
 
     def step(self, conn, exactly=None):
         """One thing a person does."""
-        before = rows_with_marks(conn)
+        before, under, aside = rows_with_marks(conn), students_of(conn), set_aside(conn)
         conn.execute("PRAGMA foreign_keys = ON")
         what = exactly or self.rng.choice(["add"] * 5 + ["type"] * 6 + ["delete", "delete", "move", "link", "role", "number", "tick"])
         try:
@@ -94,10 +94,12 @@ class World:
         except sqlite3.IntegrityError:
             pass
         after = rows_with_marks(conn)
+        self.lost_on_purpose |= aside - set_aside(conn) - after.keys()      # (its entry was deleted here, with the question)
         for mark, count in before.items():
             if after[mark] < count:
-                self.removed[mark] += 1
-                # (There twice, it may go once both were deleted, or one was typed over: they may turn out to be one entry.)
+                # (There twice, it may go once one was typed over: they may turn out to be one entry. Two computers that each
+                # deleted another copy didn't mean to lose both, unless the copies belonged to different students.)
+                self.removed[mark] += under.get(mark) != students_of(conn).get(mark)
                 if not after[mark] or self.removed[mark] > 1 or what == "type":
                     self.lost_on_purpose.add(mark)
 
@@ -190,7 +192,7 @@ class World:
                     here = marks(path)
                     try:
                         importing.use_other(db, uid)
-                    except ValueError:
+                    except (ValueError, sqlite3.IntegrityError):        # (another subject may have that name)
                         conn.rollback()
                     assert here == marks(path), "a text went lost by using the other"
         for uid, student in todo:
@@ -339,6 +341,25 @@ def rows_with_marks(conn) -> Counter:
     """{mark: in how many places it is}"""
     return Counter(m for t in TEXTS for row in conn.execute(f"SELECT {', '.join(TEXTS[t])} FROM {t}") for v in row if v
                    for m in set(MARK.findall(v)))
+
+
+def set_aside(conn) -> set:
+    """The marks in the differences of entries that are there."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'questions'").fetchone():
+        return set()                    # (before the records)
+    return {m for v, in conn.execute("SELECT q.unused FROM questions q JOIN identity i ON i.id = q.record WHERE i.deleted_at IS NULL")
+            for m in MARK.findall(v)}
+
+
+def students_of(conn) -> dict:
+    """{mark: the students it is under}"""
+    out: dict = {}
+    for t in TEXTS:
+        if any(r[1] == "student_id" for r in conn.execute(f"PRAGMA table_info({t})")):
+            for sid, *row in conn.execute(f"SELECT student_id, {', '.join(TEXTS[t])} FROM {t}"):
+                for m in {m for v in row if v for m in MARK.findall(v)}:
+                    out.setdefault(m, set()).add(sid)
+    return out
 
 
 def marks(path) -> set:
