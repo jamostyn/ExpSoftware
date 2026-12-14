@@ -13,10 +13,11 @@ from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
-from student_organizer import convert, unfinished
+from student_organizer import compat, convert, unfinished
 from student_organizer import db as dbm
 from tests.helpers import PROJECT_ROOT
 from tests.test_convert import Case, contents
+from tests.window_checks import leave_timing
 
 # The app: saves (argument 2: how often), is closed and opened again, and is ended in the middle of the
 # first save of that opening.
@@ -167,6 +168,31 @@ class Unfinished(Case):
             dbm.settle_unfinished(self.folder)
         self.path.chmod(0o600)
         self.assertEqual((self.path.read_bytes(), self.journal.read_bytes()), (raw, self.left))
+
+    def test_making_sure_a_file_is_on_the_disk_never_changes_it(self):
+        """Catches: Windows cutting off a last byte 1A. It does that when a file is opened for writing as a text, and every
+        file is one unless the call says 'binary'. An unfinished save ends in a random byte: 1 in 256 was refused."""
+        real, binary = os.open, 0x8000
+
+        def as_windows_does(path, flags, *args, **kwargs):
+            if flags & os.O_RDWR and not flags & binary:
+                data = Path(path).read_bytes()
+                Path(path).write_bytes(data[:-1] if data.endswith(b"\x1a") else data)
+            return real(path, flags & ~binary, *args, **kwargs)
+        self.save(1)
+        self.journal.write_bytes(self.left + b"\x1a")
+        if compat.IS_WIN:
+            trial = self.tmp / "trial"
+            trial.write_bytes(b"x\x1a")
+            os.close(os.open(trial, os.O_RDWR))
+            leave_timing(f"Windows cut a last byte 1A off a file opened as a text: {trial.read_bytes() == b'x'}")
+        else:
+            for patch in (mock.patch.object(os, "O_BINARY", binary, create=True), mock.patch.object(os, "open", as_windows_does)):
+                patch.start()
+                self.addCleanup(patch.stop)
+        unfinished._keep([self.path, self.journal], self.folder / "backups")
+        kept, = self.kept()
+        self.assertEqual((kept / self.journal.name).read_bytes(), self.left + b"\x1a")
 
     def test_a_good_copy_with_an_outdated_size_is_not_taken_for_a_bad_one(self):
         """Catches: opening refused because Windows still gives the old size of a file just written

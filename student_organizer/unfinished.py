@@ -137,8 +137,7 @@ def _keep(files: list[Path], backups: Path) -> Path:
 
 
 def _same_bytes(a: Path, b: Path) -> bool:
-    """Read, not asked for the size first (as filecmp does): while a virus scanner has a new file
-    open, Windows can still give an old size for it."""
+    """By what is in them only; filecmp asks for the sizes first, and those could be outdated for a new file."""
     with a.open("rb") as one, b.open("rb") as other:
         while True:
             x, y = one.read(1 << 20), other.read(1 << 20)

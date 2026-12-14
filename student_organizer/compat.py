@@ -129,7 +129,8 @@ def save_to_disk(path: Path) -> None:
     folder = path.is_dir()
     if folder and IS_WIN:
         return
-    handle = os.open(path, os.O_RDONLY if folder else os.O_RDWR)
+    # O_BINARY: else Windows takes the file for a text, and cuts off a last byte 1A while opening it.
+    handle = os.open(path, os.O_RDONLY if folder else os.O_RDWR | getattr(os, "O_BINARY", 0))
     try:
         if IS_MAC:
             import fcntl
