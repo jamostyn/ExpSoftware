@@ -215,8 +215,8 @@ class Side:
 
     def put(self, rec: Rec, part: str, values: dict, s: Stamp) -> None:
         rec.row.update(values)
-        if s.w.startswith(OLD) and s.w != OLD + rec.uid:
-            s = self.auto(part, s)
+        if s.w.startswith(OLD):             # (no stamp: whatever identity it came with, see merge._knows)
+            s = self.auto(part, s) if rec.made else Stamp(OLD + rec.uid, 0)
         if not s.base or s.w.startswith(OLD) or rec.made:
             s = s._replace(base=None)
         rec.changes.pop(part, None)

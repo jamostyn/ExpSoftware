@@ -11,7 +11,7 @@ from unittest import mock
 from student_organizer import contacts, recording
 from student_organizer import db as dbm
 from tests import old_folders
-from tests.helpers import PROJECT_ROOT, all_tables
+from tests.helpers import PROJECT_ROOT, QuickDisk, all_tables
 from tests.test_convert import Case
 
 
@@ -31,7 +31,7 @@ def everything(conn) -> list:
     return [tuple(r) for t in recording.OURS for r in conn.execute(f"SELECT * FROM {t} ORDER BY rowid")]
 
 
-class Recorded(Case):
+class Recorded(QuickDisk, Case):
     def filled(self, version="late 14"):
         """Every table filled, opened (so converted) once."""
         db = self.open_db(self.old(version))
@@ -210,7 +210,7 @@ class Recorded(Case):
             self.assertEqual(sql, [], path.name)
 
 
-class TwoComputers(Case):
+class TwoComputers(QuickDisk, Case):
     def writers(self, folder) -> set:
         with closing(sqlite3.connect(folder / "organizer.db")) as conn:
             return {r[0] for r in conn.execute("SELECT uid FROM writers")}
@@ -246,7 +246,7 @@ class TwoComputers(Case):
         self.assertEqual(len(self.writers(here) - known), 1)
 
 
-class OldRows(Case):
+class OldRows(QuickDisk, Case):
     def records(self, folder) -> dict:
         with closing(sqlite3.connect(folder / "organizer.db")) as conn:
             return {(r[0], r[1]): r[2:] for r in conn.execute(

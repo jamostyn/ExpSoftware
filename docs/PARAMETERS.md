@@ -81,7 +81,7 @@ it has not been guessed.
 
 | Setting | Value | Where | Why |
 |---|---|---|---|
-| Stuck-test limit | 120 seconds for each test | `tests/__init__.py` (`STUCK_AFTER_S`) | Stops a hung test and prints where. Per test, not per run: the whole run takes 40 to 105 seconds on GitHub's Windows machines, and slow ones went over 120. GitHub's own limit caps the run |
+| Stuck-test limit | 120 seconds for each test | `tests/__init__.py` (`STUCK_AFTER_S`) | Stops a hung test and prints where. Per test, not per run: the whole run takes 40 to 105 seconds on GitHub's Windows machines, and slow ones went over 120. GitHub's own limit caps the run: 10 minutes for the tests (`tests.yml`), then 3 to report where they were |
 | Window must settle within | 5 seconds | `tests/window_checks.py` (`LAYOUT_LIMIT_S`) | A window still changing size after that has parts that keep resizing each other, or is far too slow; the failure says which |
 | A part is in a loop | after going back 5 times to a size it had before | `tests/window_checks.py` (`LOOP_RETURNS`) | Only words the failure message; wrapping and measuring again can go back once or twice |
 | Width to spare in the main window | 40 px, with three-digit counts in the titles | `tests/test_shown_windows.py` (`ROOM_TO_SPARE`) | So the next longer title doesn't push the window past a small Mac screen |

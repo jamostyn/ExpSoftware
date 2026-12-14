@@ -57,12 +57,16 @@ What you changed on either computer since last time comes together:
 
 - If the same box was changed on both, the one saved later is used (by each computer's clock), and the other text is kept. Look at the two side by
   side under **File → Differences to look at…** whenever you like, and keep the one in use or use the other.
-- What you deleted on one is deleted on the other, unless something was added to it or changed in it there. Tick *Delete nothing here* to keep it.
+- What you deleted on one is deleted on the other, unless it holds something there that this computer had not seen yet: something added or changed, or a text still
+  waiting under *Differences to look at*. It then stays, and is listed. Tick *Delete nothing here* to keep it.
 - If the app can't tell whether two students are the same person, it keeps both and asks you under *Differences to look at*.
-- **File → Undo last import…** puts back your data as it was before the import, together with everything changed since.
+- **File → Undo last import…** puts back your data as it was before the import, together with everything changed, added or decided since,
+  email templates included.
+- Export says which files are not in the file, if any. On the other computer such a file shows as missing until it comes with a later export.
 
 The first time, if the other computer has no data yet: choose an empty folder there, then import. If both already have data, import works too;
-entries from before this version are matched by what is in them, and whatever is doubtful is kept and asked about.
+entries from before this version are matched by what is in them, and whatever is doubtful is kept and asked about. Import once in each
+direction: before that, the app can't be sure that what you delete on one computer may go on the other, and keeps it.
 
 Your data from before each import stays in the backups folder (`before-import-…`). Don't let two computers use one shared or synced
 folder: changes made on one can be lost. If the app finds that another computer has the folder open, it warns you and asks first.

@@ -1,19 +1,21 @@
 """The export file (student_organizer/exchange.py). All data is made up."""
 
 import json
+import os
 import sqlite3
+import unittest
 import zipfile
 from contextlib import closing
 from unittest import mock
 
-from student_organizer import convert, exchange
+from student_organizer import convert, exchange, importing
 from student_organizer import db as dbm
 from tests import old_folders
-from tests.helpers import TempFolderCase
+from tests.helpers import QuickDisk, TempFolderCase
 from tests.test_convert import contents
 
 
-class Export(TempFolderCase):
+class Export(QuickDisk, TempFolderCase):
     def setUp(self):
         super().setUp()
         self.folder = old_folders.make(self.tmp / "data", "13")
@@ -140,3 +142,62 @@ class Export(TempFolderCase):
         self.assertNotIn("problem_files/Zoë sheet.csv", exchange.missing_files(self.db))
         (self.folder / "problem_files" / "Zoë sheet.csv").unlink()
         self.assertIn("problem_files/Zoë sheet.csv", exchange.missing_files(self.db))
+
+    def test_what_stays_behind_is_said(self):
+        """Catches: a file left out of the export without a word, or a whole export failing because of one name. What is
+        outside the data folder is never taken along."""
+        files = self.folder / "problem_files"
+        (files / ".begins with a dot.csv").write_bytes(b"dot")
+        (files / ".DS_Store").write_bytes(b"the Mac's own")
+        out = []
+        if os.name != "nt":                             # (Windows has no such names, and links need special rights)
+            (files / "a").mkdir()
+            for name in ("a/b.csv", "a\\b.csv", "c\\d.csv", "ends\\"):
+                (files / name).write_bytes(name.encode())
+            (self.tmp / "outside").mkdir()
+            (self.tmp / "outside" / "private.txt").write_bytes(b"x")
+            (files / "linked").symlink_to(self.tmp / "outside")
+            (files / "linked.txt").symlink_to(self.tmp / "outside" / "private.txt")
+            out = ["a\\b.csv (its name can't", "ends\\ (its name can't", "linked (a link", "linked.txt (a link"]
+        left = [x for x in exchange.export(self.db, self.file) if "not on this computer" not in x]
+        for said, wanted in zip(sorted(left), out, strict=True):
+            self.assertTrue(said.startswith(f"problem_files/{wanted}"), said)
+        got = {n: p.read_bytes() for n, p in self.unpack().files.items()}
+        self.assertEqual(got["problem_files/.begins with a dot.csv"], b"dot")
+        if out:
+            self.assertEqual(got["problem_files/a/b.csv"], b"a/b.csv")
+            self.assertEqual(got["problem_files/c/d.csv"], b"c\\d.csv")
+        self.assertFalse([n for n in got if "linked" in n or "DS_Store" in n])
+
+    def test_what_a_stopped_export_left_goes_at_the_next_start(self):
+        """Catches: student data left behind, in the data folder or beside the export file, after the app was stopped; and
+        a folder removed that is in use, or is the user's."""
+        mine = self.folder / "exchange-notes"
+        mine.mkdir()
+        (mine / exchange.IN_USE).write_bytes(b"")
+        stopped, half = exchange.OwnFolder(self.folder), self.tmp / f"x{exchange.SUFFIX}.part-{'0' * 32}"
+        half.write_bytes(b"half")
+        (stopped.path / exchange.HALF).write_text(str(half), encoding="utf-8")
+        exchange.clean_up(self.folder)
+        self.assertTrue(stopped.path.is_dir() and half.exists())
+        stopped._lock.close()                           # (as the system does when a program ends)
+        exchange.clean_up(self.folder)
+        self.assertFalse(stopped.path.exists() or half.exists())
+        self.assertTrue(mine.is_dir())
+
+    def test_a_file_whose_records_do_not_fit_together_is_refused(self):
+        """Catches: an error the window doesn't know, from a file that was changed after it was exported."""
+        exchange.export(self.db, self.file)
+        database = self.tmp / "changed.db"
+        for sql in (
+                "UPDATE identity SET writer = 999 WHERE id = 1",
+                "INSERT INTO questions (uid, record, part, unused, made) VALUES ('q', 1, 'name', '{oops', 'x')"):
+            database.write_bytes(self.unpack().database.read_bytes())
+            with closing(sqlite3.connect(database)) as conn:
+                conn.execute(sql)
+                conn.commit()
+            with database.open("rb") as f:
+                size, sha = exchange.digest(f)
+            file = self.rewrite(lambda about: about["files"][0].update(size=size, sha256=sha), organizer=database.read_bytes())
+            with self.subTest(sql), self.assertRaisesRegex(exchange.BadExport, "doesn't fit together"):
+                importing.prepare(self.folder, file)

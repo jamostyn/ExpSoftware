@@ -8,7 +8,10 @@ How it decides (recording.py made the records this rests on):
 - A change has a stamp (writer, n). A side KNOWS it if it has seen that much of that writer's work. Where
   the two differ, a side wins silently only if it alone knows the other's stamp: it saw that value and
   changed it. Otherwise the newer one is used and the other text is kept as a question for the person.
-- A row deleted on one side goes only if that side knew everything the other has in it and under it.
+- A row from before the records may have several identities, one per computer it was matched with. Its texts without a
+  stamp are known only to a side that has ALL of them, as any may be the one the text came with.
+- A row deleted on one side goes only if that side had seen everything the other has in it and under it: every
+  identity, every change, and every text that still waits as a question (``_seen``).
 - Rows from before the records have other identities on each computer. They are matched by what they
   were (``_match``); students only if that is certain, else the person is asked. Such a match never deletes.
 - Every choice, and the stamp it gets, must come out the same on both computers, whichever imports:
@@ -95,12 +98,25 @@ def _match(side: Side, ours: list[Rec], theirs: list[Rec], see) -> list[tuple[Re
 
 # -- one row out of two ---------------------------------------------------------------------------
 def _newer(a: Stamp, b: Stamp) -> bool:
-    return (a.at, a.w, a.n) > (b.at, b.w, b.n)
+    return (a.at, not a.w.startswith(OLD), a.w, a.n) > (b.at, not b.w.startswith(OLD), b.w, b.n)
+
+
+def _knows(side: Side, rec: Rec, s: Stamp) -> bool:
+    """Has ``side`` seen what ``s`` stands for, in ``rec`` of the other side?"""
+    return rec.uids <= side.by_uid.keys() if s.w.startswith(OLD) else side.knows(s)
+
+
+def _seen(side: Side, other: Side, rec: Rec) -> bool:
+    """Has ``other`` seen everything ``side`` has in ``rec``? (What is under it has its own say.)"""
+    return (rec.uids <= other.by_uid.keys()
+            and all(other.knows(s) for part, s in rec.changes.items() if part not in QUIET)
+            and {q.uid for q in side.questions if q.record is rec and not q.decided} <= {q.uid for q in other.questions})
 
 
 def _unify(m: Rec, t: Rec) -> None:
-    """The smaller identity stays, the other becomes an alias: the same on every computer."""
-    if t.uid != m.uid and t.uid < m.uid:
+    """One identity stays, the other becomes an alias: the same on every computer. One from before the records
+    first (so a text without a stamp stays one), then the smaller."""
+    if t.uid != m.uid and (t.made is not None, t.uid) < (m.made is not None, m.uid):
         m.others[m.uid] = m.evidence
         m.uid, m.made, m.evidence = t.uid, t.made, t.evidence
     elif t.uid != m.uid:
@@ -110,7 +126,7 @@ def _unify(m: Rec, t: Rec) -> None:
     m.others.pop(m.uid, None)
 
 
-def _settle(into: Side, m: Rec, t: Rec, theirs: Side, see, lines: list) -> bool:
+def _settle(into: Side, m: Rec, t: Rec, theirs: Side, see, lines: list, paths=None) -> bool:
     """Work row ``t`` into ``m`` (both there), part by part. -> True if ``m`` got a new value."""
     table, changed, plan = m.tbl, False, []
     for part, columns in into.parts[table].items():
@@ -120,15 +136,25 @@ def _settle(into: Side, m: Rec, t: Rec, theirs: Side, see, lines: list) -> bool:
         vm, vt = {c: m.row[c] for c in columns}, {c: see(t, c) for c in columns}
         equal = all(same_value(vm[c], vt[c]) for c in columns if c != "utc_offset") and (
             same_value(vm.get("utc_offset"), vt.get("utc_offset")))
-        if (table, part) in PATHS and sm.same_as(st):
-            equal = True                    # (the same file may have another name on each computer)
-        m_knows, t_knows = into.knows(st), theirs.knows(sm)
+        old = sm.w.startswith(OLD) and st.w.startswith(OLD)
+        same = m.uids == t.uids if old else sm.same_as(st)
+        if (table, part) in PATHS and (same or old and paths and t.row[part] == m.row[part] and not paths.has(t.row[part])):
+            # The same file may have another name on each computer. Theirs only counts if ours isn't there.
+            if paths and paths.has(t.row[part]) and not paths.here(m.row[part]):
+                vm, changed = vt, changed or not equal
+            equal = True
+        m_knows, t_knows = _knows(into, t, st), _knows(theirs, m, sm)
+        if m_knows and sm.w.startswith(OLD) and not st.w.startswith(OLD) or (
+                t_knows and st.w.startswith(OLD) and not sm.w.startswith(OLD)):
+            # One has seen the other's change, yet still has its text from before the records: it saw it in another row,
+            # deleted since, that turned out to be this one. So it didn't change that text: ask.
+            m_knows = t_knows = True
         if equal:
             take = t_knows if m_knows != t_knows else _newer(st, sm)
             plan.append((part, vm, st if take else sm, None))
             continue
         first = columns[0]
-        if not sm.same_as(st) and m_knows != t_knows:
+        if not same and m_knows != t_knows:
             plan.append((part, vt, st, None) if t_knows else (part, vm, sm, None))
             changed = changed or t_knows
             continue
@@ -144,7 +170,7 @@ def _settle(into: Side, m: Rec, t: Rec, theirs: Side, see, lines: list) -> bool:
 
         # Changed on both. Undated: the one that says something, then the longer one; never "ours".
         def rank(v, s):
-            undated = sm.w.startswith(OLD) and st.w.startswith(OLD) or sm.same_as(st)
+            undated = same or not sm.at and not st.at
             return ((not blank(v[first])) if undated else 0, *((s.at, s.w, s.n) if not undated else ("", "", 0)),
                     len(str(v[first] or "")), _hash([_plain(x) for x in v.values()]))
         mine = rank(vm, sm) > rank(vt, st)
@@ -163,6 +189,8 @@ def _settle(into: Side, m: Rec, t: Rec, theirs: Side, see, lines: list) -> bool:
         into.put(m, part, values, stamp)
         if question:
             uid, unused, *who = question
+            if any(x.uid == uid and x.unused != unused for x in (*into.questions, *theirs.questions)):
+                uid = _hash("again", uid, unused)       # (the same two once more, and now the other text loses)
             q = Question(uid, m, None, part, unused, *who, now())
             if uid not in {x.uid for x in into.questions}:
                 lines.append(q)
@@ -264,7 +292,7 @@ class Report:
 
 
 def combine(m: Side, t: Side, paths=None, keep_deleted=False, agreed=()) -> Report:
-    """Work ``t`` into ``m``. ``paths(path)``: where a file of theirs is here. ``agreed``: pairs of
+    """Work ``t`` into ``m``. ``paths`` (importing.Places): where a file of theirs is here. ``agreed``: pairs of
     identities joined there that may be joined here although this side said different (see ``Clash``)."""
     report = Report()
     report.known = (all(m.knows(Stamp(w, v[2])) for w, v in t.writers.items())
@@ -317,6 +345,7 @@ def combine(m: Side, t: Side, paths=None, keep_deleted=False, agreed=()) -> Repo
     for r in dead:
         if not any(p in dead for p in m.parents(r)):
             report.deleted.append((r, _below(r, under)))
+    gone_here = {r for r in m.recs if r.row is None}
     # 3. New rows, rows that come back, and rows there on both sides.
     for r in sorted(t.recs, key=lambda r: (m.order.index(r.tbl), r.key if isinstance(r.key, int) else 0)):
         if r not in pairs:
@@ -337,7 +366,7 @@ def combine(m: Side, t: Side, paths=None, keep_deleted=False, agreed=()) -> Repo
                     m.put(a, part, {}, s)
                 (report.back if revived and r in kept else report.added).append(a)
             elif r.row is not None and a.row is not None:
-                if _settle(m, a, r, t, see, report.both):
+                if _settle(m, a, r, t, see, report.both, paths):
                     report.changed.append(a)
             elif r.row is None and a.row is None:
                 if a in back and a.gone is not None and r.gone is not None:
@@ -346,7 +375,10 @@ def combine(m: Side, t: Side, paths=None, keep_deleted=False, agreed=()) -> Repo
             elif r.row is None:
                 if a in dead:
                     a.was, a.row, a.changes, a.gone = a.row, None, {}, r.gone
+                stamps = {p: a.stamp(p) for p in m.parts[table]} if a.row is not None else {}
                 _unify(a, r)
+                for part, s in stamps.items():      # (its maker may be the other one's now; who wrote its texts is not)
+                    m.put(a, part, {}, s)
                 if a in kept:
                     report.kept.append(a)
             else:                           # deleted here, and that counts
@@ -358,7 +390,14 @@ def combine(m: Side, t: Side, paths=None, keep_deleted=False, agreed=()) -> Repo
         old = m.writers.setdefault(uid, [computer, started, last])
         old[2] = max(old[2], last)
     m.index()
+    asked = {q.uid: q for q in m.questions}
     for q in t.questions:
+        ours, was_gone = asked.get(q.uid), pairs[q.record] in gone_here
+        if ours and q.part and (q.record.row is None) != was_gone:
+            # Deleted on one side: what was decided there went with the text it was about. The other side's stands.
+            if was_gone:
+                ours.decided, ours.unused = q.decided, q.unused
+            continue
         m.ask(Question(q.uid, pairs[q.record], pairs.get(q.other), q.part, q.unused, q.used_by, q.used_at, q.unused_by,
                        q.unused_at, q.made, q.decided))
     for q in report.ask:
@@ -428,11 +467,6 @@ def _what_stays(m: Side, t: Side, pairs: dict, back: dict, fresh: set, keep_dele
     under = {**m.children(), **t.children()}
     open_students = {r for q in (*m.questions, *t.questions) if not q.part and not q.decided for r in (q.record, q.other)}
 
-    def news(r) -> bool:
-        """Does r's side have something in it that the other side hasn't seen? (What is under it has its own say.)"""
-        _, other, partner = sides[r]
-        return (partner.get(r) is None or (r.made is not None and not other.knows(r.made))
-                or any(not other.knows(s) for part, s in r.changes.items() if part not in QUIET))
     stays, kept = set(), set()
     for r, (own, other, partner) in sides.items():
         if r.row is None:
@@ -442,7 +476,7 @@ def _what_stays(m: Side, t: Side, pairs: dict, back: dict, fresh: set, keep_dele
             stays.add(r)
         elif p.gone.w and own.knows(p.gone):        # put back after that deletion
             stays.add(r)
-        elif (not p.gone.w or r in fresh or p in fresh or r in open_students or news(r)
+        elif (not p.gone.w or r in fresh or p in fresh or r in open_students or not _seen(own, other, r)
               or (keep_deleted and own is m)):
             stays.add(r)
             kept.add(r)

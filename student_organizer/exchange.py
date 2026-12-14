@@ -10,8 +10,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
 import shutil
 import sqlite3
+import unicodedata
 import uuid
 import zipfile
 from contextlib import closing
@@ -32,7 +35,11 @@ CONTENTS = "contents.json"
 FOLDERS = (PROBLEM_FILES_DIR, UPDATES_DIR)
 WORDS_FILES = (TEMPLATES_FILENAME, UPDATE_WORDS_FILENAME)
 SCRATCH = "exchange-"               # our own folder in the data folder until we are done
+IN_USE = "in-use.db"                # locked in it as long as we are busy
+HALF = "half-written.txt"           # names the unfinished export file, which is outside the data folder
 PIECE = 1 << 20
+JUNK = {".DS_Store", "Thumbs.db", "desktop.ini"}                # what the systems themselves put in a folder
+HALF_COPIED = re.compile(r"\.[0-9a-f]{32}\.part")               # (importing.py's, if it was stopped)
 
 
 class BadExport(Exception):
@@ -52,14 +59,45 @@ def suggested_name() -> str:
     return f"ExpSoftware data {datetime.now():%Y-%m-%d}{SUFFIX}"
 
 
-def own_folder(data_dir: Path) -> Path:
-    """An empty folder of our own in the data folder (student data stays there); leftovers go."""
+class OwnFolder:
+    """A folder of our own in the data folder (student data stays there). Holds a lock in it until ``close``, so
+    that ``clean_up`` can tell a folder that is in use from one that was left behind, on any system."""
+
+    def __init__(self, data_dir: Path):
+        clean_up(data_dir)
+        self.path = Path(data_dir) / f"{SCRATCH}{uuid.uuid4().hex}"
+        self.path.mkdir()
+        self._lock = _locked(self.path)
+
+    def close(self) -> None:
+        self._lock.close()
+        shutil.rmtree(self.path, ignore_errors=True)
+
+
+def _locked(folder: Path):
+    conn = sqlite3.connect(folder / IN_USE, timeout=0, isolation_level=None)
+    try:
+        conn.execute("PRAGMA journal_mode = MEMORY")
+        conn.execute("BEGIN EXCLUSIVE")
+        return conn
+    except BaseException:
+        conn.close()
+        raise
+
+
+def clean_up(data_dir: Path) -> None:
+    """Remove what a stopped export or import left. Only folders with a name of ours that have our lock in them, free."""
     for old in Path(data_dir).glob(f"{SCRATCH}*"):
-        if old.is_dir():
-            shutil.rmtree(old, ignore_errors=True)
-    folder = Path(data_dir) / f"{SCRATCH}{uuid.uuid4().hex}"
-    folder.mkdir()
-    return folder
+        if not re.fullmatch(SCRATCH + "[0-9a-f]{32}", old.name) or old.is_symlink() or not (old / IN_USE).is_file():
+            continue
+        try:
+            _locked(old).close()
+            half = Path((old / HALF).read_text(encoding="utf-8")) if (old / HALF).exists() else None
+            if half and re.search(r"\.part-[0-9a-f]{32}$", half.name):
+                half.unlink(missing_ok=True)
+        except (OSError, ValueError, sqlite3.Error):
+            continue                        # in use, or its other half is on a disk that isn't connected
+        shutil.rmtree(old, ignore_errors=True)
 
 
 def digest(stream) -> tuple[int, str]:
@@ -72,43 +110,83 @@ def digest(stream) -> tuple[int, str]:
 
 
 # -- writing ------------------------------------------------------------------------------------
-def _wanted(data_dir: Path) -> dict[str, Path]:
-    """{path in the data folder: file} of everything but the database and the backups."""
+def _wanted(data_dir: Path) -> tuple[dict[str, Path], list[str]]:
+    """({path in the data folder: file} of everything but the database and the backups, [what can't be taken along,
+    and why]). Links are not followed out of the data folder."""
     found = {name: data_dir / name for name in WORDS_FILES if (data_dir / name).is_file()}
+    out, files, root = [], [], data_dir.resolve()
+
+    def leave(path, why) -> None:
+        out.append(f"{Path(path).relative_to(data_dir).as_posix()} ({why})")
+
+    def elsewhere(p: Path) -> bool:
+        return root not in p.resolve().parents
     for top in FOLDERS:
-        for p in sorted((data_dir / top).rglob("*")):
-            if p.is_file() and not p.name.startswith("."):
-                # (A Mac allows \ in a name; everywhere in the app, and on Windows, it stands between folders.)
-                found.setdefault(p.relative_to(data_dir).as_posix().replace("\\", "/"), p)
-    return found
+        if elsewhere(data_dir / top):
+            leave(data_dir / top, "a link to another place")
+            continue
+        for folder, inner, names in os.walk(data_dir / top, onerror=lambda exc: leave(exc.filename, "can't be read")
+                                            if not isinstance(exc, FileNotFoundError) else None):
+            for name in list(inner):
+                p = Path(folder, name)
+                if p.is_symlink() or elsewhere(p):
+                    inner.remove(name)
+                    leave(p, "a link to another folder")
+            files += [Path(folder, n) for n in names if n not in JUNK and not HALF_COPIED.fullmatch(n)]
+    # (A Mac allows \ in a name; everywhere in the app, and on Windows, it stands between folders. Real ones first.)
+    for p in sorted(files, key=lambda p: ("\\" in str(p), p)):
+        name = p.relative_to(data_dir).as_posix().replace("\\", "/")
+        if not p.is_file() or (p.is_symlink() and elsewhere(p)):
+            leave(p, "a link to another place")
+        elif name in found or not _allowed(name):
+            leave(p, "its name can't be used on Windows")
+        else:
+            found[name] = p
+    return found, out
 
 
-def missing_files(db: Database) -> list[str]:
-    """Files the data names that aren't on this computer (moved, or taken off it by iCloud)."""
-    named = [r[0] for t, c in (("problem_sets", "source_file"), ("updates", "pdf_file"))
-             for r in db.conn.execute(f"SELECT DISTINCT {c} FROM {t} WHERE COALESCE({c}, '') <> ''")]
-    there = _wanted(db.data_dir)
-    return sorted(n for n in named if n.replace("\\", "/") not in there and not db.problem_file_path(n).is_file())
+def alike(name: str) -> str:
+    """The same for names that are one file on Windows or a Mac: other capitals, accents stored in another way."""
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFC", name).casefold())
 
 
-def export(db: Database, target: Path) -> None:
+def find(path: str, names) -> str | None:
+    """Which of ``names`` a path written in the data means: that one, or the only one like it."""
+    path = path.replace("\\", "/")
+    if path in names:
+        return path
+    like = [n for n in names if alike(n) == alike(path)]
+    return like[0] if len(like) == 1 else None
+
+
+def missing_files(db: Database, found=None) -> list[str]:
+    """Files the data names that can't be taken along, as they aren't here (moved, or taken off this computer by iCloud)."""
+    named = {r[0] for t, c in (("problem_sets", "source_file"), ("updates", "pdf_file"))
+             for r in db.conn.execute(f"SELECT DISTINCT {c} FROM {t} WHERE COALESCE({c}, '') <> ''")}
+    found = _wanted(db.data_dir)[0] if found is None else found
+    return sorted(n for n in named if not find(n, found))
+
+
+def export(db: Database, target: Path) -> list[str]:
     """Write everything in the open data folder to ``target``. It appears only when it is complete and
-    has been read back; a file already there is replaced only then. Raises OSError / sqlite3.Error /
-    BadExport."""
+    has been read back; a file already there is replaced only then. -> the files that are not in it, each with
+    the reason. Raises OSError / sqlite3.Error / BadExport."""
     target = Path(target)
     if db.data_dir.resolve() in target.resolve().parents:
         raise BadExport("Save the file outside the data folder, for example on the desktop or a USB stick.")
-    work = own_folder(db.data_dir)
-    part = target.with_name(f"{target.name}.part-{uuid.uuid4().hex[:6]}")
+    own = OwnFolder(db.data_dir)
+    part = target.with_name(f"{target.name}.part-{uuid.uuid4().hex}")
     try:
-        copy = work / DB_FILENAME
+        (own.path / HALF).write_text(str(part.absolute()), encoding="utf-8")
+        copy = own.path / DB_FILENAME
         with closing(sqlite3.connect(copy)) as to:
             db.conn.backup(to)
         if convert.differences(db.path, copy):
             raise BadExport("The copy of your data did not come out the same as the original.")
         with closing(sqlite3.connect(copy)) as conn:
             conn.execute("VACUUM")          # or what was deleted could still be read in the file
-        files = {DB_FILENAME: copy, **_wanted(db.data_dir)}
+        found, out = _wanted(db.data_dir)
+        files = {DB_FILENAME: copy, **found}
         listed = []
         with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as z:
             for name, path in files.items():
@@ -123,10 +201,12 @@ def export(db: Database, target: Path) -> None:
                 ensure_ascii=False, indent=1))
         _read(part, None)
         save_to_disk(part)
+        missing = [f"{n} (not on this computer)" for n in missing_files(db, found)]
         convert._replace(part, target)
+        return out + missing
     finally:
         part.unlink(missing_ok=True)
-        shutil.rmtree(work, ignore_errors=True)
+        own.close()
 
 
 # -- reading ------------------------------------------------------------------------------------

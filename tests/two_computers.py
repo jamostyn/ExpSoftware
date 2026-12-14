@@ -1,4 +1,4 @@
-"""Two made-up computers whose data goes back and forth, with random edits. Knows nothing of merge.py's rules:
+"""Two (or three) made-up computers whose data goes back and forth, with random edits. Knows nothing of merge.py's rules:
 every text typed holds a mark of its own ('«17»'), and a mark may only disappear if somebody typed over it
 or deleted it where it was seen. All data is made up."""
 
@@ -32,7 +32,7 @@ class World:
         self.opening: dict = {}                         # computer -> the writer, while the app stays open
         self.busy = self.rng.sample(list(TEXTS), 2)     # most of it happens here, or the two computers rarely meet
         folder.mkdir(parents=True, exist_ok=True)
-        self.a, self.b = folder / "a.db", folder / "b.db"
+        self.a, self.b, self.c = folder / "a.db", folder / "b.db", folder / "c.db"
         self.log: list = []
         self.seen: Counter = Counter()      # what the imports did, to know that the history had it all
         with closing(sqlite3.connect(self.a)) as conn:
@@ -40,19 +40,20 @@ class World:
             conn.execute("PRAGMA user_version = 14")
             if start != "separate":
                 for _ in range(20):
-                    self.step(conn, start == "copy")
+                    self.step(conn)
             conn.commit()
         if start == "copy":
             self.records(self.a)
         shutil.copy(self.a, self.b)
+        shutil.copy(self.a, self.c)
         if start in ("drifted", "separate"):
-            for path in (self.a, self.b):
+            for path in (self.a, self.b, self.c):
                 with closing(sqlite3.connect(path)) as conn:
                     for _ in range(12):
                         self.step(conn)
                     conn.commit()
-        self.records(self.a)
-        self.records(self.b)
+        for path in (self.a, self.b, self.c):
+            self.records(path)
 
     def records(self, path) -> None:
         """As opening an older folder does."""
@@ -72,23 +73,23 @@ class World:
         self.n += 1
         return self.rng.choice(["{}", "a {}", "{} " * 4]).format(*[f"«{self.n}»"] * 4)
 
-    def edits(self, path, count: int) -> None:
+    def edits(self, path, count: int, what=None) -> None:
         with closing(self.connect(path)) as conn:
             recording.start(conn, RECORDED, path.stem)
             if path in self.opening and self.rng.random() < .5:         # still the same opening of the app
                 conn.execute("UPDATE this_opening SET uid = ?", (self.opening[path],))
             self.opening[path], = conn.execute("SELECT uid FROM this_opening").fetchone()
             for _ in range(count):
-                self.step(conn)
+                self.step(conn, what)
             conn.commit()
 
-    def step(self, conn, *_):
+    def step(self, conn, exactly=None):
         """One thing a person does."""
         before = rows_with_marks(conn)
         conn.execute("PRAGMA foreign_keys = ON")
-        what = self.rng.choice(["add"] * 5 + ["type"] * 6 + ["delete", "delete", "move", "link", "role", "number", "tick"])
+        what = exactly or self.rng.choice(["add"] * 5 + ["type"] * 6 + ["delete", "delete", "move", "link", "role", "number", "tick"])
         try:
-            done = getattr(self, f"_{what}")(conn)
+            done = exactly(conn) if exactly else getattr(self, f"_{what}")(conn)
             self.log.append((what, done))
         except sqlite3.IntegrityError:
             pass
@@ -96,7 +97,8 @@ class World:
         for mark, count in before.items():
             if after[mark] < count:
                 self.removed[mark] += 1
-                if not after[mark] or self.removed[mark] > 1:   # (there twice, and each of the two was deleted)
+                # (There twice, it may go once both were deleted, or one was typed over: they may turn out to be one entry.)
+                if not after[mark] or self.removed[mark] > 1 or what == "type":
                     self.lost_on_purpose.add(mark)
 
     def table(self, choice) -> str:
@@ -211,6 +213,19 @@ class World:
         assert marks(path) - marks(result) <= self.lost_on_purpose, "joining lost a text"
         shutil.copy(result, path)
 
+    def delete_what_waits(self, on, at: Path) -> None:
+        """``on`` deletes an entry of which a text still waits for a decision at ``at``, or what it belongs to."""
+        with closing(sqlite3.connect(at)) as conn:
+            waits = {u for u, in conn.execute(
+                "SELECT i.uid FROM questions q JOIN identity i ON i.id = q.record WHERE q.decided = '' UNION SELECT a.uid FROM "
+                "questions q JOIN aliases a ON a.record = q.record WHERE q.decided = ''")}
+        with closing(self.connect(on)) as conn:
+            found = sorted((t, k) for u, t, k in conn.execute("SELECT uid, tbl, row_key FROM identity WHERE deleted_at IS NULL")
+                           if u in waits)
+        if found:
+            t, k = self.rng.choice(found)
+            self.edits(on, 1, lambda conn: conn.execute(f"DELETE FROM {t} WHERE id = ?", (k,)))
+
     def undo(self, path, older: Path) -> None:
         self.lost_on_purpose |= marks(path) - marks(older)
         shutil.copy(older, path)
@@ -281,6 +296,29 @@ def history(folder: Path, seed: int, start: str, rounds: int = 4) -> World:
         w.bring(x, y)
         assert meaning(x) == one, "importing it again changed something"
     return w
+
+
+def three(folder: Path, seed: int, start: str, steps: int = 8) -> World:
+    """Three computers: any imports any other, and entries are deleted while a text of them waits elsewhere. In
+    the end everybody has imported everybody, and all must hold the same."""
+    w = World(folder, seed, start)
+    all_three = [w.a, w.b, w.c]
+    for _ in range(steps):
+        into, other = w.rng.sample(all_three, 2)
+        w.edits(w.rng.choice(all_three), w.rng.randint(0, 4))
+        if w.rng.random() < .3:
+            w.decide(w.rng.choice(all_three))
+        w.bring(into, other, **w.choices())
+        if w.rng.random() < .5:
+            w.delete_what_waits(other, at=into)
+            w.bring(into, other)
+    for _ in range(3):                  # (one entry deleted on two of them can need a second time round)
+        for into, other in ((w.a, w.b), (w.a, w.c), (w.b, w.a), (w.c, w.a)):
+            w.bring(into, other)
+        ends = [meaning(p) for p in all_three]
+        if ends[0] == ends[1] == ends[2]:
+            return w
+    raise AssertionError(f"not the same on all: {unlike(ends[0], ends[1]) or unlike(ends[0], ends[2])}")
 
 
 def unlike(one: dict, two: dict) -> list:

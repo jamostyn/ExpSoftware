@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from . import __version__, config, exchange_window, importing, in_use, sessions, times, todos, updates
+from . import __version__, config, exchange, exchange_window, importing, in_use, sessions, times, todos, updates
 from .compat import (ACCENT, FILE_MANAGER, IS_MAC, IS_WIN, MOD_KEY, MOD_LABEL, MUTED,
                      RIGHT_CLICK_EVENTS, TAB_TITLE_PADDING, TABBED_AREA_PADDING, TEXT_FG,
                      enable_dpi_awareness, open_path, refresh_timezone, resource_path,
@@ -789,6 +789,7 @@ class App(tk.Tk):
                                  parent=self)
             return False
         self._let_go()
+        exchange.clean_up(folder)   # (what an export or import left behind if the app was stopped)
         self.db = new_db
         self._lock = in_use.claim(folder)
         self._told_taken_over = False

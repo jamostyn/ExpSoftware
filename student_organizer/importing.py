@@ -13,7 +13,6 @@ import json
 import os
 import shutil
 import sqlite3
-import unicodedata
 import uuid
 from contextlib import closing
 from dataclasses import dataclass, field
@@ -48,14 +47,24 @@ DEVICES = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", *(f"{d}{n}" for d in
 class Prepared:
     """What an import of this file would do. Call ``close`` when finished with it."""
     data_dir: Path
-    folder: Path
+    own: exchange.OwnFolder
     exported: exchange.Exported
     report: merge.Report
-    files: dict                     # path in their data -> path here
-    new_files: dict                 # path here -> the unpacked file
+    places: "Places"
+    new_templates: int = 0
+
+    @property
+    def new_files(self) -> dict:
+        """{path here: the unpacked file}"""
+        return self.places.new
+
+    @property
+    def nothing_new(self) -> bool:
+        r = self.report
+        return r.known and not (self.new_files or self.new_templates or r.added or r.changed or r.deleted or r.back)
 
     def close(self) -> None:
-        shutil.rmtree(self.folder, ignore_errors=True)
+        self.own.close()
 
 
 @dataclass
@@ -67,23 +76,55 @@ class Done:
 
 
 # -- files ----------------------------------------------------------------------------------------
-def _file_places(data_dir: Path, files: dict[str, Path]) -> tuple[dict, dict]:
-    """Where each of their files is, or goes, here: ({their path: path here}, {path here: file to add}).
-    A file that is here already (same contents, in the same main folder) is used. A new one keeps its name where
-    both systems can have it; a name that is taken, also in other capitals, gets a mark made from the contents."""
-    here, taken, folders = {}, set(), set()         # (taken, folders: as ``_alike`` writes them)
+class Places:
+    """Where the files their data names are here (``at``), or go (``new``). Called with a path out of their data."""
+
+    def __init__(self, data_dir: Path, files: dict[str, Path]):
+        self.data_dir = data_dir
+        self.at, self.new, self._taken = _file_places(data_dir, files)
+        self._missing: dict = {}
+
+    def has(self, path) -> bool:
+        return isinstance(path, str) and exchange.find(path, self.at) is not None
+
+    def here(self, path) -> bool:
+        return bool(path) and (self.data_dir / str(path).replace("\\", "/")).is_file()
+
+    def __call__(self, path):
+        """Its path here. Of a file that didn't come along: a name that no file here has, so that the entry shows it as
+        missing and never another file."""
+        if not path or not isinstance(path, str):
+            return path
+        name = exchange.find(path, self.at)
+        if name is None and path not in self._missing:
+            plain = path.replace("\\", "/")
+            parts = [p for p in plain.split("/") if p not in ("", ".", "..")] or ["file"]
+            free, n = path, 1
+            if "/".join(parts) != plain or len(parts) < 2 or parts[0] not in exchange.FOLDERS:      # (a place we don't use)
+                free, plain = "", f"{exchange.FOLDERS[0]}/{parts[-1]}"
+            while not free or exchange.alike(free.replace("\\", "/")) in self._taken or self.here(free):
+                free = _fitting(self.data_dir, plain, " (missing)" if n == 1 else f" (missing {n})", set())
+                n += 1
+            self._missing[path] = free
+        return self.at[name] if name else self._missing[path]
+
+
+def _file_places(data_dir: Path, files: dict[str, Path]) -> tuple[dict, dict, set]:
+    """({their path: path here}, {path here: file to add}, every name taken here). A file that is here already (same contents, in
+    the same main folder) is used. A new one keeps its name where both systems can have it; a name that is taken, also in other capitals, gets a mark made from the contents."""
+    here, taken, folders = {}, set(), set()         # (taken, folders: as ``alike`` writes them)
 
     def take(name: str) -> None:
-        taken.add(_alike(name))
-        folders.update(_alike(p.as_posix()) for p in PurePosixPath(name).parents)
+        taken.add(exchange.alike(name))
+        folders.update(exchange.alike(p.as_posix()) for p in PurePosixPath(name).parents)
     for top in exchange.FOLDERS:
         for p in sorted((data_dir / top).rglob("*")):
             name = p.relative_to(data_dir).as_posix()
             if p.is_dir():
-                folders.add(_alike(name))
+                folders.add(exchange.alike(name))
                 continue
             take(name)
-            if not p.name.startswith("."):
+            if p.is_file() and "\\" not in name and not exchange.HALF_COPIED.fullmatch(p.name):  # (\ : no entry can name it)
                 with p.open("rb") as f:
                     here.setdefault((top, exchange.digest(f)), name)
     places, new = {}, {}
@@ -97,18 +138,13 @@ def _file_places(data_dir: Path, files: dict[str, Path]) -> tuple[dict, dict]:
         if found is None:
             for mark in ("", f" ({sha[:6]})", f" ({sha})"):
                 found = _fitting(data_dir, name, mark, taken)
-                if _alike(found) not in taken | folders:
+                if exchange.alike(found) not in taken | folders:
                     break
             take(found)
             new[found] = source
             here[top, (size, sha)] = found
         places[name] = found
-    return places, new
-
-
-def _alike(name: str) -> str:
-    """The same for names that are one file on Windows or a Mac: other capitals, accents stored in another way."""
-    return unicodedata.normalize("NFC", unicodedata.normalize("NFC", name).casefold())
+    return places, new, taken | folders
 
 
 def _fitting(data_dir: Path, name: str, mark: str, taken: set) -> str:
@@ -117,7 +153,7 @@ def _fitting(data_dir: Path, name: str, mark: str, taken: set) -> str:
     top, *between, last = (_safe(part) for part in name.split("/"))
     folder = PurePosixPath(top, *between)
     if LONGEST_PATH - len(str(data_dir / folder)) < SHORTEST_NAME or any(
-            _alike(p.as_posix()) in taken for p in (folder, *folder.parents)):
+            exchange.alike(p.as_posix()) in taken for p in (folder, *folder.parents)):
         folder = PurePosixPath(top)
     stem, ending = PurePosixPath(last).stem, PurePosixPath(last).suffix[:12]
     room = max(LONGEST_PATH - len(str(data_dir / folder)) - 1, SHORTEST_NAME)
@@ -197,6 +233,17 @@ def _combined_templates(ours, theirs, computer: str):
     return out
 
 
+def _more_templates(data_dir: Path, exported: exchange.Exported) -> tuple[list, list] | None:
+    """(our templates, ours and what theirs have more), or None if one of the two can't be read."""
+    here = data_dir / TEMPLATES_FILENAME
+    ours = _read_json(here) if here.exists() else []
+    there = exported.files.get(TEMPLATES_FILENAME)
+    theirs = _read_json(there) if there else None
+    if not isinstance(ours, list) or not isinstance(theirs, list):
+        return None
+    return ours, _combined_templates(ours, theirs, exported.computer)
+
+
 def _bring_words(data_dir: Path, label: str, exported: exchange.Exported) -> list[str]:
     """The email templates and the word for several people. Ours stay; what they have more is added."""
     notes = []
@@ -214,8 +261,8 @@ def _bring_words(data_dir: Path, label: str, exported: exchange.Exported) -> lis
             _write_json(here, theirs)
             continue
         ours = _read_json(here)
-        if name == TEMPLATES_FILENAME and isinstance(ours, list):
-            both = _combined_templates(ours, theirs, exported.computer)
+        if name == TEMPLATES_FILENAME and (more := _more_templates(data_dir, exported)):
+            ours, both = more
             if both != ours:
                 _write_json(here, both)
                 notes.append(f"{len(both) - len(ours)} email template(s) were added.")
@@ -241,27 +288,32 @@ def _unknown_columns(ours: Path, theirs: Path) -> list[str]:
 def prepare(data_dir: Path, file: Path, agreed=()) -> Prepared:
     """Check the file and work out what importing it would do. Changes nothing. Raises
     exchange.BadExport, or merge.Clash (then ask, and call again with the pair in ``agreed``)."""
-    folder = exchange.own_folder(data_dir)
+    own = exchange.OwnFolder(data_dir)
     try:
-        there = folder / "there"
+        there = own.path / "there"
         there.mkdir()
         exported = exchange.unpack(file, there)
         extra = _unknown_columns(data_dir / DB_FILENAME, exported.database)
         if extra:
             raise exchange.BadExport("Another program has added columns to the data in this file that this computer "
                                      f"doesn't have ({', '.join(extra[:3])}), so importing would lose them.")
-        places, new = _file_places(data_dir, exported.files)
-        report = merge.combine(_side(data_dir / DB_FILENAME), _side(exported.database), _finder(places), agreed=agreed)
-        return Prepared(data_dir, folder, exported, report, places, new)
+        places = Places(data_dir, exported.files)
+        ours = _side(data_dir / DB_FILENAME)
+        try:
+            theirs = _side(exported.database)
+            for q in theirs.questions:
+                json.loads(q.unused or "{}")
+            report = merge.combine(ours, theirs, places, agreed=agreed)
+        except (LookupError, TypeError, ValueError, AttributeError, RecursionError) as exc:
+            raise exchange.BadExport("What this file says about its own changes doesn't fit together, so it can't be used. "
+                                     f"Export again on the other computer. (Technical detail: {type(exc).__name__}: {exc})") from exc
+        templates = _more_templates(data_dir, exported)
+        return Prepared(data_dir, own, exported, report, places, len(templates[1]) - len(templates[0]) if templates else 0)
     except BaseException as exc:
-        shutil.rmtree(folder, ignore_errors=True)
+        own.close()
         if isinstance(exc, (sqlite3.Error, OSError)):
             raise exchange.BadExport(f"The file could not be imported: {convert.reason(exc)}") from exc
         raise
-
-
-def _finder(places: dict):
-    return lambda path: places.get(path.replace("\\", "/"), path) if isinstance(path, str) else path
 
 
 def _fresh_label(data_dir: Path, what: str) -> str:
@@ -282,32 +334,37 @@ def _named_files(path: Path) -> set:
         return {v.replace("\\", "/") for t, c in merge.PATHS for (v,) in conn.execute(f"SELECT {c} FROM {t}") if v}
 
 
-def _all_well(original: Path, copy: Path, theirs: Path | None, paths, places: dict | None = None) -> None:
-    """``places``: where each file of theirs is here."""
-    found = convert._sound(copy) or merge_check.problems(original, theirs, copy, paths)
+def _all_well(original: Path, copy: Path, theirs: Path | None, places: Places | None) -> None:
+    found = convert._sound(copy) or merge_check.problems(original, theirs, copy, places)
     allowed = len(convert._broken_links(original)) + (len(convert._broken_links(theirs)) if theirs else 0)
     if not found and len(convert._broken_links(copy)) > allowed:
         found = ["some rows no longer belong to anything"]
-    if not found and any(not (original.parent / name).is_file() for name in _named_files(copy) & set((places or {}).values())):
+    if not found and any(not (original.parent / name).is_file() for name in _named_files(copy) & set(places.at.values() if places else ())):
         found = ["a file is missing"]
     with closing(sqlite3.connect(copy)) as conn:
         if not found and _needs_conversion(conn):
             found = ["the result is not in today's form"]
     if found:
-        raise convert.NotConverted("The combined data did not hold everything it should: " + "; ".join(found[:5]) + ".")
+        raise convert.NotConverted("The combined data did not hold everything it should: " + "; ".join(found[:5]) + "."
+                                   + (WHAT_TO_DO if theirs else ""))
+
+
+WHAT_TO_DO = ("\n\nBoth computers still have all of their own data. What you can do: go the other way round first. Export on this "
+              "computer and import that file on the other one; then export there and import here. If that is refused too, "
+              "go on working on each computer, and pass on this message.")
 
 
 def carry_out(prepared: Prepared, keep_deleted=False, agreed=()) -> Done:
     """Import. Raises convert.NotConverted with everything as it was."""
     data_dir, exported = prepared.data_dir, prepared.exported
     path, label = data_dir / DB_FILENAME, _fresh_label(data_dir, "before-import")
-    paths, done = _finder(prepared.files), []
+    places, done = prepared.places, []
     words = _words("The import could not be finished")
 
     def change(copy: Path) -> None:
         with closing(sqlite3.connect(copy, isolation_level=None)) as conn:
             side = merge_data.Side(conn)
-            report = merge.combine(side, _side(exported.database), paths, keep_deleted, agreed)
+            report = merge.combine(side, _side(exported.database), places, keep_deleted, agreed)
             side.imports.append((exported.id, exported.computer, exported.at, merge_data.now(), f"{label}.db",
                                  sum(w[2] for w in side.writers.values())))
             side.save(conn)
@@ -317,7 +374,7 @@ def carry_out(prepared: Prepared, keep_deleted=False, agreed=()) -> Done:
         added = _add_files(data_dir, prepared.new_files)
         kept, holder = convert.change_data(
             path, data_dir / BACKUPS_DIR, label, change,
-            lambda original, copy, _: _all_well(original, copy, exported.database, paths, prepared.files), words)
+            lambda original, copy, _: _all_well(original, copy, exported.database, places), words)
     except BaseException as exc:
         _take_away(added)
         if isinstance(exc, OSError):
@@ -327,6 +384,10 @@ def carry_out(prepared: Prepared, keep_deleted=False, agreed=()) -> Done:
         notes = _bring_words(data_dir, label, exported)
     except OSError as exc:
         notes = [f"The email templates could not be brought over: {convert.reason(exc)}"]
+    try:
+        _write_json(data_dir / BACKUPS_DIR / f"{label}-after.json", _as_it_is(path, data_dir))
+    except OSError:
+        pass                                            # (undoing then says that it can't tell what changed since)
     return Done(kept, holder, done[-1], notes)
 
 
@@ -336,7 +397,17 @@ class Last:
     computer: str
     at: str                         # UTC
     kept: Path
-    since: int                      # changes made here after it
+    since: int | None               # changes made here after it, decisions and templates too; None: can't tell
+
+
+def _as_it_is(path: Path, data_dir: Path) -> dict:
+    """What an undo would take back besides the recorded changes: decisions, and the files with templates and words."""
+    with closing(sqlite3.connect(path)) as conn:
+        out = {"decided": dict(conn.execute("SELECT uid, decided FROM questions WHERE decided NOT IN ('', ?)",
+                                            (merge_data.SWAPPED,)))}    # (that one is a recorded change as well)
+    for name in exchange.WORDS_FILES:
+        out[name] = _read_json(data_dir / name)
+    return out
 
 
 def last_import(conn, data_dir: Path) -> Last | None:
@@ -345,7 +416,13 @@ def last_import(conn, data_dir: Path) -> Last | None:
     if not row or not row[2] or not (data_dir / BACKUPS_DIR / row[2]).is_file():
         return None
     total = conn.execute("SELECT COALESCE(SUM(last), 0) FROM writers").fetchone()[0]
-    return Last(row[0], row[1], data_dir / BACKUPS_DIR / row[2], max(0, total - row[3]))
+    kept = data_dir / BACKUPS_DIR / row[2]
+    then, now = _read_json(kept.with_name(f"{kept.stem}-after.json")), _as_it_is(data_dir / DB_FILENAME, data_dir)
+    since = None
+    if isinstance(then, dict) and isinstance(then.get("decided"), dict):
+        since = max(0, total - row[3]) + len(now["decided"].items() - then["decided"].items()) + sum(
+            now[name] != then.get(name) for name in exchange.WORDS_FILES)
+    return Last(row[0], row[1], kept, since)
 
 
 def undo(data_dir: Path) -> Done:
@@ -397,12 +474,14 @@ def preview(prepared: Prepared, newest: str = "") -> list[tuple[str, list[str]]]
         out.append((f"Will be deleted here, because it was deleted on {them} ({len(report.deleted)})",
                     _lines([f"{KINDS[r.tbl]}: {describe(r)}" + _with(below) for r, below in report.deleted], None)))
     for heading, recs in (("Will be added here", report.added), ("Will be changed here", report.changed),
-                          (f"Stays here, although it was deleted on {them}: something is new in it, or it is not certain "
-                           "that it is the same", report.kept),
-                          (f"Comes back here, although you deleted it: on {them} something was added or changed in it",
+                          (f"Stays here, although it was deleted on {them}: it holds something that computer had not seen, "
+                           "or it is not certain that it is the same", report.kept),
+                          (f"Comes back here, although you deleted it: on {them} it holds something this computer had not seen",
                            report.back)):
         if recs:
             out.append((f"{heading} ({len(recs)})", _by_kind(recs)))
+    if prepared.new_templates:
+        out.append(("Email templates", [f"{prepared.new_templates} will be added. Yours stay as they are."]))
     if prepared.new_files:
         out.append((f"Files that will be added ({len(prepared.new_files)})", _lines(list(prepared.new_files), SHOWN)))
     if report.both:

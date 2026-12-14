@@ -48,6 +48,16 @@ class FailureReport(unittest.TestCase):
         self.assertEqual(report.annotations("FAIL: test_x (tests.test_db.Made.test_x)\n"),
                          ["::error title=Failing test::FAIL: test_x (tests.test_db.Made.test_x)"])
 
+    def test_a_run_that_was_cut_off_names_the_test_it_was_at(self):
+        """Catches: a run stopped by GitHub's time limit that doesn't say where, or how long the tests before it took
+        (2026-12-13)."""
+        begun = "test_a (tests.test_x.A.test_a) ... \ntook 2.5 s: tests.test_x.A.test_a\nok\n"
+        cut, slowest = self.report_module().times(begun + "test_b (tests.test_x.A.test_b)\nCatches: x. ... ")
+        self.assertIn("::error title=The tests were cut off::", cut)
+        self.assertIn("test_b", cut)
+        self.assertRegex(slowest, r"^::notice title=Timing::.*%0A +2\.5 s  test_x\.A\.test_a$")
+        self.assertEqual(self.report_module().times(begun + "Ran 1 test in 2.5s\n"), [slowest])
+
     @staticmethod
     def report_module():
         spec = importlib.util.spec_from_file_location(

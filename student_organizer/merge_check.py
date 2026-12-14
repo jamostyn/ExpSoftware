@@ -25,6 +25,7 @@ class _Read:
     def __init__(self, path: Path, paths=None):
         with closing(sqlite3.connect(path)) as conn:
             self.writers = dict(conn.execute("SELECT uid, last FROM writers"))
+            self.chosen = {u for u, in conn.execute("SELECT uid FROM writers WHERE computer = '' AND last = 1")}
             stamp_of = {r[0]: r[1] for r in conn.execute("SELECT id, uid FROM writers")}
             self.main, self.gone, self.made, self.where, self.key, by_id = {}, {}, {}, {}, {}, {}
             for i, uid, t, key, w, n, dw, dn, dat in conn.execute(
@@ -46,13 +47,16 @@ class _Read:
                 self.changes[by_id[record], part] = (stamp_of[w], n)
                 self.base[by_id[record], part] = base
             self.kept: dict = {}
-            self.questions = {}
-            for uid, record, part, unused, decided in conn.execute(
-                    "SELECT uid, record, part, unused, decided FROM questions"):
+            self.questions, self.waiting, self.asked = {}, {}, {}
+            for uid, record, other, part, unused, decided in conn.execute(
+                    "SELECT uid, record, other, part, unused, decided FROM questions"):
                 self.questions[uid] = decided
+                if not decided:
+                    self.waiting.setdefault(by_id[record], set()).add(uid)
+                self.asked[uid] = (by_id[record], by_id.get(other), part, unused)
                 if part:
                     self.kept.setdefault((by_id[record], part), []).append(json.loads(unused))
-            self.rows, self.parts, self.under, self.links = {}, {}, {}, 0
+            self.rows, self.parts, self.under, self.named = {}, {}, {}, {}     # (named: files, as written there)
             for t in RECORDED:
                 self.parts[t] = recording.parts_of(conn, t)
                 keys = recording._columns(conn, t)[0]
@@ -72,24 +76,31 @@ class _Read:
                         row["meeting_ids"] = tuple(
                             ("row", self.where.get(("meetings", int(i)), f"nobody {i}")) if i.isdigit() else i for i in ids)
                     for c in FILES:
+                        self.named[uid, c] = row.get(c)
                         if row.get(c) and paths:
                             row[c] = paths(row[c])
                     row.pop("id", None)
                     self.rows[uid] = (t, row)
             self.seq = dict(conn.execute("SELECT name, seq FROM sqlite_sequence"))
 
-    def knows(self, s) -> bool:
-        return s[1] in self.main if s[0] == "old" else self.writers.get(s[0], 0) >= s[1]
+    def knows(self, s, x: "_Read", uid: str) -> bool:
+        """Has this side seen change ``s`` of row ``uid`` of ``x``? (A text from before the records may have come
+        with any of the row's identities: each must be known here.)"""
+        return x.uids[uid] <= self.main.keys() if s[0] == "old" else self.writers.get(s[0], 0) >= s[1]
 
     def stamp(self, uid: str, part: str):
         return self.changes.get((uid, part)) or self.made[uid]
 
-    def partner(self, uids: set):
-        return next((self.main[u] for u in uids if u in self.main), None)
+    def partners(self, uids: set) -> set:
+        return {self.main[u] for u in uids if u in self.main}
 
 
 def _blank(v) -> bool:
     return v in (None, "", ())
+
+
+def _same(a: dict, b: dict) -> bool:
+    return all(a[c] == b[c] or (_blank(a[c]) and _blank(b[c])) for c in b)
 
 
 def _plain(v, result: _Read):
@@ -116,6 +127,10 @@ def problems(ours: Path, theirs: Path | None, result: Path, paths=None) -> list[
     def say(text):
         if text not in found:
             found.append(text)
+    here: dict = {}                     # row of the result -> every row of both sides that became it
+    for x in sides:
+        for uid in x.rows:
+            here.setdefault(r.main.get(uid), []).append((x, uid))
     for k, x in enumerate(sides):
         y = sides[1 - k] if len(sides) == 2 else None
         for uid in x.main:
@@ -125,11 +140,10 @@ def problems(ours: Path, theirs: Path | None, result: Path, paths=None) -> list[
             if r.writers.get(w, -1) < last:
                 say("a change record is missing")
         for q, decided in x.questions.items():
-            if q not in r.questions or (decided and not r.questions[q]):
+            if q not in r.questions or (decided and not r.questions[q] and x.asked[q][0] in x.rows):
                 say("a difference left to look at is missing")
         if found:
             return found
-        twin = {r.main[u]: u for u in y.rows} if y else {}      # (also what this import found to be the same)
         for uid, (t, row) in x.rows.items():
             now = r.main[uid]
             if now not in r.rows:
@@ -142,20 +156,23 @@ def problems(ours: Path, theirs: Path | None, result: Path, paths=None) -> list[
             for part, columns in x.parts[t].items():
                 was = {c: _plain(row[c], r) for c in columns}
                 is_ = {c: _plain(r.rows[now][1][c], r) for c in columns}
-                if all(was[c] == is_[c] or (_blank(was[c]) and _blank(is_[c])) for c in columns) \
-                        or _blank(was[columns[0]]) or part in QUIET:
+                if _same(was, is_) or _blank(was[columns[0]]) or part in QUIET:
                     continue
-                if any(all(_stored(q[c], r) == was[c] or _blank(was[c]) for c in columns) for q in r.kept.get((now, part), ())):
+                kept = [{c: _stored(q[c], r) for c in columns} for q in r.kept.get((now, part), ())]
+                if any(all(q[c] == was[c] or _blank(was[c]) for c in columns) for q in kept):
                     continue
-                p = twin.get(now)
-                if p is not None:
-                    mine, other = x.stamp(uid, part), y.stamp(p, part)
-                    if mine == other and part in FILES:
-                        continue            # (one file, named differently here; importing.py checks it is there)
-                    if mine != other and y.knows(mine) and not x.knows(other):
-                        continue            # they had seen this value, and changed it
-                    if y.base.get((p, part)) and y.base[p, part] == _print(row[c] for c in columns if c != "utc_offset"):
-                        continue            # (the same, for a row from before the records)
+                mine, print_ = x.stamp(uid, part), _print(row[c] for c in columns if c != "utc_offset")
+                twins = [p for side, p in here[now] if side is y]
+                if part in FILES and any(mine == y.stamp(p, part) or (mine[0] == y.stamp(p, part)[0] == "old" and
+                                                                      x.named[uid, part] == y.named[p, part]) for p in twins):
+                    continue                # (one file, named differently here; importing.py checks it is there)
+                if y and y.knows(mine, x, uid) and any(
+                        not x.knows(y.stamp(p, part), y, p) and not (y.stamp(p, part)[0] == "old" != mine[0]) and any(
+                            _same({c: _plain(y.rows[p][1].get(c), r) for c in columns}, v) for v in (is_, *kept))
+                        for p in twins):
+                    continue                # they had seen this value, and changed it to what is there now (or asked about)
+                if print_ and any(side.base.get((p, part)) == print_ for side, p in here[now] if (side, p) != (x, uid)):
+                    continue                # (exactly this was typed over, in what turned out to be the same row)
                 say(f"{t}.{part}: a value is missing")
     origin: dict = {}
     for x in sides:
@@ -174,6 +191,7 @@ def problems(ours: Path, theirs: Path | None, result: Path, paths=None) -> list[
             if isinstance(v, tuple) and len(v) == 2 and v[0] == "row" and v[1] not in r.rows and not any(
                     _plain(v, r) == _plain(x, r) for o in origin[uid] for x in o.values()):
                 say(f"{t}: an entry belongs to nothing")
+    found += _questions(sides, r) + _records(sides, r)
     for t, seq in sides[0].seq.items():
         if r.seq.get(t, 0) < seq:
             say(f"{t}: a number could be given out again")
@@ -181,6 +199,57 @@ def problems(ours: Path, theirs: Path | None, result: Path, paths=None) -> list[
         if isinstance(key, int) and r.seq.get(t, 0) < key:
             say(f"{t}: a number could be given out again")
     return found
+
+
+def _questions(sides: list, r: _Read) -> list[str]:
+    """Is every difference about the same entry and text as before, and decided only if somebody decided it?"""
+    def said(asked):                    # (a row named in a text may have got another of its identities)
+        record, other, part, unused = asked
+        if not part:                    # (the same student? Either may be named first)
+            return {r.main[record], r.main[other]}
+        return r.main[record], part, {c: _stored(v, r) for c, v in json.loads(unused).items()}
+    for uid, decided in r.questions.items():
+        before = [x for x in sides if uid in x.questions]
+        record, other, part, unused = r.asked[uid]
+        joined = decided == "same" and record == other          # (the two were joined now)
+        again = [(x.asked[q][2:], x.questions[q]) for x in sides for q in x.questions]
+        if decided and not joined and decided not in {x.questions[uid] for x in before} and (
+                before or ((part, unused), decided) not in again):     # (both chose, each another text: kept twice)
+            return ["a difference is marked as decided, but nobody did"]
+        there = [said(x.asked[uid]) for x in before if x.asked[uid][0] in x.rows]      # (not of an entry deleted there)
+        if there and said(r.asked[uid]) not in there:
+            return ["a difference left to look at is about something else"]
+    return []
+
+
+def _records(sides: list, r: _Read) -> list[str]:
+    """Does every entry, text and deletion still say who made it? Else a later import could take it for seen."""
+    merged: dict = {}                   # row of the result -> all that became it, deleted ones too
+    for x in sides:
+        for uid in x.uids:
+            merged.setdefault(r.main[uid], []).append((x, uid))
+
+    def by(s):
+        return "old" if s[0] == "old" else s
+    for uid, became in merged.items():
+        if by(r.made[uid]) not in {by(x.made[u]) for x, u in became}:
+            return ["an entry no longer says who made it"]
+        if uid in r.gone and r.gone[uid] not in [x.gone[u] for x, u in became if u in x.gone]:
+            return ["a deletion no longer says who made it"]
+    for uid, (t, row) in r.rows.items():
+        for part, columns in r.parts[t].items():
+            s = r.stamp(uid, part)
+            if by(s) != "old" and s[0] in r.chosen:
+                continue                # (a choice made by an import: its mark is nobody's)
+            held = [(x, u) for x, u in merged.get(uid, ()) if u in x.rows and part in x.parts[t] and (part in FILES or _same(
+                {c: _plain(x.rows[u][1][c], r) for c in columns if c in x.rows[u][1]},
+                {c: _plain(row[c], r) for c in columns if c in x.rows[u][1]}))]
+            if held and by(s) not in {by(x.stamp(u, part)) for x, u in held}:
+                return [f"{t}.{part}: a change record is missing or not right"]
+            base = r.base.get((uid, part))
+            if base and base not in [x.base.get((u, part)) for x, u in held]:
+                return [f"{t}.{part}: a change record is not right"]
+    return []
 
 
 def _print(values) -> str:
@@ -195,8 +264,8 @@ def _print(values) -> str:
 
 def _rightly_gone(x: _Read, y: _Read, uid: str) -> bool:
     """Deleted by y, who had seen everything x has in this row and under it?"""
-    p = y.partner(x.uids[uid])
-    if p is None or p in y.rows or not y.gone.get(p) or x.knows(y.gone[p]):
+    there = y.partners(x.uids[uid])         # (several, if only x knows that they are one)
+    if any(p in y.rows for p in there) or not any(y.gone.get(p) and not x.knows(y.gone[p], y, p) for p in there):
         return False
     todo, seen = [uid], set()
     while todo:
@@ -204,10 +273,11 @@ def _rightly_gone(x: _Read, y: _Read, uid: str) -> bool:
         if u in seen:
             continue
         seen.add(u)
-        there = y.partner(x.uids[u])
-        if there is None or not (x.made[u][0] == "old" or y.knows(x.made[u])):
-            return False                    # (an older row: y has it under one of its identities, that is enough)
-        if any(not y.knows(s) for (r, part), s in x.changes.items() if r == u and part not in QUIET):
+        if not x.uids[u] <= y.main.keys():
+            return False                    # (y may never have seen the text that came with that identity)
+        if not x.waiting.get(u, set()) <= y.questions.keys():
+            return False                    # (nor the text that waits there for a decision)
+        if any(not y.knows(s, x, u) for (r, part), s in x.changes.items() if r == u and part not in QUIET):
             return False
         todo += x.under.get(u, [])
     return True

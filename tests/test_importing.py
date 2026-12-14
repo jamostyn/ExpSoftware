@@ -8,17 +8,17 @@ import unicodedata
 import unittest
 import zipfile
 from contextlib import closing
-from pathlib import PurePosixPath
+from pathlib import Path
 from unittest import mock
 
 from student_organizer import convert, exchange, importing, merge, merge_check, merge_data
 from student_organizer import db as dbm
 from tests import old_folders, two_computers
-from tests.helpers import TempFolderCase
+from tests.helpers import QuickDisk, TempFolderCase
 from tests.two_computers import meaning
 
 
-class Histories(TempFolderCase):
+class Histories(QuickDisk, TempFolderCase):
     def test_nothing_ends_up_in_neither_place(self):
         """Catches: whatever nobody thought of. Two computers with random edits and imports in any order:
         every text must be somewhere on both, and both must end up the same (two_computers.py)."""
@@ -28,8 +28,15 @@ class Histories(TempFolderCase):
                 seen += two_computers.history(self.tmp / start, seed, start, rounds=3).seen
         self.assertTrue(seen["added"] and seen["changed"], seen)
 
+    def test_three_computers(self):
+        """Catches: a text lost that waits for a decision on one computer while another one deletes the entry, and
+        whatever only three computers can do to each other (two_computers.three)."""
+        for seed, start in ((5, "copy"), (6, "drifted")):
+            with self.subTest(seed=seed, start=start):
+                two_computers.three(self.tmp / start, seed, start, steps=6)
 
-class Case(TempFolderCase):
+
+class Case(QuickDisk, TempFolderCase):
     """Two data folders, ``a`` and ``b``: b started as a copy of a."""
 
     def setUp(self):
@@ -237,6 +244,7 @@ class Combining(Case):
         with closing(sqlite3.connect(b / "organizer.db")) as conn:
             conn.execute("UPDATE meetings SET notes = 'and b wrote this here' WHERE id = ?", (session,))
             conn.commit()
+        (b / "problem_files" / "Zoë sheet.csv").unlink()        # (its name is the same on both: no question about it)
         self.edit(a, lambda d: None)                    # (opening converts it)
         counts = {t: len(old_rows(b, t)) for t in ("students", "meetings", "contacts", "todos", "attempts")}
         self.bring(a, b)
@@ -343,6 +351,153 @@ class Rules(Case):
         self.assertTrue("typed on a" in titles and "typed on b" in titles)
         self.assertEqual(len(titles), old_folders.ROWS)
 
+    def deleted_there(self, a, b, text):
+        """``a`` imports ``b``, which has deleted something: the text must stay within reach. And the check must notice
+        by itself if the rule lets it go."""
+        prepared = importing.prepare(a, self.export(b))
+        with mock.patch.object(merge, "_seen", return_value=True), \
+                self.assertRaisesRegex(convert.NotConverted, "an entry is missing(.|\n)*What you can do"):
+            importing.carry_out(prepared)
+        done = importing.carry_out(prepared)
+        done.holder.close()
+        prepared.close()
+        self.assertTrue(done.report.kept and not done.report.deleted)
+        self.assertIn(text, [n for n, in self.rows(a, "meetings", "notes")] + [q.b for q in self.questions(a)])
+
+    def test_a_text_that_waits_for_a_decision_keeps_its_entry(self):
+        """Catches: a text that only this computer has going with a deletion on the other one, which never saw it: it
+        waits under Differences here."""
+        for number, delete in enumerate((lambda d: d.delete_meeting(self.session), lambda d: d.delete_student(self.ana))):
+            a, b = (Path(shutil.copytree(self.a, self.tmp / f"{n}{number}")) for n in "ab")
+            self.edit(a, lambda d: d.update_meeting(self.session, notes="only on a"))
+            self.edit(b, lambda d: d.update_meeting(self.session, notes="b's, later"))
+            self.bring(a, b)
+            self.assertEqual([q.b for q in self.questions(a)], ["only on a"])
+            self.edit(b, delete)
+            with self.subTest(number):
+                self.deleted_there(a, b, "only on a")
+                self.assertEqual([q.b for q in self.questions(a)], ["only on a"])
+                self.bring(b, a)                        # now b has seen it, and may delete it
+                self.edit(b, delete)
+                self.bring(a, b)
+                self.assertEqual(self.rows(a, "meetings"), [])
+
+    def test_a_decision_goes_with_the_entry_it_was_about(self):
+        """Catches: a text in neither place: the other computer put it in use and then deleted the entry, which stays
+        here, with the other text in use and this one still waiting."""
+        self.edit(self.a, lambda d: d.update_meeting(self.session, notes="from a"))
+        self.edit(self.b, lambda d: d.update_meeting(self.session, notes="from b, later"))
+        self.both_ways()
+        (q,) = self.questions(self.b)
+        self.edit(self.b, lambda d: (importing.use_other(d, q.uid), d.delete_meeting(self.session)))
+        self.edit(self.a, lambda d: d.update_meeting(self.session, title="new here"))
+        for into, other in ((self.a, self.b), (self.b, self.a)):
+            self.bring(into, other)
+            self.assertEqual(self.rows(into, "meetings", "notes"), [("from b, later",)])
+            self.assertEqual([q.b for q in self.questions(into)], ["from a"])
+
+    def test_a_text_from_before_the_records_keeps_its_entry(self):
+        """Catches: a text typed here before the records began going with a deletion on a computer that never had it. Which
+        of the two random identities stays must not matter."""
+        for first, second in (("0", "f"), ("f", "0")):
+            a, b = (old_folders.make(self.tmp / f"{n}{first}", "13") for n in "ab")
+            for folder, mark in ((a, first), (b, second)):
+                with closing(sqlite3.connect(folder / "organizer.db")) as conn:
+                    session, = conn.execute("SELECT MAX(id) FROM meetings WHERE meeting_at LIKE '2026-01%'").fetchone()
+                    conn.execute("UPDATE meetings SET notes = ?, title = ? WHERE id = ?",
+                                 (*(("a long text that only a has", "a title of a") if folder == a else ("", "")), session))
+                    conn.commit()
+                self.edit(folder, lambda d: None)               # (opening converts it)
+                with closing(sqlite3.connect(folder / "organizer.db")) as conn:
+                    conn.execute("UPDATE identity SET uid = ? || substr(uid, 2)", (mark,))
+                    conn.commit()
+            self.bring(a, b)
+            self.edit(b, lambda d: d.delete_meeting(session))
+            with self.subTest(first):
+                self.deleted_there(a, b, "a long text that only a has")
+
+    def test_an_old_text_is_not_replaced_by_one_who_never_saw_it(self):
+        """Catches: a text from before the records going without a question, because the other computer knows ONE of the
+        identities the entry has had."""
+        for first, second in (("0", "f"), ("f", "0")):
+            a, b = (old_folders.make(self.tmp / f"{n}{first}", "13") for n in "ab")
+            for folder, mark in ((a, first), (b, second)):
+                with closing(sqlite3.connect(folder / "organizer.db")) as conn:
+                    session, = conn.execute("SELECT MAX(id) FROM meetings WHERE meeting_at LIKE '2026-01%'").fetchone()
+                    conn.execute("UPDATE meetings SET notes = ? WHERE id = ?", ("only on a" if folder == a else "", session))
+                    conn.commit()
+                self.edit(folder, lambda d: None)
+                with closing(sqlite3.connect(folder / "organizer.db")) as conn:
+                    conn.execute("UPDATE identity SET uid = ? || substr(uid, 2)", (mark,))
+                    conn.commit()
+            self.bring(a, b)
+            self.edit(b, lambda d: d.update_meeting(session, notes="typed on b"))
+            self.bring(a, b)
+            with self.subTest(first):
+                self.assertEqual([q.b for q in self.questions(a)], ["only on a"])
+
+    def test_which_identity_and_which_mark_come_first(self):
+        """Catches: the mark of a choice giving way to 'from before the records', or an old entry that takes on the
+        identity of a new one, so that its texts count as typed later."""
+        for old, new in (("a", "b"), ("b", "a")):
+            for swap in (False, True):
+                recs = [merge_data.Rec("todos", old, evidence=(1, "", "x")), merge_data.Rec("todos", new, made=merge_data.Stamp("w", 1))]
+                recs = recs[::-1] if swap else recs
+                merge._unify(*recs)
+                self.assertEqual((recs[0].uid, recs[0].made, set(recs[0].others)), (old, None, {new}))
+        self.assertTrue(merge._newer(merge_data.Stamp("0", 1), merge_data.Stamp(merge_data.OLD + "x", 0)))
+
+    def test_a_student_asked_about_is_deleted_on_one(self):
+        """Catches: an import refused, because 'are these the same student?' names the two in another order there."""
+        for folder in (self.a, self.b):
+            self.edit(folder, lambda d: d.add_student(name="Dee Poe"))
+        self.both_ways()
+        with closing(sqlite3.connect(self.a / "organizer.db")) as conn:
+            conn.execute("UPDATE questions SET record = other, other = record")     # (both can ask it by themselves)
+            uid, key = conn.execute("SELECT i.uid, i.row_key FROM questions q JOIN identity i ON i.id = q.record").fetchone()
+            conn.commit()
+        with closing(sqlite3.connect(self.b / "organizer.db")) as conn:
+            there, = conn.execute("SELECT row_key FROM identity WHERE uid = ?", (uid,)).fetchone()
+        self.edit(self.a, lambda d: d.delete_student(key))
+        self.edit(self.b, lambda d: d.update_student(there, preferred_name="Deedee"))
+        self.bring(self.a, self.b)
+        self.assertEqual(len(self.questions(self.a)), 1)
+
+    def test_an_entry_made_on_both_and_deleted_on_one(self):
+        """Catches: an import refused, or a text marked as typed by the other computer, because an entry that stays took on
+        the identity of the one deleted there."""
+        def made(d):
+            d.conn.execute("INSERT INTO subjects (name) VALUES ('Math')")
+            d.conn.commit()
+
+        def gone(d):
+            d.conn.execute("DELETE FROM subjects WHERE name = 'Math'")
+            d.conn.commit()
+        for folder, mark in ((self.a, "f"), (self.b, "0")):
+            self.edit(folder, made)
+            with closing(sqlite3.connect(folder / "organizer.db")) as conn:
+                conn.execute("UPDATE identity SET uid = ? || substr(uid, 2) WHERE tbl = 'subjects'", (mark,))
+                conn.commit()
+        self.bring(self.b, self.a)
+        self.edit(self.b, gone)
+        self.edit(self.a, lambda d: (d.conn.execute("INSERT INTO student_subjects (student_id, subject_id) SELECT ?, id FROM subjects "
+                                                    "WHERE name = 'Math'", (self.ana,)), d.conn.commit()))
+        self.bring(self.a, self.b)
+        self.assertEqual(self.rows(self.a, "subjects", "name").count(("Math",)), 1)
+
+    def test_an_edit_keeps_what_the_other_computer_deleted(self):
+        """Catches: a text typed here going with a deletion on a computer that had only seen the one before it."""
+        self.edit(self.a, lambda d: d.update_meeting(self.session, notes="typed here"))
+        self.edit(self.b, lambda d: d.delete_meeting(self.session))
+        self.deleted_there(self.a, self.b, "typed here")
+
+    def test_a_role_changed_there_and_given_to_another_here(self):
+        """Catches: an import refused, because a role that was changed on purpose then had to give way to another one."""
+        self.edit(self.a, lambda d: d._update("contacts", self.mother, {"role": "counselor"}))
+        self.edit(self.b, lambda d: self.contact(d, self.ana, "Counselor", "Amy Lee", "counselor"))
+        self.bring(self.b, self.a)
+        self.assertEqual(sorted(r for r, in self.rows(self.b, "contacts", "role")), ["", "", "counselor"])
+
     def test_nothing_goes_because_of_a_deletion_before_the_records(self):
         """Catches: an entry deleted on evidence from before anything was recorded."""
         a, b = old_folders.make(self.tmp / "old a", "13"), old_folders.make(self.tmp / "old b", "13")
@@ -389,20 +544,21 @@ class Rules(Case):
         self.assertEqual([self.rows(self.b, "meetings", "id, title").count((int(i), "b's")) for i in named], [0, 0])
 
 
-    def test_an_old_entry_seen_under_its_other_identity_can_be_deleted(self):
-        """Catches: an import refused for no reason. Both converted the same old data; one took the other's new
-        name over, and then the other deleted the entry."""
-        for rename_on_a in (True, False):       # (which of the two identities stays is chance: the smaller one)
-            with self.subTest(rename_on_a=rename_on_a):
-                a, b = (old_folders.make(self.tmp / f"{n} {rename_on_a}", "13") for n in "ab")
-                first, second = (a, b) if rename_on_a else (b, a)
-                self.edit(first, lambda d: d.rename_subject(3, "Renamed"))
-                self.edit(second, lambda d: None)
-                self.bring(second, first)
-                self.edit(first, lambda d: d.delete_subject(3))
-                for into, other in ((first, second), (second, first)):
-                    self.bring(into, other)
-                    self.assertNotIn(("Renamed",), self.rows(into, "subjects", "name"))
+    def test_an_old_entry_can_be_deleted_once_both_have_seen_it(self):
+        """Catches: an import refused for no reason, or a deletion that never carries over. Both converted the same
+        old data; one took the other's new name over, and then the other, which never saw that one's, deleted the entry."""
+        first, second = (old_folders.make(self.tmp / f"old {n}", "13") for n in "ab")
+        self.edit(first, lambda d: d.rename_subject(3, "Renamed"))
+        self.edit(second, lambda d: None)
+        self.bring(second, first)
+        self.edit(first, lambda d: d.delete_subject(3))
+        self.bring(second, first)
+        self.assertIn(("Renamed",), self.rows(second, "subjects", "name"))
+        self.bring(first, second)                       # (comes back: now seen)
+        (again,) = [i for i, name in self.rows(first, "subjects", "id, name") if name == "Renamed"]
+        self.edit(first, lambda d: d.delete_subject(again))
+        self.bring(second, first)
+        self.assertNotIn(("Renamed",), self.rows(second, "subjects", "name"))
 
     def test_the_number_of_an_entry_deleted_long_ago_stays_unused(self):
         """Catches: an imported session getting the number of one deleted before anything was recorded, which an older
@@ -530,26 +686,52 @@ class Files(Case):
         again.close()
         self.assertEqual(len(again.new_files), 0, again.new_files)
 
-    def test_a_backslash_in_a_name_does_not_stop_the_export(self):
-        """Catches: no export at all because of one file whose name only a Mac allows. (Made up in the list of files:
-        Windows can't have it.)"""
-        real = self.b / "problem_files" / "plain.csv"
-        real.write_bytes(b"x")
+    def test_a_file_that_is_missing_there_never_shows_another_one(self):
+        """Catches: an entry whose file didn't come along opening a file of the same name here; and one whose name is
+        written with other capitals or accents in the data taken for missing, or it staying missing once its file comes."""
+        for name in ("sheet two.csv", "Z\u00f6e.csv"):
+            (self.a / "problem_files" / name).write_bytes(b"of a")
+        (self.b / "problem_files" / "Z\u00f6e.csv").write_bytes(b"of b")
+        wanted = {"gone": ("problem_files/Sheet two.csv", None), "away": ("../a/problem_files/sheet two.csv", None),
+                  "old folder": ("sheets.csv", None), "accent": ("problem_files/Zo\u0308e.csv", b"of b"),
+                  "capitals": ("problem_files/z\u00f6e.CSV", b"of b")}
+        (self.b / "sheets.csv").write_bytes(b"not where files belong")
+        (self.a / "sheets.csv").write_bytes(b"of a")
+        self.edit(self.b, lambda d: [d.add_problem_set(n, source_file=path) for n, (path, _) in wanted.items()])
+        missing = self.edit(self.b, exchange.missing_files)
+        self.assertEqual(sorted(missing), sorted(p for p, data in wanted.values() if data is None))
 
-        class Odd(type(real)):
-            def relative_to(self, *_):
-                return PurePosixPath("problem_files/odd\\name.csv")
-        self.edit(self.b, lambda d: d.add_problem_set("odd", source_file="problem_files/odd\\name.csv"))
-        listed = type(real).rglob
-        with mock.patch.object(type(real), "rglob", lambda p, pattern: [
-                Odd(x) if x.name == "plain.csv" else x for x in listed(p, pattern)]):
+        def shown():
+            paths = dict(self.rows(self.a, "problem_sets", "name, source_file"))
+            return {n: f.read_bytes() if (f := self.a / paths[n]).is_file() else None for n in wanted}
+        self.bring(self.a, self.b)
+        self.assertEqual(shown(), {n: data for n, (_, data) in wanted.items()})
+        upload = self.tmp / "sheets (missing).csv"
+        upload.write_bytes(b"new")
+        self.assertIn((f"problem_files/{upload.name}",), self.rows(self.a, "problem_sets", "source_file"))
+        new = self.edit(self.a, lambda d: d.copy_problem_file(upload))
+        self.assertNotIn((new,), self.rows(self.a, "problem_sets", "source_file"))      # (nor a file uploaded later)
+        (self.b / "problem_files" / "Sheet two.csv").write_bytes(b"found again")
+        self.bring(self.a, self.b)
+        self.assertEqual(shown()["gone"], b"found again")
+
+    def test_what_only_a_file_or_template_is_new(self):
+        """Catches: 'There is nothing new in this file' with a file or email template in it that isn't here, also after an
+        import that could not bring the templates."""
+        self.edit(self.b, lambda d: (d.add_todo("x"), d.set_templates([{"name": "n", "text": "b's"}])))
+        with mock.patch.object(importing, "_bring_words", side_effect=OSError(28, "full")):
+            self.bring(self.a, self.b)
+        for add in (lambda: None, lambda: (self.b / "updates" / "new.pdf").parent.mkdir(exist_ok=True) or
+                    (self.b / "updates" / "new.pdf").write_bytes(b"pdf")):
+            add()
             file = self.export(self.b)
-            self.assertEqual(self.edit(self.b, exchange.missing_files), [])
-        prepared = importing.prepare(self.a, file)
-        importing.carry_out(prepared).holder.close()
-        prepared.close()
-        self.assertIn(("problem_files/odd/name.csv",), self.rows(self.a, "problem_sets", "source_file"))
-        self.assertEqual((self.a / "problem_files/odd/name.csv").read_bytes(), b"x")
+            for new in (True, False):
+                prepared = importing.prepare(self.a, file)
+                self.assertTrue(prepared.report.known)
+                self.assertEqual(prepared.nothing_new, not new)
+                self.assertEqual(any("emplates" in h or h.startswith("Files") for h, _ in importing.preview(prepared)), new)
+                importing.carry_out(prepared).holder.close()
+                prepared.close()
 
     def test_templates(self):
         """Catches: a wording lost or overwritten, or added again at every import."""
@@ -565,13 +747,20 @@ class Files(Case):
 class Undoing(Case):
     def test_undo(self):
         """Catches: an import that can't be taken back, or taking it back losing what came after it."""
-        before = meaning(self.a / "organizer.db")
         self.edit(self.a, lambda d: d.set_templates([{"name": "Weekly", "text": "a"}]))
         self.edit(self.b, lambda d: (d.delete_student(self.ben), d.set_templates([{"name": "New", "text": "b"}])))
+        for folder in (self.a, self.b):
+            self.edit(folder, lambda d: d.update_meeting(self.session, notes=folder.name))
+        before = meaning(self.a / "organizer.db")
         self.bring(self.a, self.b)
-        self.edit(self.a, lambda d: d.add_todo("after it"))
-        last = self.edit(self.a, lambda d: importing.last_import(d.conn, self.a))
-        self.assertEqual((last.computer, last.since), ("B", 1))
+        (q,) = self.questions(self.a)
+        after = [("B", 0)]
+        for change in (lambda d: d.add_todo("after it"), lambda d: importing.keep_used(d, q.uid),
+                       lambda d: d.set_templates([{"name": "Weekly", "text": "changed since"}])):
+            self.edit(self.a, change)
+            last = self.edit(self.a, lambda d: importing.last_import(d.conn, self.a))
+            after.append((last.computer, last.since))
+        self.assertEqual(after[1:], [("B", 1), ("B", 2), ("B", 3)])
         done = importing.undo(self.a)
         done.holder.close()
         self.assertEqual(meaning(self.a / "organizer.db"), before)
@@ -613,7 +802,8 @@ class Undoing(Case):
     def test_another_program_using_the_data(self):
         """Catches: importing under another open copy of the app."""
         prepared = importing.prepare(self.a, self.export(self.b))
-        with closing(sqlite3.connect(self.a / "organizer.db", isolation_level=None)) as conn:
+        with closing(sqlite3.connect(self.a / "organizer.db", isolation_level=None)) as conn, \
+                mock.patch.object(convert, "BUSY_SECONDS", .1):
             conn.execute("BEGIN IMMEDIATE")
             with self.assertRaisesRegex(convert.NotConverted, "using the data"):
                 importing.carry_out(prepared)
@@ -626,6 +816,64 @@ def old_rows_of(path, table) -> int:
 
 
 class Checker(Case):
+    def test_one_of_two_entries_that_are_the_same_was_edited(self):
+        """Catches: an import or 'Same student' refused for no reason: the same student twice from before the records, one
+        of them edited since. The text typed over is not missing."""
+        old = old_folders.make(self.tmp / "old", "13")
+        with closing(sqlite3.connect(old / "organizer.db")) as conn:
+            conn.executemany("INSERT INTO students (name, preferred_name, created_at) VALUES ('Dee Poe', 'Dee', ?)", [("1",), ("2",)])
+            conn.commit()
+        one, two = [i for i, name in self.edit(old, lambda d: [tuple(r) for r in d.conn.execute(
+            "SELECT id, name FROM students")]) if name == "Dee Poe"]
+        self.edit(old, lambda d: d.update_student(two, preferred_name="Deedee"))
+        before, after = old / "organizer.db", self.tmp / "after.db"
+        shutil.copy(before, after)
+        with closing(sqlite3.connect(after, isolation_level=None)) as conn:
+            side = merge_data.Side(conn)
+            merge.join(side, *[r for r in side.live("students") if r.key in (one, two)], [])
+            merge.tidy(side, [])
+            side.save(conn)
+        self.assertEqual(merge_check.problems(before, None, after), [])
+
+    def test_a_text_typed_again_as_it_first_was(self):
+        """Catches: the check taking a text for one that was typed over, because an earlier change began with the same."""
+        a, b = (old_folders.make(self.tmp / f"old {n}", "13") for n in "ab")
+        with closing(dbm.Database(a)) as db:
+            session, was = db.conn.execute("SELECT id, notes FROM meetings WHERE meeting_at LIKE '2026-01%' AND notes > ''").fetchone()
+            db.update_meeting(session, notes="for a moment")
+            db.update_meeting(session, notes=was)
+        with closing(sqlite3.connect(b / "organizer.db")) as conn:
+            conn.execute("UPDATE meetings SET notes = 'b began with this' WHERE id = ?", (session,))
+            conn.commit()
+        self.edit(b, lambda d: d.update_meeting(session, notes="b's, later"))
+        paths, before = [f / "organizer.db" for f in (a, b)], self.tmp / "before.db"
+        shutil.copy(paths[0], before)
+        self.bring(a, b)
+        self.assertEqual([q.b for q in self.questions(a)], [was])
+        with closing(sqlite3.connect(paths[0])) as conn:
+            conn.execute("DELETE FROM questions")
+            conn.commit()
+        self.assertIn("meetings.notes: a value is missing", merge_check.problems(before, paths[1], paths[0]))
+
+    def test_planted_mistakes_in_what_was_there_before_are_found(self):
+        """Catches: the check letting through a difference that moved to another entry or was decided by nobody, or a
+        deletion that no longer says whose it was."""
+        self.edit(self.a, lambda d: d.update_meeting(self.session, notes="from a"))
+        self.edit(self.b, lambda d: (d.update_meeting(self.session, notes="from b"), d.delete_student(self.ben)))
+        self.bring(self.a, self.b)
+        paths = [f / "organizer.db" for f in (self.a, self.b)]
+        self.assertEqual(merge_check.problems(*paths, paths[0]), [])
+        for sql in ("UPDATE questions SET decided = 'kept'", "UPDATE questions SET record = record + 1",
+                    "UPDATE questions SET unused = '{}'", "UPDATE identity SET deleted_writer = 1, deleted_n = 1 WHERE deleted_at > ''"):
+            bad = self.tmp / "bad.db"
+            shutil.copy(paths[0], bad)
+            with closing(sqlite3.connect(bad)) as conn:
+                conn.execute("INSERT OR IGNORE INTO writers (id, uid, computer, started, last) VALUES (99, 'x', 'x', 'x', 9)")
+                self.assertGreater(conn.execute(sql.replace("= 1,", "= 99,")).rowcount, 0)
+                conn.commit()
+            with self.subTest(sql):
+                self.assertTrue(merge_check.problems(*paths, bad))
+
     def test_planted_mistakes_are_found(self):
         """Catches: the check letting a lost or invented entry, text, link or decision through."""
         self.edit(self.a, lambda d: (d.update_meeting(self.session, notes="from a"), d.add_subject("Made up"),
@@ -649,7 +897,10 @@ class Checker(Case):
                     "UPDATE writers SET last = last - 1", "UPDATE sqlite_sequence SET seq = 1",
                     "INSERT INTO todos (text, created_at) VALUES ('nobody wrote this', 'x'); INSERT INTO identity (uid, tbl, "
                     "row_key) VALUES ('new', 'todos', last_insert_rowid())",
-                    "DELETE FROM aliases; DELETE FROM identity WHERE tbl = 'todos'"):
+                    "DELETE FROM aliases; DELETE FROM identity WHERE tbl = 'todos'",
+                    "UPDATE questions SET decided = 'kept'",
+                    "DELETE FROM field_changes", "UPDATE field_changes SET writer = (SELECT MIN(id) FROM writers), n = 1",
+                    "UPDATE identity SET writer = (SELECT MIN(id) FROM writers), n = 1 WHERE tbl = 'todos'"):
             with self.subTest(sql):
                 bad = self.tmp / "bad.db"
                 shutil.copy(good, bad)

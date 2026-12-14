@@ -21,7 +21,7 @@ from student_organizer import convert, unfinished
 from student_organizer import db as dbm
 from student_organizer.times import local_offset
 from tests import old_folders
-from tests.helpers import PROJECT_ROOT, TempFolderCase, all_tables
+from tests.helpers import PROJECT_ROOT, QuickDisk, TempFolderCase, all_tables
 from tests.window_checks import leave_timing
 
 KEPT = "before-v14.db"
@@ -103,7 +103,7 @@ class Case(TempFolderCase):
         return str(caught.exception)
 
 
-class EveryVersion(Case):
+class EveryVersion(QuickDisk, Case):
     def test_every_value_of_every_version_is_still_there(self):
         """Catches: a conversion from any version the app ever had losing or changing a row or a
         value (only what is on the list may change), refusing real data, or touching another file
@@ -194,7 +194,10 @@ class Interrupted(Case):
         steps = int(done.stdout or self.fail(done.stderr))
         self.assertGreater(steps, 40)
         untouched = 0
-        stops = range(1, steps + 1)
+        # On Windows every stop takes a second or more, so each of GitHub's three Windows jobs does every third one
+        # (STOPS, tests.yml): together all of them.
+        first, every = map(int, os.environ.get("STOPS", "1/1").split("/"))
+        stops = range(first, steps + 1, every)
         folders = [shutil.copytree(original, self.tmp / f"stop {stop}") for stop in stops]
         # Starting Python takes most of the time, on Windows over a minute one after the other.
         with ThreadPoolExecutor(AT_ONCE) as pool:
@@ -214,8 +217,8 @@ class Interrupted(Case):
                 self.assertEqual([p.name for p in folder.rglob("*")
                                   if p.name.startswith((convert.WORKING, convert.UNCHECKED))], [])
                 shutil.rmtree(folder)
-        self.assertGreater(untouched, steps // 2)
-        leave_timing(f"Conversion stopped at {steps} steps: {time.monotonic() - started:.0f} s")
+        self.assertGreater(untouched, len(stops) // 2)
+        leave_timing(f"Conversion stopped at {len(stops)} of {steps} steps: {time.monotonic() - started:.0f} s")
 
     def test_a_conversion_saves_to_disk_once(self):
         """Catches: a conversion that flushes the disk for every table it adds: slow on Windows, and slower with each
@@ -274,7 +277,7 @@ class KeptCopy(Case):
         self.assertEqual(list((folder / "backups").glob("before-*")), [])
 
 
-class Refused(Case):
+class Refused(QuickDisk, Case):
     def test_a_conversion_that_changes_anything_else_is_refused(self):
         """Catches: the comparison missing a lost row, column or index, an added row, or a value that
         differs only in capitals, spaces or kind; or the list of intended changes letting more

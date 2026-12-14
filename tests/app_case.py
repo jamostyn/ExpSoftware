@@ -36,6 +36,7 @@ class AppCase(unittest.TestCase):
         cls.tmp = Path(tempfile.mkdtemp(prefix="so-app-test-"))
         assert cls.app._open_db(cls.tmp / "data")
         db = cls.db = cls.app.db
+        db.conn.execute("PRAGMA synchronous = OFF")     # (see helpers.QuickDisk)
 
         cls.sid = db.add_student(name="Made-up Ana", preferred_name="Annie",
                                  grad_date="2028", active=1)

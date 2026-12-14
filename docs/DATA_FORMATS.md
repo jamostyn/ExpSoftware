@@ -239,37 +239,46 @@ if the sheet also has a `Topic` column the real topic is dropped
   `data_version` (the database's version), `id` (random), `computer`, `exported_at` (UTC), and `files`: `name`, `size` and `sha256`
   of every file in it;
 - `organizer.db`: a copy of the database, compared with the original, then packed so that deleted entries can't be read in it;
-- `update_templates.json`, `update_words.json` and everything under `problem_files/` and `updates/` (not names that begin with a
-  dot). Not the backups.
+- `update_templates.json`, `update_words.json` and everything under `problem_files/` and `updates/`. Not the backups.
+  Left out, and named to the person when the export is done: links that lead out of the data folder, linked folders, what can't be read, names
+  that can't be had on Windows (`a\b` beside `a/b`, a `\` at the end), and files an entry names that aren't there. Only what the systems
+  put there themselves (`exchange.JUNK`) is left out unsaid.
 
 It appears under its name only when it has been read back whole. Reading one (`exchange.unpack`) refuses, with nothing
 changed: anything not listed or not matching its size and SHA-256, names outside those places, a newer `format` or
 `data_version`, a damaged database. A database of an older version is converted in the unpacked copy. The unpacked files get names
-of our own in `exchange-<random>/` in the data folder, removed afterwards.
+of our own in `exchange-<random>/` in the data folder, removed afterwards. While it is in use `in-use.db` in it is locked; if the app was stopped,
+the folder (and the half-written export named in its `half-written.txt`) goes at the next opening of the data.
 
 ## Import
 
 `importing.py` (the steps), `merge.py` (the rules, on `merge_data.py`), `merge_check.py` (the check, its own code). Nothing is changed until the person
 says Import; then: files are added (never overwritten: a taken name gets a mark made from the contents. Names are made ones that
 Windows and Macs both accept, and that differ in more than capitals or the way an accent is stored: characters, endings and device names
-that Windows refuses are changed, a path stays under `LONGEST_PATH`; the entries point to the new name), a checked copy is kept as `backups/before-import-<when>.db` (with `...-update_templates.json` and `...-update_words.json`;
+that Windows refuses are changed, a path stays under `LONGEST_PATH`; the entries point to the new name. An entry whose file is not in the export gets a name that no file here has, `... (missing)`, if its
+own is taken, and gets the file once an export has it), a checked copy is kept as `backups/before-import-<when>.db` (with `...-update_templates.json` and `...-update_words.json`;
 never pruned), the merge is done on another copy, checked against both originals, and put in place in one step. Email templates are
-added after that; ours are never changed.
+added after that; ours are never changed. `before-import-<when>-after.json` holds what was decided, and the templates, just after the import: to count
+what an undo would take back.
 
 **Rules.** A side *knows* a change if it has seen that number of that writer. Where a part of a row differs:
-- exactly one side knows the other's change: it saw that text and changed it. Its text is used, nobody is asked;
+- a row from before the records has one identity per computer it was matched with. Its texts without a stamp are known only to a side that has ALL of
+  them, as the text may have come with any;
+- exactly one side knows the other's change: it saw that text and changed it. Its text is used, nobody is asked. (Except when it still
+  has its own text from before the records: it saw the change in another row, deleted since, that turned out to be this one. Then it is asked.);
 - otherwise the one saved later is used, by each computer's clock, and the other goes into `questions`. Without times (from before the records) a text wins
   from an empty one, then the longer one;
 - a part of an older row whose `base` is what the other side still holds: the changed one is used, nobody is asked;
 - `position` and `done_attempt_id` follow the newer one without a question; a blank that loses is not asked about.
 
-A row deleted there goes here only if the deletion is recorded and that side had seen everything in it and under it. Otherwise it stays, with what
-was deleted along with it. Never because of something from before the records, nor while it is open whether a student is the same as another.
+A row deleted there goes here only if the deletion is recorded and that side had seen everything in it and under it: every identity of the row, every
+change, and every text that still waits in `questions` here. So after two folders were converted separately, deletions carry over once each has imported the other. Otherwise it stays, with what
+was deleted along with it. A decision made about a row that was then deleted there doesn't count here: the text waits as before. Never because of something from before the records, nor while it is open whether a student is the same as another.
 
 Rows with different identities are matched by what they held when the records began, then by id, time and name, then by being the
 same in every detail under the same student; subjects and tags by name, contacts by name and relationship. Students only by the first two;
-the same name, or the same id and time, makes a question. Joining two rows makes one identity an alias of the other (the smaller one
-stays) and is never a deletion. "Two different students" is remembered; if they were joined on the other computer, the person is asked
+the same name, or the same id and time, makes a question. Joining two rows makes one identity an alias of the other (one from
+before the records stays, else the smaller one) and is never a deletion. "Two different students" is remembered; if they were joined on the other computer, the person is asked
 before anything is imported.
 
 Every choice comes out the same on both computers, and gets the same stamp (a `writers` row made from what was chosen between), so after each has imported

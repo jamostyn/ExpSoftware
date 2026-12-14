@@ -1038,8 +1038,10 @@ class Database:
         src = Path(src)
         dest_dir = self.data_dir / PROBLEM_FILES_DIR
         dest = dest_dir / src.name
+        # (Not a name an entry has whose file is missing: that entry would show this file.)
+        named = {(r[0] or "").replace("\\", "/").casefold() for r in self.conn.execute("SELECT source_file FROM problem_sets")}
         i = 1
-        while dest.exists():
+        while dest.exists() or self.relative(dest).casefold() in named:
             dest = dest_dir / f"{src.stem} ({i}){src.suffix}"
             i += 1
         shutil.copy2(src, dest)

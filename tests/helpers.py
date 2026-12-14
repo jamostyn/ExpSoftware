@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -45,6 +46,31 @@ def new_tk_root():
         return tk.Tk()
     except tk.TclError as exc:
         raise unittest.SkipTest(f"Tk is not usable here: {exc}") from None
+
+
+class QuickDisk:
+    """For tests of what is in the data: nothing waits until the disk has really written (seconds per test on GitHub's
+    Windows machines; only a power cut could show the difference, and no test makes one). Put it first."""
+
+    def setUp(self):
+        super().setUp()
+        real = sqlite3.connect
+
+        def connect(*args, **kwargs):
+            conn = real(*args, **kwargs)
+            try:
+                conn.execute("PRAGMA synchronous = OFF")
+            except sqlite3.Error:
+                pass
+            return conn
+        calls = [(sqlite3, "connect", connect), (os, "fsync", lambda fd: None)]
+        if sys.platform == "darwin":
+            import fcntl
+            calls.append((fcntl, "fcntl", lambda *args: 0))     # (compat.save_to_disk)
+        for target, name, instead in calls:
+            patch = mock.patch.object(target, name, instead)
+            patch.start()
+            self.addCleanup(patch.stop)
 
 
 class TempFolderCase(unittest.TestCase):

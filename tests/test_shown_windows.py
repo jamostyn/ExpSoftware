@@ -197,8 +197,8 @@ class ShownWindows(AppCase):
     def import_window(self):
         rec = merge_data.Rec("students", "x", row={"name": LONG_NAME})
         report = merge.Report(added=[rec] * 150, deleted=[(rec, [rec] * 150)] * 40)
-        prepared = importing.Prepared(self.tmp, self.tmp, exchange.Exported("x", LONG_NAME, "2026-12-13T10:00:00Z", None, {}),
-                                      report, {}, {})
+        prepared = importing.Prepared(self.tmp, None, exchange.Exported("x", LONG_NAME, "2026-12-13T10:00:00Z", None, {}),
+                                      report, importing.Places(self.tmp, {}))
         return self.open_windows(lambda: exchange_window.ImportWindow(self.app, prepared, importing.preview(prepared)),
                                  exchange_window.ImportWindow)
 

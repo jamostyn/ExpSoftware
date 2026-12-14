@@ -76,8 +76,7 @@ def export_data(app) -> None:
     path = Path(path)
     try:
         with app.busy():
-            exchange.export(app.db, path)
-            missing = exchange.missing_files(app.db)
+            missing = exchange.export(app.db, path)
     except (exchange.BadExport, OSError, sqlite3.Error) as exc:
         messagebox.showwarning("Export data", f"The data was not exported.\n\n{_why(exc)}", parent=app)
         return
@@ -86,7 +85,7 @@ def export_data(app) -> None:
             "gets it can read it. Delete it after you have imported it on the other computer.\n\nOn the other "
             "computer: File > Import data.")
     if missing:
-        text += (f"\n\nNot in it, because they are not on this computer ({len(missing)}):\n" + "\n".join(missing[:5])
+        text += (f"\n\nFiles that are NOT in it ({len(missing)}):\n" + "\n".join(missing[:5])
                  + (f"\nand {len(missing) - 5} more" if len(missing) > 5 else ""))
     if Ask(app, "Export data", text, [show, "OK"], cancel="OK").answer == show:
         open_path(path.parent)
@@ -170,7 +169,7 @@ def import_data(app) -> None:
         messagebox.showwarning("Import data", f"Nothing was imported.\n\n{_why(exc)}", parent=app)
         return
     try:
-        if prepared.report.known:
+        if prepared.nothing_new:
             messagebox.showinfo("Import data", "There is nothing new in this file: everything in it is already here.",
                                 parent=app)
             return
@@ -203,9 +202,10 @@ def undo_import(app) -> None:
         messagebox.showinfo("Undo last import", "There is no import to undo, or its copy is no longer in the backups "
                             "folder.", parent=app)
         return
-    since = (f"Everything you have changed or added since then is undone too ({last.since} "
-             f"{'change' if last.since == 1 else 'changes'})." if last.since else "Nothing was changed here since then.")
-    yes = "Undo import and everything since" if last.since else "Undo import"
+    count = "" if last.since is None else f" ({last.since} {'change' if last.since == 1 else 'changes'})"
+    since = ("Nothing was changed here since then." if last.since == 0 else "Everything you have changed, added or decided "
+             f"since then is undone too, email templates included{count}.")
+    yes = "Undo import" if last.since == 0 else "Undo import and everything since"
     text = (f"Undo the import of {local_time(last.at)} from {there(last.computer)}?\n\n{since}\n\nA copy of your data as it is "
             "now is saved in the backups folder. Files that the import added stay in the data folder.")
     if Ask(app, "Undo last import", text, [yes, "Cancel"], cancel="Cancel").answer != yes:
