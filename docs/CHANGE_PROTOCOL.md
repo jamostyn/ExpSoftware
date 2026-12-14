@@ -11,24 +11,40 @@ line if users will notice the change.
 
 1. `SCHEMA` in `db.py` (for new data folders).
 2. `Database._migrate()` in `db.py` (for existing data folders). Never drop
-   or rewrite user data here.
+   or rewrite user data here. It runs on a copy only, through `convert.safely`
+   (an added column included). A step that changes a value already there
+   needs a line in `db._intended_changes`, as narrow as possible, and the same
+   rule in `meant()` in `tests/test_convert.py`; otherwise the app refuses
+   to convert.
 3. Bump `SCHEMA_VERSION` in `db.py`.
+   Changes of the column (or table) are recorded by themselves (`recording.py`). Only if it makes sense solely together with
+   another column: add it to `recording.PARTS`. Never to `recording.PRINTED`, which is frozen. A table needs an `id` or a
+   primary key, and goes in `SCHEMA` (not only in `_migrate`). A table that names rows by id in a way SQLite can't see
+   (like `updates.meeting_ids`) also goes in `db._gone_ids` and `merge_data.NAMED_IDS`. What an import does with a new column needs no work;
+   if it changes all the time without meaning much, add it to `QUIET` in both `merge.py` and `merge_check.py`; if it holds a file's path, to
+   `merge.PATHS` and `merge_check.FILES`; if it is a detail in which two copies of one entry may differ, to `merge.DETAILS` and
+   `merge_check.NEARLY`. A new table needs a line in `importing.KINDS` and `describe`, a column whose name isn't plain
+   words one in `importing.PARTS`.
 4. If a window should save it: the matching `*_FIELDS` tuple in `db.py`.
 5. `docs/DATA_FORMATS.md`.
-6. Tests: **do not edit** `V5_TABLES` to `V13_TABLES` in
+6. Tests: **do not edit** `V5_TABLES` to `V14_TABLES` in
    `tests/test_upgrades.py`; they stand for data folders that already exist.
-   Add a frozen copy of the new version, and point
-   `test_schema_version_is_bumped_when_the_tables_change` at it.
+   Add a frozen copy of the new version, point
+   `test_schema_version_is_bumped_when_the_tables_change` at it, and add the
+   version it replaces to `VERSIONS` in `tests/old_folders.py`.
 
-Guard: `tests/test_upgrades.py` fails if steps 2 or 3 are skipped.
+Guard: `tests/test_upgrades.py` fails if steps 2 or 3 are skipped, `tests/test_convert.py` if a value is lost,
+`tests/test_recording.py` if a table's or column's changes are not recorded.
+
+A stored value in an older format (a phone, a name) is read, never rewritten, unless the person edits that field.
 
 ## Add a box to a form
 
 | Form | Form list | Database list |
 |---|---|---|
-| Student | `app.STUDENT_FIELDS` (`email` is the exception: it goes to the contacts; `name` is built from `first_name` and `last_name`) | `Database.STUDENT_FIELDS` |
-| Contact | `contacts.CONTACT_FIELDS` | `Database.CONTACT_FIELDS` |
-| Session (a meeting) | `app.MEETING_FIELDS` | `Database.MEETING_FIELDS` |
+| Student | `student_form.STUDENT_FIELDS` (`email` is the exception: it goes to the contacts; `name` is built from `first_name` and `last_name`; `no_counselor` and `no_parent` are the tick boxes inside the Counselor and Primary parent sections; a new "No ..." mark goes in `contact_roles.ABSENT_MARKS` and `Database.STUDENT_FIELDS` and the version's `SCHEMA` / `_migrate` entries) | `Database.STUDENT_FIELDS` |
+| Contact | `contact_form.CONTACT_FIELDS` (`role` is not on it: it is set by which student-form box the contact is typed in) | `Database.CONTACT_FIELDS` (and `CONTACT_COLUMNS`, which adds `role`) |
+| Session (a meeting) | `session_form.MEETING_FIELDS` (a session's texts are also shown in the Sessions tab, the Notes tab and the Write update panel: wording in `sessions.py`) | `Database.MEETING_FIELDS` |
 | Parent message | `app._message_fields()` | `Database.MESSAGE_FIELDS` |
 | Problem | `practice.PROBLEM_FIELDS` | `Database.PROBLEM_FIELDS` (and `importers.FIELDS`) |
 | Problem set | `practice.set_fields()` | `allowed` in `Database.update_problem_set` and the arguments of `add_problem_set` |
@@ -92,21 +108,26 @@ Put it in `compat.py` and import it. Guarded by
 
 ## Reorder or add a tab
 
-`app.py` switches tabs by position: `tabs.select(1)` Sessions,
-`tabs.select(2)` Parent Messages, `tabs.select(3)` Practice (two places).
-Guard: `test_tab_order`.
+Two rows of tabs: `main_tabs` (Students, All to-dos: views across all students) and, inside the Students
+page, `tabs` (Overview, Sessions, Parent messages, Practice, To-do: views of the selected student; the To-do
+tab is the same `TodoTab` as All to-dos with a student filter, and `App._reload_todos` redoes both after a change). A tab
+that covers all students goes in `main_tabs`; one about the selected student goes in `tabs`
+(`code-standards`: menus and tabs group like with like). Tabs are switched by widget
+(`App._show_tab(self.sessions_tab)`), never by position. Menus follow the same split (File | All students |
+Selected student | Help). Guards: `test_tabs_group_like_with_like`, `test_menus_group_like_with_like`.
 
 ## Rename the app, an icon, or a build output
 
 | Name | Places |
 |---|---|
-| `StudentOrganizer` (Windows exe) | `build_exe.ps1`, `install_shortcuts.ps1` |
-| `Student Organizer` (Mac app) | `build_mac.sh`, `README.md` |
-| `StudentOrganizer` (settings folder) | `config.APP_NAME`, `README.md`, `docs/DATA_FORMATS.md`. Renaming it makes the app forget the data folder. |
+| What people see: `config.DISPLAY_NAME` ("ExpSoftware") | `app.APP_TITLE`, `release_install` messages; the build scripts, `install_shortcuts.ps1`, the launchers and `README.md` spell it out |
+| `ExpSoftware` (Windows exe, Mac app) | `build_exe.ps1`, `build_mac.sh`, `install_shortcuts.ps1`, `release.yml` |
+| `StudentOrganizer` (settings folder) | `config.APP_NAME`, `README.md`, `docs/DATA_FORMATS.md`. **Internal id, never rename**: it makes the app forget the data folder. Same for the log folder `~/Library/Logs/StudentOrganizer`, the Windows app id `StudentOrganizer.App` (`compat`) and the Mac bundle id `local.studentorganizer.app` (`build_mac.sh`): see KNOWLEDGE. Guard: `test_internal_ids_keep_their_old_text` |
+| The old launcher names `Student Organizer.command` / `.pyw` | Forwarders to the `ExpSoftware.*` launchers; never delete while checkouts with old shortcuts exist. Guard: `test_old_launcher_names_still_start_the_app` |
 | `assets/` and icon file names | `compat.set_window_icon`, `compat.resource_path("assets")`, both build scripts, `tools/make_icon.py` |
-| Start file `run.py` | `updates.start_again`, both build scripts, `Student Organizer.command` |
+| Start file `run.py` | `updates.start_again`, both build scripts, `ExpSoftware.command` |
 
-| Release file names (`StudentOrganizer-mac-arm64.zip`, `...-windows-x64.exe`, `.sha256`) | `release_update.py`, `build_mac.sh`, `build_exe.ps1`, `.github/workflows/release.yml`, `README.md` |
+| Release file names (`ExpSoftware-mac-arm64.zip`, `...-windows-x64.exe`, `.sha256`) and their copies under the old names (`StudentOrganizer-...`, which 0.2.2 and 0.3.0 look for and can't be changed) | `release_update.py`, `build_mac.sh`, `build_exe.ps1`, `.github/workflows/release.yml`, `README.md` |
 
 Guard: `tests/test_agreements.py::LaunchersAndBuilds`, `tests/test_release_update.py::NamesAgree`.
 
@@ -121,6 +142,11 @@ keep the old address until `git remote set-url` is run in them.
 
 ## Open a new window
 
-Place it with `widgets.center_on(win, parent)`. Give any widget with an
+Build all of it, then place it with `widgets.center_on(win, parent)`: that also sets its smallest
+size from its content (`window_fit.fit`); never type a `minsize`. Pack the button bar first (`side="bottom"`)
+or grid it outside the scrolling part. Tables and text boxes ask for few rows (`Table`, `ScrolledText`
+do), long labels use `window_fit.wrap_label`, every `ttk.PanedWindow` gets `limit_panes` (after its panes are added), and a change to
+the content after the window is built calls `window_fit.refit(win)`. Add the window to
+`test_every_dialog_hides_and_overlaps_nothing_at_its_smallest_size` in `tests/test_shown_windows.py` (it runs on GitHub only). Give any widget with an
 explicit light background `TEXT_FG` as well. Never call `lift()`,
 `-topmost` or a focus grab that would pull a hidden test window on screen.

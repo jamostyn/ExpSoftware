@@ -12,6 +12,7 @@ from .datepicker import DateTimeField
 from .db import Database
 from .times import normalize_datetime
 from .widgets import FormDialog, ScrolledText, Table, center_on, confirm, first_line
+from .window_fit import limit_panes, refit, wrap_label
 
 PROBLEM_FIELDS = [
     {"key": "section", "label": "Section", "kind": "combo", "options": ["Math", "Reading"]},
@@ -93,6 +94,7 @@ class ProblemLibrary(tk.Toplevel):
         paned.add(right, weight=2)
 
         self._load_sets()
+        limit_panes(paned)
         center_on(self, parent, size=(1100, 620))
 
     # -- sets ---------------------------------------------------------------
@@ -280,8 +282,9 @@ class CompletionDialog(tk.Toplevel):
         self.rowconfigure(0, weight=1)
         f.columnconfigure(1, weight=1)
 
-        ttk.Label(f, text=assignment_label(problem), font=ui_font(11, "bold"),
-                  wraplength=460).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
+        title = ttk.Label(f, text=assignment_label(problem), font=ui_font(11, "bold"))
+        title.grid(row=0, column=0, columnspan=2, sticky="we", pady=(0, 10))
+        wrap_label(title)
 
         default_q = initial.get("num_questions") or db.usual_question_count(problem["id"])
         self.when = DateTimeField(f)
@@ -344,6 +347,7 @@ class CompletionDialog(tk.Toplevel):
             self.hint.configure(text=f"Score: {q - m}/{q} = {(q - m) / q:.0%}")
         else:
             self.hint.configure(text="")
+        refit(self)
 
     def _ok(self):
         try:

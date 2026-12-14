@@ -8,6 +8,7 @@ from tkinter import messagebox, simpledialog, ttk
 from .compat import ui_font
 from .db import Database
 from .widgets import center_on, confirm
+from .window_fit import wrap_label
 
 
 # What each list is called, and the line at the top of its window.
@@ -38,10 +39,10 @@ class NameListDialog(tk.Toplevel):
         self.rowconfigure(0, weight=1)
         f.columnconfigure(0, weight=1)
         f.rowconfigure(1, weight=1)
-        ttk.Label(f, text=WORDING[kind],
-                  style="Sub.TLabel").grid(row=0, column=0, columnspan=2, sticky="w",
-                                           pady=(0, 6))
-        self.listbox = tk.Listbox(f, height=16, width=34, activestyle="none",
+        note = ttk.Label(f, text=WORDING[kind], style="Sub.TLabel")
+        note.grid(row=0, column=0, columnspan=3, sticky="we", pady=(0, 6))
+        wrap_label(note)
+        self.listbox = tk.Listbox(f, height=5, width=34, activestyle="none",
                                   font=ui_font(10), exportselection=False)
         sb = ttk.Scrollbar(f, orient="vertical", command=self.listbox.yview)
         self.listbox.configure(yscrollcommand=sb.set)

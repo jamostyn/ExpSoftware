@@ -9,6 +9,7 @@ from tkinter import messagebox, ttk
 from .compat import FILE_MANAGER
 from .times import format_time, normalize_time
 from .widgets import center_on
+from .window_fit import refit
 
 WRAP = 440  # pixels: long folder paths wrap instead of widening the window
 
@@ -27,9 +28,9 @@ class SettingsDialog(tk.Toplevel):
 
         box = ttk.LabelFrame(self, text="Student data folder", padding=12)
         box.pack(fill="x", padx=12, pady=12)
-        ttk.Label(box, text="Everything about your students is kept in this folder. To use the "
-                  "same data on two computers, put it in a synced folder such as Google Drive "
-                  "and choose it on both. Only have the app open on one computer at a time.",
+        ttk.Label(box, text="Everything about your students is kept in this folder, on this "
+                  "computer. To carry on on another computer, use File > Export data here and "
+                  "File > Import data there.",
                   wraplength=WRAP, style="Sub.TLabel").pack(anchor="w")
         self.path = ttk.Label(box, wraplength=WRAP)
         self.path.pack(anchor="w", pady=(10, 8))
@@ -77,3 +78,4 @@ class SettingsDialog(tk.Toplevel):
         folder = self._folder()
         self.path.configure(text=str(folder) if folder else "None chosen")
         self.show_button.state(["!disabled"] if folder else ["disabled"])
+        refit(self)             # a longer path wraps onto more lines

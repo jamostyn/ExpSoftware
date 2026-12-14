@@ -1,8 +1,11 @@
 """Write update: an email to a student's contacts, in one of the tutor's templates
 (email_templates.py), with the chosen sessions' AI summaries in one PDF. The window collects the tutor's own words,
-the sessions and the contacts; the email text and addresses are shown ready to copy
-into Outlook (or any mail program), and the PDF is saved in the student's updates
-folder inside the data folder.
+the sessions, and for each contact whether they are in To, in CC or left out (update_recipients.py);
+the email text and the To and CC addresses (each its own box with its own Copy button) are shown
+ready to copy into Outlook (or any mail program), and the PDF is saved in the student's updates
+folder inside the data folder. At the right, in both steps, a panel (session_panel.py) shows any one
+of the student's sessions, AI summary and own notes, to read while writing; looking at a session there
+never changes what was typed or which sessions are ticked.
 """
 
 from __future__ import annotations
@@ -12,9 +15,25 @@ from datetime import datetime
 from tkinter import messagebox, ttk
 
 from . import email_templates, notes_pdf, sessions
-from .compat import FILE_MANAGER, open_path, ui_font
-from .contacts import SELF, contact_name, describe_contact, email_line
-from .widgets import ScrolledText, center_on
+from .compat import FILE_MANAGER, MUTED, open_path, ui_font
+from .contact_roles import absent_roles
+from .contacts import contact_name, describe_contact, greeting_name
+from .scroll_body import ScrollBody
+from .session_panel import SessionPanel
+from .update_recipients import CHOICES, default_choices, greeting, resolve
+from .widgets import ScrolledText, center_with_side
+from .window_fit import limit_panes, refit, wrap_label
+
+WARNING = "#9a6700"       # a notice that does not stop anything (dark amber, readable on light and dark)
+PROBLEM = "#b00020"
+NOTHING_TO_INCLUDE = "There are no sessions to include yet."     # none logged, or only upcoming ones
+
+
+SESSIONS_HEIGHT = 110     # what the list of sessions asks for (it scrolls; the window opens bigger)
+LIST_WIDTH = 400          # the most the two lists ask for sideways; a long session title scrolls
+CONTACTS_HEIGHT = 80      # what the list of contacts asks for (three rows)
+ADDRESS_WIDTH = 30        # characters the To and CC boxes ask for; they stretch with the window, and the
+                          # session panel needs room beside them on a small screen
 
 
 def pdf_name(folder, when: datetime) -> str:
@@ -36,52 +55,95 @@ class UpdateWindow(tk.Toplevel):
         self.student = db.get_student(student_id)
         self.title(f"Write update — {self.student['name']}")
         self.transient(parent)
-        self.body = ttk.Frame(self, padding=12)
-        self.body.pack(fill="both", expand=True)
+        # Writing on the left (``body``: step 1, then step 2 in its place), the session panel on the
+        # right in both steps. The divider moves; neither side can be made smaller than it needs.
+        self.paned = ttk.PanedWindow(self, orient="horizontal")
+        self.paned.pack(fill="both", expand=True)
+        self.body = ttk.Frame(self.paned, padding=(12, 12, 4, 12))
+        self.paned.add(self.body, weight=3)
+        side = ttk.Frame(self.paned, padding=(4, 12, 12, 12))
+        self.paned.add(side, weight=1)
+        self.session_marks: dict[int, tuple] = {}      # session id -> (marker, name label)
+        self.panel = SessionPanel(side, self.offered_sessions(), on_show=self._mark_shown)
+        self.panel.pack(fill="both", expand=True)
         self._choose()
+        self._mark_shown(self.panel.shown)
+        limit_panes(self.paned)
         self.bind("<Escape>", lambda e: self.destroy())
-        center_on(self, parent)
+        center_with_side(self, parent, self.paned)
 
     # -- step 1: choose --------------------------------------------------------
     def _choose(self):
         b = self.body
-        all_sessions = self.db.list_meetings(self.sid)
+        # The buttons are packed first, so a short window squeezes the lists, never the buttons.
+        bar = ttk.Frame(b)
+        bar.pack(side="bottom", fill="x", pady=(10, 0))
+        ttk.Button(bar, text="Cancel", command=self.destroy).pack(side="right")
+        ttk.Button(bar, text="Write update", command=self.write).pack(side="right", padx=4)
+        offered = self.offered_sessions()
         last = self.db.last_update_at(self.sid)
-        new = sessions.since(all_sessions, last)
+        new = sessions.since(offered, last)
         ttk.Label(b, text="Sessions to include", font=ui_font(10, "bold")).pack(anchor="w")
-        ttk.Label(b, text=(f"Ticked: sessions since the last update ({last})." if last else
+        ttk.Label(b, text=("A session shows up here once it has started." if not offered else
+                           f"Ticked: sessions since the last update ({last})." if last else
                            "No update written yet: every past session is ticked."),
                   foreground="#555555").pack(anchor="w")
+        hint = ttk.Label(b, text="Click a session's name to read it at the right. Tick it to "
+                                 "include it.", style="Sub.TLabel")
+        hint.pack(fill="x")
+        wrap_label(hint)
         self.session_vars = {}
-        listing = self._scroll_list(b, height=170)
-        for s in sorted(all_sessions, key=lambda s: s["meeting_at"] or "", reverse=True):
+        listing = ScrollBody(b, ask_height=SESSIONS_HEIGHT, ask_width=LIST_WIDTH)
+        listing.pack(fill="x", pady=(4, 0))
+        listing = listing.inner
+        for s in sorted(offered, key=lambda s: s["meeting_at"] or "", reverse=True):
             flags = [w for w in ("new since last update" if s["id"] in new else "",
                                  sessions.status(s).lower()) if w]
-            label = notes_pdf.session_label(s) + "".join(
-                f" — {x}" for x in (s["subject"], s["title"]) if x)
+            label = sessions.title_line(s)
             var = tk.BooleanVar(value=s["id"] in new)
-            ttk.Checkbutton(listing, variable=var, text=label + (
-                f"   [{', '.join(flags)}]" if flags else "")).pack(anchor="w")
+            row = ttk.Frame(listing)
+            row.pack(anchor="w")
+            marker = ttk.Label(row, width=2)        # "▶" on the session shown at the right
+            marker.pack(side="left")
+            ttk.Checkbutton(row, variable=var).pack(side="left")
+            name = ttk.Label(row, text=label + (f"   [{', '.join(flags)}]" if flags else ""),
+                             cursor="hand2")
+            name.pack(side="left")
+            name.bind("<Button-1>", lambda e, sid=s["id"]: self.panel.show(sid))
+            self.session_marks[s["id"]] = (marker, name)
             self.session_vars[s["id"]] = var
-        if not all_sessions:
-            ttk.Label(listing, text="No sessions logged yet.").pack(anchor="w")
+        if not offered:
+            ttk.Label(listing, text=NOTHING_TO_INCLUDE).pack(anchor="w")
 
         ttk.Label(b, text="Send to", font=ui_font(10, "bold")).pack(anchor="w", pady=(10, 0))
-        self.contact_vars = []
-        for c in self.db.list_contacts(self.sid):
-            var = tk.BooleanVar(value=bool(c["email"]) and c["relationship"] != SELF)
-            box = ttk.Checkbutton(b, variable=var, text=describe_contact(c, self.student["name"])
-                                  + ("" if c["email"] else "  (no email)"))
-            if not c["email"]:
-                box.state(["disabled"])
-            box.pack(anchor="w")
-            self.contact_vars.append((c, var))
-        if not self.contact_vars:
-            ttk.Label(b, text="No contacts yet: add them with Edit student.").pack(anchor="w")
+        self.contact_choices = []           # (contact, the variable holding To / CC / none)
+        people = ScrollBody(b, ask_height=CONTACTS_HEIGHT, ask_width=LIST_WIDTH)
+        people.pack(fill="x")
+        contacts = self.db.list_contacts(self.sid)
+        defaults = default_choices(contacts, absent_roles(self.student))
+        for row, (c, default) in enumerate(zip(contacts, defaults)):
+            var = tk.StringVar(value=default)
+            ttk.Label(people.inner, text=describe_contact(c, self.student["name"])
+                      + ("" if c["email"] else "  (no email)")).grid(
+                row=row, column=0, sticky="w", padx=(0, 12))
+            for column, (choice, text) in enumerate(CHOICES, start=1):
+                radio = ttk.Radiobutton(people.inner, text=text, value=choice, variable=var,
+                                        command=self._update_note)
+                radio.grid(row=row, column=column, sticky="w", padx=(0, 8))
+                if not c["email"]:
+                    radio.state(["disabled"])
+            self.contact_choices.append((c, var))
+        if not self.contact_choices:
+            ttk.Label(people.inner, text="No contacts yet: add them with Edit student.").grid(
+                row=0, column=0, sticky="w")
+        self.recipient_note = ttk.Label(b, foreground=WARNING)
+        self.recipient_note.pack(fill="x")
+        wrap_label(self.recipient_note)
+        self._update_note()
 
         ttk.Label(b, text="Your update (in your own words)", font=ui_font(10, "bold")).pack(
             anchor="w", pady=(10, 2))
-        self.update_box = ScrolledText(b, height=8, width=70)
+        self.update_box = ScrolledText(b, height=5, width=70)
         self.update_box.pack(fill="both", expand=True)
         row = ttk.Frame(b)
         row.pack(fill="x", pady=(6, 0))
@@ -90,30 +152,20 @@ class UpdateWindow(tk.Toplevel):
         self.template_combo = ttk.Combobox(row, textvariable=self.template_var,
                                            state="readonly", width=30)
         self.template_combo.pack(side="left", padx=6)
-        ttk.Button(row, text="Edit templates…", command=lambda: email_templates.TemplatesDialog(
+        ttk.Button(row, text="Email templates…", command=lambda: email_templates.TemplatesDialog(
             self, self.db, on_save=self._set_templates)).pack(side="left")
         self._set_templates(email_templates.load(self.db, self))
         self.log_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(b, variable=self.log_var,
                         text="Also log it under Parent messages").pack(anchor="w", pady=(6, 0))
-        bar = ttk.Frame(b)
-        bar.pack(fill="x", pady=(10, 0))
-        ttk.Button(bar, text="Cancel", command=self.destroy).pack(side="right")
-        ttk.Button(bar, text="Write update", command=self.write).pack(side="right", padx=4)
 
-    def _scroll_list(self, master, height):
-        """A scrolling area for a long list of tick boxes."""
-        outer = ttk.Frame(master)
-        outer.pack(fill="x", pady=(4, 0))
-        canvas = tk.Canvas(outer, height=height, highlightthickness=0)
-        bar = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
-        inner = ttk.Frame(canvas)
-        inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.create_window((0, 0), window=inner, anchor="nw")
-        canvas.configure(yscrollcommand=bar.set)
-        canvas.pack(side="left", fill="x", expand=True)
-        bar.pack(side="right", fill="y")
-        return inner
+    def _mark_shown(self, session_id) -> None:
+        """Mark the session the panel shows in the list (when the list is still there)."""
+        for sid, (marker, name) in self.session_marks.items():
+            if marker.winfo_exists():
+                shown = sid == session_id
+                marker.configure(text="▶" if shown else "")
+                name.configure(font=ui_font(10, "bold" if shown else "normal"))
 
     def _set_templates(self, templates) -> None:
         """Offer these templates, keeping the chosen one if it still exists."""
@@ -126,12 +178,30 @@ class UpdateWindow(tk.Toplevel):
     def chosen_template(self) -> str:
         return next(t["text"] for t in self.templates if t["name"] == self.template_var.get())
 
-    def chosen_sessions(self):
-        ids = {i for i, v in self.session_vars.items() if v.get()}
-        return [s for s in self.db.list_meetings(self.sid) if s["id"] in ids]
+    def offered_sessions(self) -> list:
+        """The student's sessions an update can include: never an upcoming one."""
+        return sessions.started(self.db.list_meetings(self.sid))
 
-    def chosen_contacts(self):
-        return [c for c, v in self.contact_vars if v.get() and c["email"]]
+    def chosen_sessions(self):
+        """The ticked ones, as they are now (one moved to a later date meanwhile drops out)."""
+        ids = {i for i, v in self.session_vars.items() if v.get()}
+        return [s for s in self.offered_sessions() if s["id"] in ids]
+
+    def recipients(self):
+        """Who is in To and CC as things stand (update_recipients.Recipients)."""
+        return resolve([c for c, _ in self.contact_choices],
+                       [v.get() for _, v in self.contact_choices],
+                       lambda c: contact_name(c, self.student["name"]))
+
+    def _update_note(self) -> None:
+        """Say, without stopping anything, when CC has people but To has nobody, or an address
+        was left out of CC because it is already in To."""
+        rec = self.recipients()
+        notes = list(rec.notes)
+        if rec.cc and not rec.to:
+            notes.insert(0, "Nobody is in To: the email would only have CC addresses.")
+        self.recipient_note.configure(text="\n".join(notes))
+        refit(self)
 
     # -- step 2: write ---------------------------------------------------------
     def write(self):
@@ -141,12 +211,16 @@ class UpdateWindow(tk.Toplevel):
             messagebox.showwarning("Write update", "Write your update first.", parent=self)
             return
         if not chosen:
-            messagebox.showwarning("Write update", "Tick at least one session.", parent=self)
+            messagebox.showwarning("Write update", "Tick at least one session." if self.session_vars
+                                   else NOTHING_TO_INCLUDE, parent=self)
             return
         now = datetime.now()
-        body = email_templates.fill(self.chosen_template(),
-                                    email_templates.slot_values(self.student, chosen, update))
-        to = email_line(self.chosen_contacts())
+        rec = self.recipients()
+        hello = greeting(rec.to, lambda c: greeting_name(contact_name(c, self.student["name"])),
+                         email_templates.load_several_word(self.db, self))
+        body = email_templates.fill(self.chosen_template(), email_templates.slot_values(
+            self.student, chosen, update, hello))
+        to, cc = rec.to_line, rec.cc_line
         try:
             folder = self.db.updates_folder(self.student["name"])
             path = folder / pdf_name(folder, now)
@@ -155,36 +229,40 @@ class UpdateWindow(tk.Toplevel):
             messagebox.showerror("Write update", f"Couldn't save the notes PDF:\n\n{exc}",
                                  parent=self)
             return
-        self.db.add_update(self.sid, body, to, [s["id"] for s in chosen], self.db.relative(path))
+        self.db.add_update(self.sid, body, to, [s["id"] for s in chosen], self.db.relative(path),
+                           cc=cc)
         if self.log_var.get():
-            names = ", ".join(contact_name(c, self.student["name"]) or c["email"]
-                              for c in self.chosen_contacts())
             self.db.add_message(self.sid, sent_at=now.strftime("%Y-%m-%d %H:%M"),
-                                recipient=names, channel="Email", subject="Update",
-                                body=body)
+                                recipient=self._names(rec.to), cc=self._names(rec.cc),
+                                channel="Email", subject="Update", body=body)
         self.pdf_path = path
         self.on_done()
         for w in self.body.winfo_children():
             w.destroy()
-        self._result(to, body, path)
+        self._result(to, cc, body, path)
+
+    def _names(self, people) -> str:
+        """The people's names for the parent-message log (their email when they have no name)."""
+        return ", ".join(contact_name(c, self.student["name"]) or c["email"] for c in people)
 
     # -- step 3: copy ----------------------------------------------------------
-    def _result(self, to: str, body: str, path):
+    def _result(self, to: str, cc: str, body: str, path):
         b = self.body
-        ttk.Label(b, text="To", font=ui_font(10, "bold")).pack(anchor="w")
-        row = ttk.Frame(b)
-        row.pack(fill="x")
-        self.to_var = tk.StringVar(value=to)
-        entry = ttk.Entry(row, textvariable=self.to_var, width=70)
-        entry.pack(side="left", fill="x", expand=True)
-        ttk.Button(row, text="Copy", command=lambda: self.copy(self.to_var.get())).pack(
-            side="left", padx=(4, 0))
+        bar = ttk.Frame(b)
+        bar.pack(side="bottom", fill="x", pady=(6, 0))
+        ttk.Button(bar, text="Open PDF", command=lambda: open_path(path)).pack(side="left")
+        ttk.Button(bar, text=f"Show in {FILE_MANAGER}",
+                   command=lambda: open_path(path.parent)).pack(side="left", padx=4)
+        ttk.Button(bar, text="Done", command=self.destroy).pack(side="right")
+        self.to_var = self._address_row(b, "To", to, "")
+        self.cc_var = self._address_row(b, "CC", cc, "Nobody is CC'd")
         if not to:
-            ttk.Label(b, text="No addresses: no contact with an email was ticked.",
-                      foreground="#b00020").pack(anchor="w")
+            ttk.Label(b, text=("Nobody is in To: the email would only have CC addresses."
+                               if cc else "No addresses: no contact with an email was put in To."),
+                      foreground=WARNING if cc else PROBLEM).pack(anchor="w")
 
         ttk.Label(b, text="Email", font=ui_font(10, "bold")).pack(anchor="w", pady=(10, 2))
-        self.email_box = ScrolledText(b, height=14, width=70)
+        self.email_box = ScrolledText(b, height=8, width=70)
         self.email_box.pack(fill="both", expand=True)
         self.email_box.set(body)
         ttk.Button(b, text="Copy email", command=lambda: self.copy(self.email_box.get())).pack(
@@ -192,13 +270,27 @@ class UpdateWindow(tk.Toplevel):
 
         ttk.Label(b, text="Notes PDF (attach it)", font=ui_font(10, "bold")).pack(
             anchor="w", pady=(10, 2))
-        ttk.Label(b, text=str(path), wraplength=520).pack(anchor="w")
-        bar = ttk.Frame(b)
-        bar.pack(fill="x", pady=(6, 0))
-        ttk.Button(bar, text="Open PDF", command=lambda: open_path(path)).pack(side="left")
-        ttk.Button(bar, text=f"Show in {FILE_MANAGER}",
-                   command=lambda: open_path(path.parent)).pack(side="left", padx=4)
-        ttk.Button(bar, text="Done", command=self.destroy).pack(side="right")
+        where = ttk.Label(b, text=str(path))
+        where.pack(fill="x")
+        wrap_label(where)
+        refit(self)
+
+    def _address_row(self, master, title: str, addresses: str, when_empty: str) -> tk.StringVar:
+        """A bold title, then a box with the addresses and its own Copy button. Empty, the box
+        is greyed, Copy is off and ``when_empty`` says so in plain grey (not an error)."""
+        ttk.Label(master, text=title, font=ui_font(10, "bold")).pack(anchor="w", pady=(6, 0))
+        row = ttk.Frame(master)
+        row.pack(fill="x")
+        var = tk.StringVar(value=addresses)
+        entry = ttk.Entry(row, textvariable=var, width=ADDRESS_WIDTH)
+        entry.pack(side="left", fill="x", expand=True)
+        copy = ttk.Button(row, text="Copy", command=lambda: self.copy(var.get()))
+        copy.pack(side="left", padx=(4, 0))
+        if not addresses and when_empty:
+            entry.state(["disabled"])
+            copy.state(["disabled"])
+            ttk.Label(master, text=when_empty, foreground=MUTED).pack(anchor="w")
+        return var
 
     def copy(self, text: str):
         self.clipboard_clear()

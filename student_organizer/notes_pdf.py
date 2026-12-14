@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from . import pdf, richtext
-from .times import DATETIME_FMT
+from .sessions import session_label
 
 MARGIN = 54                         # 3/4 inch on every side
 TOP = pdf.PAGE_H - MARGIN
@@ -23,15 +23,6 @@ BAND = "#e8eef7"                    # session heading band
 GREY = "#555555"
 TOC_ROW = 18                        # height of one contents line
 NO_SUMMARY = "(No AI summary saved for this session.)"
-
-
-def session_label(s) -> str:
-    """'Tue 9 Dec 2026, 5:00 PM' for a session's meeting_at."""
-    try:
-        when = datetime.strptime(s["meeting_at"], DATETIME_FMT)
-    except (TypeError, ValueError):
-        return s["meeting_at"] or "(no date)"
-    return f"{when:%a} {when.day} {when:%b %Y}, " + f"{when:%I:%M %p}".lstrip("0")
 
 
 # -- turning formatted text into lines --------------------------------------

@@ -1,6 +1,5 @@
 """Times and time zones (student_organizer/times.py, and how db.py uses it)."""
 
-import os
 import subprocess
 import sys
 import unittest
@@ -9,7 +8,7 @@ from unittest import mock
 
 from student_organizer import times
 from student_organizer.compat import refresh_timezone
-from tests.helpers import INDIA, LOS_ANGELES, NEW_YORK, TempFolderCase, computer_in
+from tests.helpers import INDIA, LOS_ANGELES, NEW_YORK, ON_GITHUB, TempFolderCase, computer_in
 
 
 class Storage(TempFolderCase):
@@ -119,7 +118,7 @@ class StudentZone(unittest.TestCase):
                 self.assertEqual(times.in_zone("2026-07-15 16:30", "Not/AZone"), "")
 
 
-@unittest.skipUnless(sys.platform == "win32" and os.environ.get("GITHUB_ACTIONS"),
+@unittest.skipUnless(sys.platform == "win32" and ON_GITHUB,
                      "changes the computer's real time zone: only on GitHub's Windows machines")
 class RealWindowsZone(unittest.TestCase):
     """The other tests fake the zone. This one changes the Windows setting itself."""

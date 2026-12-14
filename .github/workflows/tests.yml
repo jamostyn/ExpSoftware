@@ -25,8 +25,13 @@ jobs:
         # 3.10 is the oldest Python the README supports; 3.12 is the one the release build uses;
         # 3.x is the newest release.
         python-version: ['3.10', '3.12', '3.x']
+        # Which of the stops of one slow test each Windows job does (tests/test_convert.py, Interrupted).
+        include:
+          - {os: windows-latest, python-version: '3.10', stops: 1/3}
+          - {os: windows-latest, python-version: '3.12', stops: 2/3}
+          - {os: windows-latest, python-version: '3.x', stops: 3/3}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 13   # the tests themselves get 10; the rest is to say which one was running if they are cut off
     steps:
       - name: Get the source
         uses: actions/checkout@v4
@@ -40,10 +45,16 @@ jobs:
         run: python -c "import tkinter; root = tkinter.Tk(); root.withdraw(); print('Tk', tkinter.TkVersion); root.destroy()"
       - name: Tests
         shell: bash
+        timeout-minutes: 10
+        env:
+          STOPS: ${{ matrix.stops || '1/1' }}
+          # Windows: the runner's own temporary folder is on a faster disk than the user's.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: python -X faulthandler -m unittest discover -s tests -t . -v 2>&1 | tee tests.log
-      # Read back later without signing in: what stopped the run, then one annotation per failing test.
-      - name: Name the failing tests
-        if: failure()
+      # Read back later without signing in: what stopped the run, one annotation per failing test, and the slowest tests.
+      - name: Name the failing and the slowest tests
+        if: always()
         run: python tools/failed_tests.py tests.log
       - name: List the tests that only run on a Mac
         if: always()

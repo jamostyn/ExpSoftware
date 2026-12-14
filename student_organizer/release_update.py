@@ -11,17 +11,14 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import ssl
 import time
 import urllib.error
-import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlparse
 
 import shutil
 
-from . import __version__, compat, release_install
+from . import __version__, compat, release_install, web
 from .compat import IS_MAC, IS_WIN
 from .config import state_path
 from .updates import UpdateError
@@ -30,15 +27,17 @@ REPO = "jamostyn/ExpSoftware"
 API_LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
 # The files a release carries, per system. The build scripts and release.yml use the same names
 # (tests/test_release_update.py checks they agree). Each also has "<name>.sha256".
-MAC_ASSET = "StudentOrganizer-mac-arm64.zip"
-WINDOWS_ASSET = "StudentOrganizer-windows-x64.exe"
+MAC_ASSET = "ExpSoftware-mac-arm64.zip"
+WINDOWS_ASSET = "ExpSoftware-windows-x64.exe"
+# The same two files under the app's old name. Copies of 0.2.2 and 0.3.0 are frozen and look for
+# exactly these, so every release keeps publishing them (identical bytes). This app never asks for them.
+LEGACY_MAC_ASSET = "StudentOrganizer-mac-arm64.zip"
+LEGACY_WINDOWS_ASSET = "StudentOrganizer-windows-x64.exe"
 CHECKSUM_SUFFIX = ".sha256"
 CHECK_EVERY_S = 24 * 3600     # the automatic check at start-up runs at most once a day
 TIMEOUT_S = 20                # a slow connection gets this long per request
 MAX_BYTES = 400 * 1024 * 1024  # larger than any real build; refuses a runaway download
 MAX_NEWS_LINES = 30
-TRUSTED_HOSTS = ("github.com", "githubusercontent.com")
-MAC_CA_FILE = "/etc/ssl/cert.pem"  # Python on a Mac has no certificates of its own; the system has
 NO_NETWORK = "Couldn't reach the update server. Check your internet connection and try again."
 
 
@@ -101,18 +100,12 @@ def _news(body: str) -> list[str]:
 
 
 # -- talking to GitHub ----------------------------------------------------------------------------
-def _context() -> ssl.SSLContext:
-    return ssl.create_default_context(cafile=MAC_CA_FILE if IS_MAC and Path(MAC_CA_FILE).is_file()
-                                      else None)
-
-
 def _open(url: str):
-    if urlparse(url).scheme != "https" or not any(
-            (urlparse(url).hostname or "").endswith(host) for host in TRUSTED_HOSTS):
-        raise UpdateError("The update points somewhere that isn't GitHub, so it was refused.")
-    request = urllib.request.Request(url, headers={
-        "User-Agent": f"StudentOrganizer/{__version__}", "Accept": "application/vnd.github+json"})
-    return urllib.request.urlopen(request, timeout=TIMEOUT_S, context=_context())
+    """The open reply of a page or file on GitHub (``web.py`` decides what that is, redirects included)."""
+    try:
+        return web.open_url(url, {"Accept": "application/vnd.github+json"}, TIMEOUT_S)
+    except web.UnsafeAddress:
+        raise UpdateError("The update points somewhere that isn't GitHub, so it was refused.") from None
 
 
 def get_json(url: str) -> dict | None:

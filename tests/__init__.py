@@ -15,6 +15,7 @@ import faulthandler
 import os
 import shutil
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -49,7 +50,13 @@ _run_test = unittest.TestCase.run
 
 def _run_with_fresh_time(test, result=None):
     faulthandler.dump_traceback_later(STUCK_AFTER_S, exit=True)
-    return _run_test(test, result)
+    started = time.monotonic()
+    try:
+        return _run_test(test, result)
+    finally:
+        took = time.monotonic() - started
+        if os.environ.get("GITHUB_ACTIONS") and took >= .5:     # tools/failed_tests.py lists the slowest
+            print(f"\ntook {took:.1f} s: {test.id()}", flush=True)
 
 
 unittest.TestCase.run = _run_with_fresh_time

@@ -10,6 +10,8 @@ from unittest import mock
 from student_organizer import update_button, updates
 from tests.helpers import TempFolderCase, needs_real_machine, new_tk_root
 
+GIT_LIMIT_S = 60       # a git call here takes well under a second
+
 
 @needs_real_machine
 class DevCopy(TempFolderCase):
@@ -30,8 +32,15 @@ class DevCopy(TempFolderCase):
         self.git(self.tmp, "clone", "-q", str(self.github), str(self.copy))
 
     def git(self, folder, *args):
-        return subprocess.run(["git", *args], cwd=folder, check=True, capture_output=True,
-                              text=True).stdout.strip()
+        try:
+            return subprocess.run(["git", *args], cwd=folder, check=True, capture_output=True,
+                                  text=True, timeout=GIT_LIMIT_S).stdout.strip()
+        except subprocess.TimeoutExpired:
+            # Seen once on GitHub's Mac with the newest Python (R70 run): the test stood in
+            # subprocess's start-up step for 2 minutes, the git program never ran. Cause not found;
+            # no retry, so a repeat shows up as this clear failure.
+            self.fail(f"git {args[0]} did not finish in {GIT_LIMIT_S} s (the program may never "
+                      "have started)")
 
     def publish(self, message, app_code):
         package = self.github / "student_organizer"

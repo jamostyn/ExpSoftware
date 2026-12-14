@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -22,6 +23,8 @@ IN_SANDBOX = bool(os.environ.get("SANDBOX_RUNTIME"))
 # GitHub's test machines set CI=true. Tests that drive other Mac apps (osascript, Terminal) skip there
 # too; the run summary lists them as "Mac only" (.github/workflows/tests.yml).
 IN_CI = os.environ.get("CI", "").lower() == "true"
+# Only GitHub's machines set this one. Real windows may be shown there and nowhere else.
+ON_GITHUB = bool(os.environ.get("GITHUB_ACTIONS")) and not IN_SANDBOX
 needs_real_mac_apps = unittest.skipIf(
     IN_SANDBOX or IN_CI, "Mac only: drives other Mac apps (osascript); not in the sandbox or on GitHub")
 # The sandbox also stops git from making a repository (its hooks folder is protected) and stops
@@ -43,6 +46,31 @@ def new_tk_root():
         return tk.Tk()
     except tk.TclError as exc:
         raise unittest.SkipTest(f"Tk is not usable here: {exc}") from None
+
+
+class QuickDisk:
+    """For tests of what is in the data: nothing waits until the disk has really written (seconds per test on GitHub's
+    Windows machines; only a power cut could show the difference, and no test makes one). Put it first."""
+
+    def setUp(self):
+        super().setUp()
+        real = sqlite3.connect
+
+        def connect(*args, **kwargs):
+            conn = real(*args, **kwargs)
+            try:
+                conn.execute("PRAGMA synchronous = OFF")
+            except sqlite3.Error:
+                pass
+            return conn
+        calls = [(sqlite3, "connect", connect), (os, "fsync", lambda fd: None)]
+        if sys.platform == "darwin":
+            import fcntl
+            calls.append((fcntl, "fcntl", lambda *args: 0))     # (compat.save_to_disk)
+        for target, name, instead in calls:
+            patch = mock.patch.object(target, name, instead)
+            patch.start()
+            self.addCleanup(patch.stop)
 
 
 class TempFolderCase(unittest.TestCase):

@@ -15,6 +15,10 @@ from pathlib import Path
 
 from .compat import config_dir
 
+# What people see (window titles, About, messages). Change it here only.
+DISPLAY_NAME = "ExpSoftware"
+# Internal id, NOT shown anywhere: it names the settings folder above, which is how the app finds
+# the data folder. Renaming it would make every installed copy forget its data. Keep it.
 APP_NAME = "StudentOrganizer"
 MEETING_TIME = "17:00"  # a new meeting's starting time until the user picks another
 

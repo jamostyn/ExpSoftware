@@ -167,6 +167,55 @@ class Staging(TempFolderCase):
         self.assertIsNone(ri.self_test(staged))
 
 
+@unittest.skipIf(compat.IS_WIN, "uses shell scripts as the stand-in programs")
+class RenamedApp(TempFolderCase):
+    """Apps from before the ExpSoftware rename are installed as "Student Organizer.app" and an
+    update puts the new ExpSoftware.app's contents at that same path (the swap keeps the old file
+    name). The program inside is then ExpSoftware, so it must be found through Info.plist."""
+
+    def make_app(self, folder_name, program_name, plist_executable=None):
+        import plistlib
+        app = self.tmp / folder_name
+        (app / "Contents" / "MacOS").mkdir(parents=True)
+        program = app / "Contents" / "MacOS" / program_name
+        program.write_text(f"#!/bin/sh\n[ \"$1\" = --self-test ] && exit 0\necho {program_name} >&2\nexit 9\n")
+        program.chmod(0o755)
+        if plist_executable:
+            with open(app / "Contents" / "Info.plist", "wb") as handle:
+                plistlib.dump({"CFBundleExecutable": plist_executable}, handle)
+        return app
+
+    def test_the_program_is_the_one_the_bundle_names_not_the_folder_name(self):
+        """Catches: every Mac that updates from 0.3.0 or older being rolled back, because the swap
+        tests "Student Organizer.app/Contents/MacOS/Student Organizer", which the new app lacks."""
+        with mock.patch.object(compat, "IS_MAC", True):
+            app = self.make_app("Student Organizer.app", "ExpSoftware", "ExpSoftware")
+            self.assertEqual(compat.app_executable(app).name, "ExpSoftware")
+            self.assertIsNone(ri.self_test(app))
+
+    def test_a_bundle_without_a_usable_plist_falls_back_to_its_folder_name(self):
+        """Catches: older apps (program named after the folder) no longer being found."""
+        with mock.patch.object(compat, "IS_MAC", True):
+            plain = self.make_app("Plain.app", "Plain")
+            self.assertEqual(compat.app_executable(plain).name, "Plain")
+            wrong = self.make_app("Wrong.app", "Wrong", "Missing")
+            self.assertEqual(compat.app_executable(wrong).name, "Wrong")
+            sneaky = self.make_app("Sneaky.app", "Sneaky", "../../../etc/passwd")
+            self.assertEqual(compat.app_executable(sneaky).name, "Sneaky")
+
+    def test_a_new_app_swaps_into_the_old_name_and_can_be_updated_again(self):
+        """Catches: the update from an app installed as "Student Organizer.app" failing its check, or
+        the next update after that failing (the app is then called one thing and holds another)."""
+        with mock.patch.object(compat, "IS_MAC", True):
+            old = self.make_app("Student Organizer.app", "Student Organizer")
+            new = self.make_app("ExpSoftware.app", "ExpSoftware", "ExpSoftware")
+            self.assertIsNone(ri.swap(old, new, ri.self_test))
+            self.assertTrue((old / "Contents" / "MacOS" / "ExpSoftware").exists())
+            newer = self.make_app("ExpSoftware2.app", "ExpSoftware", "ExpSoftware")
+            self.assertIsNone(ri.swap(old, newer, ri.self_test))
+            self.assertTrue((self.tmp / "Student Organizer.app.previous").exists())
+
+
 class Guards(TempFolderCase):
     def test_a_download_run_from_its_translocated_copy_is_told_to_move_first(self):
         """Catches: an update that fails in a confusing way because the Mac runs a freshly

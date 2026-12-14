@@ -19,9 +19,24 @@ IS_MAC = sys.platform == "darwin"
 MOD_KEY = "Command" if IS_MAC else "Control"
 MOD_LABEL = "Cmd" if IS_MAC else "Ctrl"
 
+# Back and Forward (navigation.py): Cmd+[ and Cmd+] on a Mac, Alt+Left and Alt+Right elsewhere.
+BACK_FORWARD_KEYS = (("<Command-bracketleft>", "<Command-bracketright>") if IS_MAC
+                     else ("<Alt-Left>", "<Alt-Right>"))
+
 # Right-click: on a Mac the secondary button is Button-2, and Control-click
 # is the one-button equivalent.
 RIGHT_CLICK_EVENTS = ("<Button-2>", "<Control-Button-1>") if IS_MAC else ("<Button-3>",)
+
+# Macs draw tabs and buttons with much wider frames than Windows, and a small Mac screen has no
+# room for both sides of it (window_fit: a window is never wider than the screen).
+# Around a tab's title (sides, top and bottom). 14 at the sides made a student's six titles, with
+# their counts, wider than the room beside the student list on a 1024-pixel Mac screen.
+TAB_TITLE_PADDING = (6, 6) if IS_MAC else (14, 6)
+# Inside a tabbed area (left, top, right, bottom); None: the system's own. A Mac's own is 18 at the sides.
+TABBED_AREA_PADDING = (10, 8, 10, 17) if IS_MAC else None
+# Characters a small button (one letter or a short word) is made wider than its text; a Mac's frame
+# already adds about 40 pixels.
+SMALL_BUTTON_EXTRA = 0 if IS_MAC else 2
 
 # Colours chosen to stay readable on both light and dark (macOS dark mode)
 # window backgrounds.
@@ -32,6 +47,7 @@ ACCENT = "#3b7dc4"
 TEXT_FG = "#111111"
 TEXT_BG = "#ffffff"
 TEXT_BG_READONLY = "#f7f7f7"
+HEADING_BG = "#d5e2f0"      # behind a box's heading line (Notes tab): a light tint of ACCENT
 
 
 # For subprocess: stops Windows flashing a black console window.
@@ -43,6 +59,15 @@ DETACHED = ({"creationflags": 0x00000008 | 0x00000200}  # DETACHED_PROCESS | NEW
             if IS_WIN else {"start_new_session": True})
 
 IS_FROZEN = bool(getattr(sys, "frozen", False))  # running as a PyInstaller-built app
+
+
+def wheel_units(event) -> int:
+    """How many lines a mouse-wheel event scrolls: positive is down, negative up. Windows
+    reports 120 per notch, a Mac reports small whole numbers (one per notch, more when spun)."""
+    if IS_MAC:
+        return -event.delta
+    steps = max(1, abs(event.delta) // 120)
+    return steps if event.delta < 0 else -steps
 
 
 def resource_path(name: str) -> Path:
@@ -61,8 +86,21 @@ def app_location() -> Path | None:
 
 
 def app_executable(app: Path) -> Path:
-    """The program inside an app as ``app_location()`` returns it."""
-    return app / "Contents" / "MacOS" / app.stem if IS_MAC else app
+    """The program inside an app as ``app_location()`` returns it. On a Mac that is the one the
+    bundle's Info.plist names, falling back to the bundle's own name: an app updated from 0.3.0 or
+    older is still called "Student Organizer.app" but holds a program called ExpSoftware."""
+    if not IS_MAC:
+        return app
+    folder = app / "Contents" / "MacOS"
+    try:
+        import plistlib
+        with open(app / "Contents" / "Info.plist", "rb") as handle:
+            name = plistlib.load(handle)["CFBundleExecutable"]
+        if isinstance(name, str) and name and "/" not in name and (folder / name).exists():
+            return folder / name
+    except (OSError, ValueError, KeyError):  # plistlib.InvalidFileException is a ValueError
+        pass
+    return folder / app.stem
 
 
 def launch_app(app: Path) -> None:
@@ -83,6 +121,27 @@ def unzip_app(archive: Path, folder: Path) -> None:
         import zipfile
         with zipfile.ZipFile(archive) as zipped:
             zipped.extractall(folder)
+
+
+def save_to_disk(path: Path) -> None:
+    """Wait until a file (or a folder's list of files) is really on the disk, so a power cut can't
+    take it back. A Mac needs its own call for that; Windows can't do it for a folder."""
+    folder = path.is_dir()
+    if folder and IS_WIN:
+        return
+    # O_BINARY: else Windows takes the file for a text, and cuts off a last byte 1A while opening it.
+    handle = os.open(path, os.O_RDONLY if folder else os.O_RDWR | getattr(os, "O_BINARY", 0))
+    try:
+        if IS_MAC:
+            import fcntl
+            try:
+                fcntl.fcntl(handle, fcntl.F_FULLFSYNC)
+                return
+            except OSError:
+                pass                    # a network or virtual drive without it
+        os.fsync(handle)
+    finally:
+        os.close(handle)
 
 
 def wait_for_exit(pid: int, timeout_s: float = 60) -> bool:
@@ -182,6 +241,8 @@ def enable_dpi_awareness() -> None:
     try:
         import ctypes
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        # An internal id, not shown anywhere. Keep it: changing it would split an existing
+        # taskbar pin from the running app (two icons).
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
             "StudentOrganizer.App")
     except Exception:

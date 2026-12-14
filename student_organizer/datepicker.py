@@ -8,8 +8,10 @@ from datetime import date, datetime, timedelta
 from tkinter import ttk
 
 from .compat import ACCENT, MUTED, TEXT_BG, TEXT_FG, ui_font
-from .times import DATETIME_FMT, format_time, normalize_time, now_str, stated_half
+from .todos import parse_due
+from .times import DATE_FMT, DATETIME_FMT, format_time, normalize_time, now_str, stated_half
 from .widgets import center_on
+from .window_fit import wrap_label
 
 WEEKS = calendar.Calendar(firstweekday=calendar.SUNDAY)
 DAY_NAMES = ("Su", "Mo", "Tu", "We", "Th", "Fr", "Sa")
@@ -155,3 +157,46 @@ class DateTimeField(ttk.Frame):
         except ValueError:
             self.hint.configure(text="doesn't match AM/PM" if stated_half(self.time_var.get())
                                 else "e.g. 4:30")
+
+
+class DueField(ttk.Frame):
+    """An optional date (no time): typed, or picked from the calendar; *Clear* empties it.
+
+    ``set(value)`` takes a stored 'YYYY-MM-DD' (or empty); ``get()`` returns what is typed,
+    untouched. Whoever saves it reads it with ``todos.parse_due``, which says what is wrong."""
+
+    EXAMPLE = "For example 2026-12-31 or 12/31/2026. Empty: no deadline."
+
+    def __init__(self, master):
+        super().__init__(master)
+        self.var = tk.StringVar()
+        self.entry = ttk.Entry(self, textvariable=self.var, width=14)
+        self.entry.grid(row=0, column=0, sticky="w")
+        ttk.Button(self, text="Calendar…", command=self.open_calendar).grid(
+            row=0, column=1, padx=(6, 0))
+        ttk.Button(self, text="Clear", command=lambda: self.var.set("")).grid(
+            row=0, column=2, padx=(4, 0))
+        note = ttk.Label(self, text=self.EXAMPLE, foreground=MUTED)
+        note.grid(row=1, column=0, columnspan=3, sticky="we", pady=(2, 0))
+        wrap_label(note)
+
+    def set(self, value: str | None) -> None:
+        self.var.set(value or "")
+
+    def get(self) -> str:
+        return self.var.get()
+
+    def focus_set(self) -> None:
+        self.entry.focus_set()
+
+    def open_calendar(self) -> None:
+        form = self.winfo_toplevel()
+        start = date.today()
+        try:      # open on the typed date when there is one (either typed form)
+            start = datetime.strptime(parse_due(self.var.get()), DATE_FMT).date()
+        except ValueError:
+            pass
+        chosen = CalendarPopup(form, start).result
+        form.grab_set()  # the calendar took the grab; take it back
+        if chosen:
+            self.var.set(chosen.isoformat())

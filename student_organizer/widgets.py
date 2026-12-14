@@ -3,18 +3,27 @@
 from __future__ import annotations
 
 import tkinter as tk
+from tkinter import font as tkfont
 from tkinter import messagebox, ttk
 
-from .compat import (ACCENT, IS_WIN, MOD_KEY, MUTED, TEXT_BG, TEXT_BG_READONLY, TEXT_FG,
+from .compat import (ACCENT, MOD_KEY, MUTED, TEXT_BG, TEXT_BG_READONLY, TEXT_FG,
                      ui_font)
+from .scroll_body import ScrollBody
+from .window_fit import (MIN_TABLE_WIDTH, MIN_TEXT_COLS, MIN_TEXT_ROWS, SIDE_PANEL_WANTS, ask_small,
+                         comfortable, fit, limit_panes, monitor_work_area, place_divider, refit,
+                         screen_limit)
 
 
 class ScrolledText(ttk.Frame):
-    """A tk.Text with a vertical scrollbar and a get/set API."""
+    """A tk.Text with a vertical scrollbar and a get/set API. ``height`` and ``width`` are the
+    size it is wanted at when there is room; it only asks for a few rows and columns, so the
+    window it sits in can shrink (the text scrolls) and still show every button."""
 
     def __init__(self, master, height=6, width=60, readonly=False, **kw):
         super().__init__(master)
-        self.text = tk.Text(self, height=height, width=width, wrap="word", undo=True,
+        self.wanted = (width, height)
+        self.text = tk.Text(self, height=min(height, MIN_TEXT_ROWS),
+                            width=min(width, MIN_TEXT_COLS), wrap="word", undo=True,
                             relief="solid", borderwidth=1, padx=6, pady=4,
                             font=ui_font(10), background=TEXT_BG, foreground=TEXT_FG,
                             insertbackground=TEXT_FG, **kw)
@@ -27,6 +36,13 @@ class ScrolledText(ttk.Frame):
         self.readonly = readonly
         if readonly:
             self.text.configure(state="disabled", background=TEXT_BG_READONLY)
+
+    def extra_size(self) -> tuple[int, int]:
+        """Pixels (wide, tall) this box is wanted beyond what it asks for; a new window opens
+        that much bigger than its smallest size (``window_fit.comfortable``)."""
+        font = tkfont.Font(root=self, font=self.text.cget("font"))
+        return (max(0, self.wanted[0] - int(self.text.cget("width"))) * font.measure("0"),
+                max(0, self.wanted[1] - int(self.text.cget("height"))) * font.metrics("linespace"))
 
     def get(self) -> str:
         return self.text.get("1.0", "end-1c")
@@ -47,8 +63,17 @@ class ScrolledText(ttk.Frame):
         self.text.insert("insert", clip)
 
 
+def rows_height(widget: tk.Misc, rows: int) -> int:
+    """Pixels a table showing this many rows (plus its heading line) needs."""
+    row = int(ttk.Style(widget).lookup("Treeview", "rowheight") or 20)
+    return (rows + 1) * row + 4
+
+
 class Table(ttk.Frame):
-    """A Treeview with scrollbars, click-to-sort headers, and row ids = database ids."""
+    """A Treeview with scrollbars, click-to-sort headers, and row ids = database ids.
+    ``columns`` widths are what each column is wanted at; the table itself asks for only
+    ``height`` rows and a narrow width, and scrolls sideways when the room is smaller than
+    the columns (so a table never forces its window wide)."""
 
     def __init__(self, master, columns: list[tuple[str, str, int]], height=10, stretch_col=None):
         super().__init__(master)
@@ -59,11 +84,23 @@ class Table(ttk.Frame):
             self.tree.heading(key, text=heading, command=lambda k=key: self._sort(k))
             self.tree.column(key, width=width, stretch=(key == stretch_col), anchor="w")
         vsb = ttk.Scrollbar(self, orient="vertical", command=self.tree.yview)
-        self.tree.configure(yscrollcommand=vsb.set)
+        hsb = ttk.Scrollbar(self, orient="horizontal", command=self.tree.xview)
+
+        def sideways(first, last):      # the sideways bar shows only when columns don't fit
+            hsb.set(first, last)
+            if float(first) <= 0.0 and float(last) >= 1.0:
+                hsb.grid_remove()
+            else:
+                hsb.grid()
+
+        self.tree.configure(yscrollcommand=vsb.set, xscrollcommand=sideways)
         self.tree.grid(row=0, column=0, sticky="nsew")
         vsb.grid(row=0, column=1, sticky="ns")
+        hsb.grid(row=1, column=0, sticky="we")
         self.columnconfigure(0, weight=1)
         self.rowconfigure(0, weight=1)
+        # What the table asks for: its rows and a narrow width, not the sum of its columns.
+        ask_small(self, MIN_TABLE_WIDTH, rows_height(self, height) + hsb.winfo_reqheight())
         self._sort_state: dict[str, bool] = {}
 
     def load(self, rows: list[tuple[int, tuple]]) -> None:
@@ -109,37 +146,9 @@ class Table(ttk.Frame):
             self.tree.move(iid, "", idx)
 
 
-def monitor_work_area(widget: tk.Misc):
-    """(left, top, right, bottom) of the usable area of the monitor the widget's
-    window is on (Windows only; None elsewhere or on failure)."""
-    if not IS_WIN:
-        return None
-    try:
-        import ctypes
-        from ctypes import wintypes
-
-        class MONITORINFO(ctypes.Structure):
-            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
-                        ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
-
-        user32 = ctypes.windll.user32
-        user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
-        user32.MonitorFromWindow.restype = ctypes.c_void_p
-        user32.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.POINTER(MONITORINFO)]
-        hwnd = int(widget.winfo_toplevel().wm_frame(), 16)
-        hmon = user32.MonitorFromWindow(hwnd, 2)  # MONITOR_DEFAULTTONEAREST
-        info = MONITORINFO()
-        info.cbSize = ctypes.sizeof(MONITORINFO)
-        if not user32.GetMonitorInfoW(hmon, ctypes.byref(info)):
-            return None
-        r = info.rcWork
-        return r.left, r.top, r.right, r.bottom
-    except Exception:
-        return None
-
-
 def center_on(win: tk.Toplevel, parent: tk.Misc, size: tuple[int, int] | None = None) -> None:
-    """Place a new window over its parent, on the same monitor as the parent.
+    """Place a new window over its parent, on the same monitor as the parent. Also gives it its
+    smallest size, measured from its content (window_fit.fit): build the window first, then call this.
 
     Coordinates on a monitor left of / above the primary one are negative, so
     they must not be clamped to 0 -- that's what used to push dialogs onto the
@@ -151,7 +160,7 @@ def center_on(win: tk.Toplevel, parent: tk.Misc, size: tuple[int, int] | None = 
     except tk.TclError:
         pass
     win.withdraw()  # position first, then show -- no flash on the wrong screen
-    win.update_idletasks()
+    opening = fit(win, size or comfortable(win))  # smallest size from the content; never opens smaller
     try:
         top = parent.winfo_toplevel()
         px, py = top.winfo_rootx(), top.winfo_rooty()
@@ -160,7 +169,7 @@ def center_on(win: tk.Toplevel, parent: tk.Misc, size: tuple[int, int] | None = 
         if show:
             win.deiconify()
         return
-    w, h = size or (win.winfo_reqwidth(), win.winfo_reqheight())
+    w, h = opening
     x = px + (pw - w) // 2
     y = py + (ph - h) // 3
     area = monitor_work_area(top)
@@ -176,20 +185,48 @@ def center_on(win: tk.Toplevel, parent: tk.Misc, size: tuple[int, int] | None = 
         win.deiconify()
 
 
+def center_with_side(win: tk.Toplevel, parent: tk.Misc, paned: ttk.PanedWindow) -> None:
+    """``center_on`` for a window whose ``paned`` (two panes, side by side) has a read-only side
+    panel at the right: it opens wider by the room the panel is wanted to have (as far as the
+    screen allows), with the divider there. Dividers stay movable, within ``limit_panes``."""
+    win.withdraw()      # measured before it is shown (center_on shows it again)
+    width, height = comfortable(win)
+    width = min(width + SIDE_PANEL_WANTS, screen_limit(win)[0])
+    place_divider(paned, 0, width - SIDE_PANEL_WANTS)
+    center_on(win, parent, (width, height))
+
+
+class FieldError(ValueError):
+    """A validate() refusal about one box: the form says why, then puts the cursor in that box
+    (and scrolls to it when the form scrolls)."""
+
+    def __init__(self, key: str, message: str):
+        super().__init__(message)
+        self.key = key
+
+
 class FormDialog(tk.Toplevel):
     """Modal form built from a field list.
 
     fields: list of dicts with keys
         key, label, kind ('entry' | 'text' | 'combo' | 'check' | 'checklist' | 'records' |
             'custom'),
-        'custom' needs make(master) -> a widget with set(value) and get() -> str
+        'custom' needs make(master) -> a widget with set(value) (value may be None) and
+            get() -> a string, or any other value (a dict) that is handed back as it is;
+            optional focus_set() for where the cursor goes. With ``section`` (a title) the
+            widget fills a titled frame across the whole width, with no label beside it.
         optional: options (combo), height (text), width, readonly_combo, paste (bool)
-    validate(values) -> values  (may raise ValueError with a user-facing message)
+    validate(values) -> values  (may raise ValueError, or FieldError for one box, with a
+        user-facing message)
+    scroll=True: the form scrolls (scroll_body.py) while Save and Cancel stay in view.
+    side(master) -> widget: a read-only panel shown at the right of the form, behind a divider
+        (see ``center_with_side``); it never changes what the form holds.
     After the dialog closes, ``self.result`` is the dict of values or None.
     """
 
     def __init__(self, parent, title: str, fields: list[dict], initial: dict | None = None,
-                 validate=None, save_label="Save", extra_save_label: str | None = None):
+                 validate=None, save_label="Save", extra_save_label: str | None = None,
+                 scroll: bool = False, side=None):
         super().__init__(parent)
         self.title(title)
         self.transient(parent)
@@ -198,10 +235,29 @@ class FormDialog(tk.Toplevel):
         self.save_and_new = False
         self._validate = validate
         self._widgets: dict[str, tuple[str, object]] = {}
+        self._focus: dict[str, tk.Misc] = {}      # where the cursor goes for a box, by key
         initial = initial or {}
 
-        body = ttk.Frame(self, padding=12)
-        body.grid(row=0, column=0, sticky="nsew")
+        holder, paned = self, None
+        if side:
+            paned = ttk.PanedWindow(self, orient="horizontal")
+            paned.grid(row=0, column=0, sticky="nsew")
+            holder = ttk.Frame(paned)
+            holder.columnconfigure(0, weight=1)
+            holder.rowconfigure(0, weight=1)
+            paned.add(holder, weight=3)
+            beside = ttk.Frame(paned, padding=(4, 12, 12, 12))
+            paned.add(beside, weight=1)
+            side(beside).pack(fill="both", expand=True)
+            limit_panes(paned)
+        if scroll:
+            scrolling = ScrollBody(holder)
+            scrolling.grid(row=0, column=0, sticky="nsew")
+            body = ttk.Frame(scrolling.inner, padding=12)
+            body.pack(fill="both", expand=True)
+        else:
+            body = ttk.Frame(holder, padding=12)
+            body.grid(row=0, column=0, sticky="nsew")
         self.columnconfigure(0, weight=1)
         self.rowconfigure(0, weight=1)
         body.columnconfigure(1, weight=1)
@@ -209,11 +265,21 @@ class FormDialog(tk.Toplevel):
         first = None
         for r, f in enumerate(fields):
             kind = f.get("kind", "entry")
-            label = ttk.Label(body, text=f["label"])
-            label.grid(row=r, column=0, sticky="ne" if kind == "text" else "e",
-                       padx=(0, 8), pady=4)
+            if f.get("section"):        # a titled frame across the form, no label beside it
+                label = None
+                frame = ttk.LabelFrame(body, text=f["section"], padding=(8, 2, 8, 6))
+                frame.grid(row=r, column=0, columnspan=2, sticky="we", pady=4)
+            else:
+                label = ttk.Label(body, text=f["label"])
+                label.grid(row=r, column=0, sticky="ne" if kind == "text" else "e",
+                           padx=(0, 8), pady=4)
             value = initial.get(f["key"])
-            if kind == "entry":
+            if f.get("section"):
+                w = f["make"](frame)
+                w.pack(fill="x")
+                w.set(value)
+                self._widgets[f["key"]] = ("custom", w)
+            elif kind == "entry":
                 var = tk.StringVar(value="" if value is None else str(value))
                 if f.get("hint"):
                     # Entry with a live explanation next to it (e.g. grad date -> 'Junior').
@@ -229,6 +295,7 @@ class FormDialog(tk.Toplevel):
                             hint.configure(text=fn(var.get()))
                         except Exception:
                             hint.configure(text="")
+                        refit(self)     # the hint's length changes what the window needs
 
                     var.trace_add("write", update_hint)
                     update_hint()
@@ -291,6 +358,8 @@ class FormDialog(tk.Toplevel):
                 w = self._build_records(body, r, f, value or [])
             else:
                 raise ValueError(kind)
+            if w is not None:
+                self._focus[f["key"]] = w if kind != "text" else w.text
             if first is None and w is not None:
                 first = w if kind != "text" else w.text
 
@@ -305,7 +374,10 @@ class FormDialog(tk.Toplevel):
         self.bind("<Escape>", lambda e: self.destroy())
         self.bind(f"<{MOD_KEY}-Return>", lambda e: self._ok())
         self.bind(f"<{MOD_KEY}-s>", lambda e: self._ok())
-        center_on(self, parent)
+        if paned is not None:
+            center_with_side(self, parent, paned)
+        else:
+            center_on(self, parent)
         self.grab_set()
         if first is not None:
             first.focus_set()
@@ -340,6 +412,7 @@ class FormDialog(tk.Toplevel):
                 state["vars"][name] = var
             if not options:
                 ttk.Label(box, text="(the list is empty)", foreground=MUTED).grid(sticky="w")
+            refit(self)     # the boxes changed, so the smallest size may have
 
         build(f.get("options", []))
         if f.get("manage"):
@@ -419,7 +492,8 @@ class FormDialog(tk.Toplevel):
                 out[key] = w.get().strip()
                 out[key + "_rich"] = w.stored()
             else:
-                out[key] = w.get().strip()
+                got = w.get()
+                out[key] = got.strip() if type(got) is str else got   # a Phone keeps its .error
         return out
 
     def _ok(self, new: bool = False) -> None:
@@ -429,6 +503,9 @@ class FormDialog(tk.Toplevel):
                 vals = self._validate(vals)
             except ValueError as exc:
                 messagebox.showerror("Please check this", str(exc), parent=self)
+                target = self._focus.get(getattr(exc, "key", None))
+                if target is not None:
+                    target.focus_set()      # also scrolls it into view when the form scrolls
                 return
         self.result = vals
         self.save_and_new = new

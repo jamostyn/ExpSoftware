@@ -9,21 +9,30 @@ picks (``<data folder>/organizer.db``). Uploaded problem files are copied into
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import sqlite3
+from contextlib import closing
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 
-from .times import local_offset, now_str, to_local, to_utc
+from . import convert, recording, unfinished
+from .convert import ADDED, Intended, NotConverted
+from .contact_roles import PARENT, ROLE_COUNSELOR, ROLE_PRIMARY, choose_roles
+from .in_use import NOTE, this_computer
+from .times import DATE_FMT, local_offset, now_str, to_local, to_utc
 
 DB_FILENAME = "organizer.db"
 PROBLEM_FILES_DIR = "problem_files"
 BACKUPS_DIR = "backups"
 UPDATES_DIR = "updates"                    # <data folder>/updates/<student>/<date> ... .pdf
 TEMPLATES_FILENAME = "update_templates.json"  # the update emails' wordings, kept with the data
+UPDATE_WORDS_FILENAME = "update_words.json"   # the word used in them for several recipients
+SEVERAL_KEY = "several_recipients"
 MAX_BACKUPS = 15
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS students (
@@ -41,7 +50,9 @@ CREATE TABLE IF NOT EXISTS students (
     parent_phone  TEXT DEFAULT '',          -- legacy; replaced by contacts
     notes         TEXT DEFAULT '',          -- legacy; old notes shown, not editable
     active        INTEGER NOT NULL DEFAULT 1,
-    created_at    TEXT NOT NULL
+    created_at    TEXT NOT NULL,
+    no_counselor  INTEGER NOT NULL DEFAULT 0, -- since version 14; 1: the student has no counselor
+    no_parent     INTEGER NOT NULL DEFAULT 0  -- since version 14; 1: the student has no primary parent
 );
 
 -- People to get in touch with about a student (can be the student themself).
@@ -51,7 +62,8 @@ CREATE TABLE IF NOT EXISTS contacts (
     relationship  TEXT NOT NULL DEFAULT '', -- free text; contacts.py suggests some
     name          TEXT DEFAULT '',          -- may be blank when it is the student
     email         TEXT DEFAULT '',
-    phone         TEXT DEFAULT ''
+    phone         TEXT DEFAULT '',
+    role          TEXT NOT NULL DEFAULT ''  -- since version 14: '' | 'primary_parent' | 'counselor'
 );
 CREATE INDEX IF NOT EXISTS idx_contacts_student ON contacts(student_id);
 
@@ -75,12 +87,13 @@ CREATE TABLE IF NOT EXISTS messages (
     student_id    INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
     sent_at       TEXT NOT NULL,            -- 'YYYY-MM-DD HH:MM' as entered
     utc_offset    INTEGER,                  -- minutes, where it was entered
-    recipient     TEXT DEFAULT '',
+    recipient     TEXT DEFAULT '',          -- who it went to (To)
     channel       TEXT DEFAULT 'Email',
     subject       TEXT DEFAULT '',
     body          TEXT DEFAULT '',
     body_rich     TEXT DEFAULT '',          -- formatting for body (richtext.dump)
-    created_at    TEXT NOT NULL
+    created_at    TEXT NOT NULL,
+    cc            TEXT DEFAULT ''           -- since version 14: who was copied
 );
 
 -- Practice problems scaffold ------------------------------------------------
@@ -169,9 +182,10 @@ CREATE TABLE IF NOT EXISTS updates (
     created_at  TEXT NOT NULL,
     utc_offset  INTEGER,                    -- minutes, where it was written
     body        TEXT DEFAULT '',            -- the finished email text
-    recipients  TEXT DEFAULT '',            -- addresses, as copied into the email
+    recipients  TEXT DEFAULT '',            -- the To addresses, as copied into the email
     meeting_ids TEXT DEFAULT '',            -- sessions in the PDF, e.g. '4,7,9'
-    pdf_file    TEXT DEFAULT ''             -- path relative to the data folder
+    pdf_file    TEXT DEFAULT '',            -- path relative to the data folder
+    cc          TEXT DEFAULT ''             -- since version 14: the CC addresses
 );
 
 -- To-dos the tutor adds by hand (the automatic ones are worked out, not stored).
@@ -180,7 +194,8 @@ CREATE TABLE IF NOT EXISTS todos (
     student_id  INTEGER REFERENCES students(id) ON DELETE CASCADE,  -- empty: not about one student
     text        TEXT NOT NULL DEFAULT '',
     created_at  TEXT NOT NULL,
-    done_at     TEXT DEFAULT ''              -- when it was ticked off; empty = still to do
+    done_at     TEXT DEFAULT '',             -- when it was ticked off; empty = still to do
+    due         TEXT DEFAULT ''              -- since version 14: the deadline, 'YYYY-MM-DD'; empty = none
 );
 
 CREATE INDEX IF NOT EXISTS idx_meetings_student ON meetings(student_id, meeting_at);
@@ -188,6 +203,10 @@ CREATE INDEX IF NOT EXISTS idx_messages_student ON messages(student_id, sent_at)
 CREATE INDEX IF NOT EXISTS idx_problems_set ON problems(set_id);
 CREATE INDEX IF NOT EXISTS idx_attempts_student ON attempts(student_id, attempted_at);
 """
+
+# Every table above is recorded (who is who, what changed): recording.py, whose own tables follow.
+RECORDED = tuple(re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", SCHEMA))
+SCHEMA += recording.TABLES
 
 # The time each table is about. It is stored as entered, next to the UTC offset it was
 # entered in (utc_offset); see times.py.
@@ -202,6 +221,18 @@ def _shown(table: str, alias: str = "") -> str:
     return f"to_local({alias}{col}, {alias}utc_offset) AS {col}"
 
 
+def _stored_date(day: str | None) -> str:
+    """A date as it is saved ('YYYY-MM-DD') or '' for none; anything else is refused, so a
+    to-do can't be saved with a deadline the lists can't read. Typed forms are read by
+    todos.parse_due first."""
+    if not day:
+        return ""
+    try:
+        return datetime.strptime(day, DATE_FMT).strftime(DATE_FMT)
+    except ValueError:
+        raise ValueError(f"Not a date as 'YYYY-MM-DD': {day!r}") from None
+
+
 def _moment(table: str, alias: str = "") -> str:
     """SQL: the table's time as an exact moment, for sorting and comparing."""
     return f"to_utc({alias}{TIMES[table]}, {alias}utc_offset)"
@@ -214,8 +245,10 @@ DEFAULT_TAGS = ["Before Software"]
 LISTS = {"subject": ("subjects", "student_subjects", "subject_id"),
          "tag": ("tags", "student_tags", "tag_id")}
 
-# Relationship given to contacts made from the old parent name/email/phone fields.
-PARENT = "Parent"
+# The order contacts are listed in: the primary parent, the counselor, then everyone else
+# in the order they were added.
+CONTACT_ORDER = (f"CASE role WHEN '{ROLE_PRIMARY}' THEN 0 WHEN '{ROLE_COUNSELOR}' THEN 1 "
+                 "ELSE 2 END, id")
 
 # How many questions an attempt covers, and how many were right. Older rows that
 # only have correct=1/0 count as a single question.
@@ -249,24 +282,232 @@ class NewerData(Exception):
     """The data folder was last used by a newer version of the app."""
 
 
+# -- is a stored database in today's form? ----------------------------------------------------
+def _shape(conn) -> set:
+    """Every (table, column) and (index,)."""
+    out = {(r[0],) for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'index' "
+                                         "AND sql IS NOT NULL")}
+    for (table,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall():
+        out |= {(table, r[1]) for r in conn.execute(f"PRAGMA table_info({table!r})")}
+    return out
+
+
+@lru_cache(maxsize=1)
+def _today() -> tuple[frozenset, list[Intended]]:
+    """What a new data folder gets, from the same code that converts an old one: its shape, and what
+    rows a conversion may add to (or mark in) the records of who is who."""
+    new = Database.__new__(Database)
+    new._connect(":memory:")
+    new._upgrade()
+    rules = [Intended("identity", ADDED, recording.right_when_added(new.conn, RECORDED)),
+             Intended("identity", "deleted_at", recording.right_when_marked_gone(new.conn, RECORDED)),
+             *(Intended(t, ADDED, "0") for t in recording.OURS if t != "identity")]
+    shape = frozenset(_shape(new.conn))
+    new.close()
+    return shape, rules
+
+
+def _todays_shape() -> frozenset:
+    return _today()[0]
+
+
+def _gone_ids(conn) -> list[tuple[str, int]]:
+    """[(table, id)] of deleted rows that other rows still name."""
+    out = set()
+    for table in RECORDED:
+        for key in conn.execute(f"PRAGMA foreign_key_list({table})").fetchall():
+            out |= {(key[2], r[0]) for r in conn.execute(
+                f"SELECT DISTINCT {key[3]} FROM {table} WHERE {key[3]} IS NOT NULL "
+                f"AND {key[3]} NOT IN (SELECT id FROM {key[2]})")}
+    sessions = {r[0] for r in conn.execute("SELECT id FROM meetings")}
+    for (ids,) in conn.execute("SELECT CAST(meeting_ids AS BLOB) FROM updates WHERE meeting_ids <> ''"):
+        named = {int(i) for i in ids.split(b",") if i.strip().isdigit() and len(i) < 19}
+        out |= {("meetings", i) for i in named - sessions}
+    return sorted(out, key=str)
+
+
+def _names_to_fill(conn) -> list[tuple[int, str, str]]:
+    """[(id, first, last)] of the students whose first and last name don't say what `name` says."""
+    out = []
+    for sid, name, first, last in conn.execute("SELECT id, name, first_name, last_name FROM students"):
+        first, last = first or "", last or ""
+        if collapse(f"{first} {last}") != collapse(name) or not (first or last):
+            new = split_name(name)
+            if new != (first, last):
+                out.append((sid, *new))
+    return out
+
+
+def _version(conn) -> int:
+    return conn.execute("PRAGMA user_version").fetchone()[0]
+
+
+def _needs_conversion(conn) -> bool:
+    """True if opening the data would have to change anything in it: an older version, a missing
+    table, column or index, a time or a name saved by an older copy of the app, or a row nobody
+    recorded."""
+    return (_version(conn) < SCHEMA_VERSION or not _todays_shape() <= _shape(conn)
+            or any(conn.execute(f"SELECT 1 FROM {t} WHERE utc_offset IS NULL LIMIT 1").fetchone()
+                   for t in TIMES)
+            or bool(_names_to_fill(conn)) or recording.incomplete(conn, RECORDED))
+
+
+def _intended_changes(conn) -> tuple[list[Intended], dict]:
+    """THE list of changes a conversion makes (``conn``: the data before it): which values already
+    there may change and to what, and what a column the old data doesn't have must hold. Everything
+    else must come out exactly the same; convert.py checks that on the person's own data. A new step
+    in ``_upgrade`` needs a line here. Also returns the functions these lines use."""
+    from .school import grad_from_grade
+    shape = _shape(conn)
+    under_notes = ("n.notes = COALESCE(o.notes, '') || CASE WHEN COALESCE(o.notes, '') = '' THEN '' "
+                   "ELSE char(10, 10) END || ")
+    changes = []
+    for table, at in TIMES.items():
+        known = "o.utc_offset IS NULL AND " if (table, "utc_offset") in shape else ""
+        changes.append(Intended(table, "utc_offset", f"{known}n.utc_offset IS local_offset(o.{at})"))
+    # First and last name follow `name` (which never changes) where they did not say the same. What
+    # they said before goes under the notes.
+    right = "n.first_name = first_of(o.name) AND n.last_name = last_of(o.name)"
+    if ("students", "first_name") in shape:
+        was = "COALESCE(o.first_name, '') || ' ' || COALESCE(o.last_name, '')"
+        right += f" AND (collapse({was}) <> collapse(o.name) OR collapse({was}) = '')"
+        changes.append(Intended("students", "notes", (
+            f"collapse({was}) NOT IN ('', collapse(o.name)) AND {under_notes}"
+            "'(First and last name before: ' || COALESCE(o.first_name, '') || ' / ' || "
+            "COALESCE(o.last_name, '') || ')'")))
+    changes += [Intended("students", c, right) for c in ("first_name", "last_name")]
+    roles = _roles_to_mark(conn)
+    if _version(conn) < 14:
+        known = "COALESCE(o.role, '') = '' AND " if ("contacts", "role") in shape else ""
+        changes.append(Intended("contacts", "role", f"{known}n.role = role_for(o.id)"))
+    if ("students", "grad_date") not in shape:
+        changes.append(Intended("students", "grad_date", "n.grad_date = year_for(o.grade)"))
+        # An old grade that isn't a school year is written under the notes, which stay whole.
+        changes.append(Intended("students", "notes", "year_for(o.grade) = '' AND o.grade <> '' AND "
+                                f"{under_notes}'(Old grade setting: ' || o.grade || ')'"))
+    if ("meetings", "subject") not in shape:
+        only = ("CASE WHEN (SELECT COUNT(*) FROM old.student_subjects l WHERE l.student_id = o.student_id) = 1 "
+                "THEN (SELECT s.name FROM old.student_subjects l JOIN old.subjects s ON s.id = l.subject_id "
+                "WHERE l.student_id = o.student_id) ELSE '' END")
+        changes.append(Intended("meetings", "subject", "n.subject IS "
+                                + (only if ("student_subjects", "student_id") in shape else "''")))
+    # SQLite's own list of the last id used in each table. It may rise, never fall: saved updates
+    # name sessions by id, so an id must never be given out again.
+    changes.append(Intended("sqlite_sequence", "seq", "n.seq >= o.seq"))
+    return changes + _today()[1], {
+        "fingerprint": recording.fingerprint,
+        "collapse": collapse, "local_offset": lambda at: local_offset(at),
+        "first_of": lambda name: split_name(name)[0], "last_of": lambda name: split_name(name)[1],
+        "role_for": lambda contact: roles.get(contact, ""),
+        "year_for": lambda grade: grad_from_grade(grade) or ""}
+
+
+def _roles_to_mark(conn) -> dict[int, str]:
+    """{contact id: role} the version 14 upgrade gives (``contact_roles.choose_roles``), for the
+    students who have no mark yet."""
+    if ("contacts", "id") not in _shape(conn):
+        return {}
+    rows: dict = {}
+    cursor = conn.cursor()
+    cursor.row_factory = sqlite3.Row
+    marked = set()
+    for c in cursor.execute("SELECT * FROM contacts ORDER BY id"):
+        rows.setdefault(c["student_id"], []).append(c)
+        if "role" in c.keys() and c["role"]:
+            marked.add(c["student_id"])
+    return {c["id"]: role for sid, people in rows.items() if sid not in marked
+            for c, role in zip(people, choose_roles(people)) if role}
+
+
+def settle_unfinished(folder: Path, choice: str = "") -> str:
+    """Call before anything else opens the data: see unfinished.settle."""
+    return unfinished.settle(Path(folder) / DB_FILENAME, Path(folder) / BACKUPS_DIR, choice)
+
+
+def _is_sign_of_data(name: str) -> bool:
+    """Would the app (or iCloud, which leaves '.<name>.icloud' for a file it has taken away) have left
+    a file or folder of this name in a data folder?"""
+    name = name.lower()
+    return name != DB_FILENAME and (
+        name in (BACKUPS_DIR, UPDATES_DIR, PROBLEM_FILES_DIR, TEMPLATES_FILENAME, UPDATE_WORDS_FILENAME, NOTE)
+        or name.endswith(".icloud") or name.startswith(("organizer", convert.WORKING)))
+
+
+def must_convert(folder: Path) -> bool:
+    """True if the data in this folder is from an older version and would be converted on opening.
+    False also when there is none or it is from a newer version (``Database`` then says so). Raises
+    NotConverted if that can't be found out: data nobody could look at must not be opened."""
+    path = Path(folder) / DB_FILENAME
+    try:
+        if not path.exists() or not path.stat().st_size:
+            return False
+        if unfinished.waiting(path.resolve()):
+            raise NotConverted("An unfinished save is beside the data.")
+        with closing(sqlite3.connect(path)) as conn:
+            return _version(conn) <= SCHEMA_VERSION and _needs_conversion(conn)
+    except Exception as exc:
+        raise NotConverted("Your data could not be read, so it was not opened, and nothing was changed."
+                           f"\n\nWhat went wrong: {convert.reason(exc)}") from exc
+
+
 class Database:
     def __init__(self, data_dir: Path):
         self.data_dir = Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        (self.data_dir / PROBLEM_FILES_DIR).mkdir(exist_ok=True)
         self.path = self.data_dir / DB_FILENAME
-        if self.path.exists():
+        self._replaced = kept = None      # convert.safely's lock on the file it replaced
+        self.settled = settle_unfinished(self.data_dir)     # before any opening
+        self._refuse_lost()
+        if self.path.exists() and self.path.stat().st_size:
+            converts = must_convert(self.data_dir)
             self._refuse_newer()
-            self._backup()
-        self.conn = sqlite3.connect(self.path)
+            if converts:
+                # Its kept copy takes the place of the usual one, so that trying again and again
+                # can't push out the older backups.
+                kept, self._replaced = convert.safely(
+                    self.path, self.data_dir / BACKUPS_DIR, f"before-v{SCHEMA_VERSION}",
+                    _needs_conversion, self._convert, _intended_changes)
+            else:
+                self._backup()
+        try:
+            self._connect(self.path)
+            if not _shape(self.conn):           # nothing in it: a new data folder
+                self._upgrade()
+            recording.start(self.conn, RECORDED, this_computer())
+        except Exception as exc:
+            self.close()
+            if kept:
+                raise RuntimeError("Your data was converted to this version and checked, but could "
+                                   f"not be opened after that:\n{convert.reason(exc)}\n\nOpen the app again. Your data "
+                                   f"as it was before is in\n{kept}") from exc
+            raise
+        (self.data_dir / PROBLEM_FILES_DIR).mkdir(exist_ok=True)
+
+    def _connect(self, path) -> None:
+        self.conn = sqlite3.connect(path)
         self.conn.row_factory = sqlite3.Row
         self.conn.create_function("to_local", 2, to_local)
         self.conn.create_function("to_utc", 2, to_utc)
         self.conn.create_function("local_offset", 1, local_offset)
+        self.conn.create_function("collapse", 1, collapse)
+        self.conn.create_function("fingerprint", -1, recording.fingerprint)
         self.conn.execute("PRAGMA foreign_keys = ON")
+
+    def _convert(self, copy: Path) -> None:
+        """Bring a copy of the data to today's form (convert.safely calls this)."""
+        self._connect(copy)
+        try:
+            self._upgrade()
+        finally:
+            self.conn.close()
+
+    def _upgrade(self) -> None:
+        """Every step from any older version to today's. Only ever run on a new database or on a
+        copy (``_convert``), so it may stop anywhere."""
         had_contacts = self._has_table("contacts")
         had_tags = self._has_table("tags")
-        self.conn.executescript(SCHEMA)
+        stored_version = _version(self.conn)
+        self.conn.executescript(f"BEGIN; {SCHEMA}")     # all in one save: each flush is slow on Windows
         self._migrate()
         self._fill_names()
         self._fill_offsets()
@@ -275,6 +516,9 @@ class Database:
                                   [(n, i) for i, n in enumerate(DEFAULT_TAGS, start=1)])
         if not had_contacts:  # data folder from before version 6 (no-op on a new one)
             self._convert_parents()
+        if stored_version < 14:
+            self._mark_contact_roles()
+        recording.identify(self.conn, RECORDED, _gone_ids(self.conn))      # last: of the finished rows
         self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self.conn.commit()
 
@@ -285,29 +529,45 @@ class Database:
 
     def _refuse_newer(self) -> None:
         """An older app would quietly drop what it doesn't know about, so don't open it."""
-        conn = sqlite3.connect(self.path)
-        try:
-            version = conn.execute("PRAGMA user_version").fetchone()[0]
-        finally:
-            conn.close()
+        with closing(sqlite3.connect(self.path)) as conn:
+            version = _version(conn)
         if version > SCHEMA_VERSION:
             raise NewerData("This data was last used by a newer version of the app. Update the "
                             "app on this computer, then open it again.\n\n"
                             "Nothing was changed.")
+
+    def _refuse_lost(self) -> None:
+        """No data where there are signs of some: moved, or not downloaded by a sync app. Starting an
+        empty database here would take the place of the real one."""
+        signs = sorted(p.name for p in self.data_dir.iterdir() if _is_sign_of_data(p.name))
+        if not signs:
+            return
+        if self.path.exists() and self.path.stat().st_size:
+            try:
+                with closing(sqlite3.connect(self.path)) as conn:
+                    if _shape(conn) & {("students", "name")}:
+                        return
+            except sqlite3.Error:
+                return                      # there is something: must_convert says what is wrong
+        raise NotConverted(
+            f"There is no student data in {self.path}, but there was some here before (found: "
+            f"{', '.join(signs[:4])}). If you copied the folder from another computer, close the app there "
+            "and copy the whole folder again. If the file was moved, put it back. If iCloud or a "
+            "similar service has taken it off this computer, download it again. Then open the app "
+            "again.\n\nNothing was changed. To start with no data, choose an empty folder "
+            "(File > Change data folder).")
 
     def _backup(self) -> None:
         """Copy the database to backups/ each time it's opened; keep the newest few."""
         backups = self.data_dir / BACKUPS_DIR
         backups.mkdir(exist_ok=True)
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        copy = backups / f"organizer-{stamp}.db"
         try:
-            src = sqlite3.connect(self.path)
-            dst = sqlite3.connect(backups / f"organizer-{stamp}.db")
-            with dst:
+            with closing(sqlite3.connect(self.path)) as src, closing(sqlite3.connect(copy)) as dst:
                 src.backup(dst)
-            src.close()
-            dst.close()
         except sqlite3.Error:
+            copy.unlink(missing_ok=True)        # half a copy must not count as one of the newest
             return
         old = sorted(backups.glob("organizer-*.db"))
         for f in old[:-MAX_BACKUPS]:
@@ -323,10 +583,16 @@ class Database:
                          ("preferred_name", "TEXT DEFAULT ''"),
                          ("time_zone", "TEXT DEFAULT ''"),
                          ("first_name", "TEXT DEFAULT ''"),
-                         ("last_name", "TEXT DEFAULT ''")],
+                         ("last_name", "TEXT DEFAULT ''"),
+                         ("no_counselor", "INTEGER NOT NULL DEFAULT 0"),
+                         ("no_parent", "INTEGER NOT NULL DEFAULT 0")],
+            "contacts": [("role", "TEXT NOT NULL DEFAULT ''")],
+            "todos": [("due", "TEXT DEFAULT ''")],
+            "updates": [("cc", "TEXT DEFAULT ''")],
             "meetings": [("utc_offset", "INTEGER"), ("ai_summary_rich", "TEXT DEFAULT ''"),
                          ("notes_rich", "TEXT DEFAULT ''"), ("subject", "TEXT DEFAULT ''")],
-            "messages": [("utc_offset", "INTEGER"), ("body_rich", "TEXT DEFAULT ''")],
+            "messages": [("utc_offset", "INTEGER"), ("body_rich", "TEXT DEFAULT ''"),
+                         ("cc", "TEXT DEFAULT ''")],
             "plan_items": [("utc_offset", "INTEGER")],
             "problems": [("section", "TEXT DEFAULT ''")],
             "attempts": [("context", "TEXT DEFAULT 'Homework'"),
@@ -342,19 +608,24 @@ class Database:
                         self._convert_grades()
                     if (table, name) == ("meetings", "subject"):
                         self._fill_session_subjects()
+        # A student has at most one primary parent and one counselor. After the column exists.
+        self.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_contacts_role "
+                          "ON contacts(student_id, role) WHERE role != ''")
 
     def _fill_names(self) -> None:
         """Give every student a first and last name worked out from `name` (version 13), and
         do it again for a student whose `name` an older copy of the app changed since. `name`
         itself is never changed here. Names are compared with spaces collapsed, so a name
-        stored with double spaces, or a split the tutor corrected by hand, is left alone."""
-        for r in self.conn.execute("SELECT id, name, first_name, last_name FROM students").fetchall():
-            first, last = r["first_name"] or "", r["last_name"] or ""
-            if collapse(f"{first} {last}") != collapse(r["name"]) or not (first or last):
-                new = split_name(r["name"])
-                if new != (first, last):
-                    self.conn.execute("UPDATE students SET first_name = ?, last_name = ? "
-                                      "WHERE id = ?", (*new, r["id"]))
+        stored with double spaces, or a split the tutor corrected by hand, is left alone.
+        A first and last name that were filled in are kept under the notes (Earlier notes)."""
+        for sid, first, last in _names_to_fill(self.conn):
+            self.conn.execute(
+                "UPDATE students SET notes = COALESCE(notes, '') || CASE WHEN COALESCE(notes, '') = '' "
+                "THEN '' ELSE char(10, 10) END || '(First and last name before: ' || "
+                "COALESCE(first_name, '') || ' / ' || COALESCE(last_name, '') || ')' WHERE id = ? "
+                "AND collapse(COALESCE(first_name, '') || COALESCE(last_name, '')) <> ''", (sid,))
+            self.conn.execute("UPDATE students SET first_name = ?, last_name = ? WHERE id = ?",
+                              (first, last, sid))
 
     def _fill_offsets(self) -> None:
         """Times saved before version 7 (or since, by an older copy of the app) don't say
@@ -383,7 +654,7 @@ class Database:
             if grad:
                 self.conn.execute("UPDATE students SET grad_date = ? WHERE id = ?", (grad, r["id"]))
             else:  # e.g. 'Gap year' / 'College' -- keep it in the notes so nothing is lost
-                note = (r["notes"] or "").rstrip()
+                note = r["notes"] or ""         # whole, spaces at the end too
                 note = (note + "\n\n" if note else "") + f"(Old grade setting: {r['grade']})"
                 self.conn.execute("UPDATE students SET notes = ? WHERE id = ?", (note, r["id"]))
 
@@ -396,8 +667,28 @@ class Database:
             "COALESCE(parent_phone, '') FROM students WHERE COALESCE(parent_name, '') || "
             "COALESCE(parent_email, '') || COALESCE(parent_phone, '') != ''", (PARENT,))
 
+    def _mark_contact_roles(self) -> None:
+        """One-time upgrade (version 14): mark each student's primary parent and counselor
+        among the contacts they already have (``contact_roles.choose_roles``). Nothing is
+        changed except the new ``role`` column. A student who already has a mark is skipped,
+        so running this again changes nothing."""
+        marked = {r[0] for r in self.conn.execute(
+            "SELECT DISTINCT student_id FROM contacts WHERE role != ''")}
+        for sid, rows in self.contacts_by_student().items():
+            if sid in marked:
+                continue
+            for row, role in zip(rows, choose_roles(rows)):
+                if role:
+                    self.conn.execute("UPDATE contacts SET role = ? WHERE id = ?", (role, row["id"]))
+
     def close(self) -> None:
-        self.conn.close()
+        for conn in (getattr(self, "conn", None), getattr(self, "_replaced", None)):
+            if conn is not None:
+                conn.close()
+
+    def hold(self, lock) -> None:
+        """Keep the lock on a file that was just replaced by this one until the data is closed (convert.change_data)."""
+        self._replaced = lock
 
     @staticmethod
     def _with_offset(table: str, values: dict) -> dict:
@@ -433,7 +724,7 @@ class Database:
 
     # -- students ---------------------------------------------------------
     STUDENT_FIELDS = ("name", "first_name", "last_name", "preferred_name", "grad_date",
-                      "time_zone", "active")
+                      "time_zone", "active", "no_counselor", "no_parent")
 
     @staticmethod
     def _name_fields(fields: dict) -> dict:
@@ -502,21 +793,47 @@ class Database:
         }
 
     # -- contacts ---------------------------------------------------------
-    CONTACT_FIELDS = ("relationship", "name", "email", "phone")
+    CONTACT_FIELDS = ("relationship", "name", "email", "phone")   # what a person types
+    CONTACT_COLUMNS = (*CONTACT_FIELDS, "role")                   # what is stored
 
     def list_contacts(self, sid: int):
         return self.conn.execute(
-            "SELECT * FROM contacts WHERE student_id = ? ORDER BY id", (sid,)).fetchall()
+            f"SELECT * FROM contacts WHERE student_id = ? ORDER BY {CONTACT_ORDER}",
+            (sid,)).fetchall()
 
     def set_student_contacts(self, sid: int, contacts: list[dict]) -> None:
-        """Replace a student's contacts with this list, in this order."""
-        cols = self.CONTACT_FIELDS
-        self.conn.execute("DELETE FROM contacts WHERE student_id = ?", (sid,))
-        self.conn.executemany(
-            f"INSERT INTO contacts (student_id, {', '.join(cols)}) "
-            f"VALUES (?, {', '.join('?' for _ in cols)})",
-            [(sid, *(c.get(k) or "" for k in cols)) for c in contacts])
-        self.conn.commit()
+        """Make this list the student's contacts. A contact with the ``id`` of one of them is that
+        one, changed; one without an id but with the same details is too; any other is new, and those
+        not in the list are deleted. Only differences are written: a contact must stay the same row
+        (recording.py), and never becomes another person's because the role or the wording fits. A
+        contact without a ``role`` key has no role."""
+        cols = self.CONTACT_COLUMNS
+        stored = {r["id"]: tuple(r[k] or "" for k in cols) for r in self.conn.execute(
+            "SELECT * FROM contacts WHERE student_id = ? ORDER BY id", (sid,))}
+        wanted = [(c.get("id"), tuple(c.get(k) or "" for k in cols)) for c in contacts]
+        free, rows = set(stored), []
+        for given, values in wanted:
+            rows.append(given if given in free else None)
+            free.discard(given)
+        for i, (_, values) in enumerate(wanted):
+            if rows[i] is None:
+                rows[i] = next((r for r in sorted(free) if stored[r] == values), None)
+                free.discard(rows[i])
+        role = cols.index("role")
+        with self.conn:     # all or nothing: a refused row (two primary parents) loses no contact
+            self.conn.executemany("DELETE FROM contacts WHERE id = ?", [(r,) for r in sorted(free)])
+            # A role moving to another contact must be given up first: there can't be two of one.
+            self.conn.executemany("UPDATE contacts SET role = '' WHERE id = ?", [
+                (r,) for r, (_, values) in zip(rows, wanted)
+                if r and stored[r][role] and stored[r][role] != values[role]])
+            for r, (_, values) in zip(rows, wanted):
+                if r is None:
+                    self.conn.execute(f"INSERT INTO contacts (student_id, {', '.join(cols)}) "
+                                      f"VALUES (?, {', '.join('?' for _ in cols)})", (sid, *values))
+                elif stored[r] != values:
+                    new = {k: v for k, v, was in zip(cols, values, stored[r]) if v != was}
+                    self.conn.execute(f"UPDATE contacts SET {', '.join(f'{k} = ?' for k in new)} WHERE id = ?",
+                                      (*new.values(), r))
 
     # -- meetings ---------------------------------------------------------
     MEETING_FIELDS = ("meeting_at", "duration_min", "subject", "title", "ai_summary", "notes",
@@ -530,7 +847,7 @@ class Database:
     def contacts_by_student(self) -> dict:
         """{student_id: [contact rows]} for every student with contacts."""
         out: dict = {}
-        for c in self.conn.execute("SELECT * FROM contacts ORDER BY id"):
+        for c in self.conn.execute(f"SELECT * FROM contacts ORDER BY {CONTACT_ORDER}"):
             out.setdefault(c["student_id"], []).append(c)
         return out
 
@@ -540,17 +857,29 @@ class Database:
             f"SELECT student_id, to_local(MAX({_moment('messages')}), 0) FROM messages "
             "GROUP BY student_id").fetchall())
 
+    def updates_by_student(self) -> dict:
+        """{student_id: (when the last update was written, {ids of the sessions in any update})}"""
+        out: dict = {}
+        for r in self.conn.execute(f"SELECT {_shown('updates')}, student_id, meeting_ids FROM updates "
+                                   f"ORDER BY {_moment('updates')}"):
+            ids = out[r["student_id"]][1] if r["student_id"] in out else set()
+            ids.update(int(i) for i in (r["meeting_ids"] or "").split(",") if i.strip().isdecimal())
+            out[r["student_id"]] = (r["created_at"], ids)
+        return out
+
     # -- to-dos added by hand -----------------------------------------------
     def list_todos(self, include_done: bool = False):
         sql = "SELECT * FROM todos" + ("" if include_done else " WHERE COALESCE(done_at, '') = ''")
         return self.conn.execute(sql + " ORDER BY done_at != '', id").fetchall()
 
-    def add_todo(self, text: str, student_id: int | None = None) -> int:
+    def add_todo(self, text: str, student_id: int | None = None, due: str = "") -> int:
         return self._insert("todos", {"text": text.strip(), "student_id": student_id,
-                                      "created_at": now_str()})
+                                      "created_at": now_str(), "due": _stored_date(due)})
 
-    def update_todo(self, tid: int, text: str, student_id: int | None) -> None:
-        self._update("todos", tid, {"text": text.strip(), "student_id": student_id})
+    def update_todo(self, tid: int, text: str, student_id: int | None, due: str) -> None:
+        """``due`` has no default: leaving it out would quietly wipe the deadline."""
+        self._update("todos", tid, {"text": text.strip(), "student_id": student_id,
+                                    "due": _stored_date(due)})
 
     def set_todo_done(self, tid: int, done: bool) -> None:
         self._update("todos", tid, {"done_at": now_str() if done else ""})
@@ -589,10 +918,12 @@ class Database:
         rows = self.list_updates(sid)
         return rows[0]["created_at"] if rows else None
 
-    def add_update(self, sid: int, body: str, recipients: str, meeting_ids, pdf_file: str) -> int:
+    def add_update(self, sid: int, body: str, recipients: str, meeting_ids, pdf_file: str,
+                   cc: str = "") -> int:
+        """``recipients`` is the To addresses, ``cc`` the CC addresses (both as copied)."""
         return self._insert("updates", {
             "student_id": sid, "created_at": now_str(), "body": body,
-            "recipients": recipients, "meeting_ids": ",".join(str(i) for i in meeting_ids),
+            "recipients": recipients, "cc": cc, "meeting_ids": ",".join(str(i) for i in meeting_ids),
             "pdf_file": pdf_file})
 
     def updates_folder(self, student_name: str) -> Path:
@@ -629,14 +960,36 @@ class Database:
                 for t in data if isinstance(t, dict)]
 
     def set_templates(self, templates: list[dict]) -> None:
-        path = self.data_dir / TEMPLATES_FILENAME
+        self._write_json(TEMPLATES_FILENAME,
+                         [{"name": t["name"], "text": t["text"]} for t in templates])
+
+    def get_several_word(self) -> str:
+        """The tutor's word for several recipients ([Recipients] in a template), '' if none is
+        saved. In a file of its own, so every version reads the templates file. Raises
+        ValueError if the file can't be read, as ``get_templates`` does."""
+        path = self.data_dir / UPDATE_WORDS_FILENAME
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return ""
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"{path.name} can't be read: {exc}") from exc
+        word = data.get(SEVERAL_KEY, "") if isinstance(data, dict) else None
+        if not isinstance(word, str):
+            raise ValueError(f"{path.name} does not hold the word for several recipients")
+        return word.strip()
+
+    def set_several_word(self, word: str) -> None:
+        self._write_json(UPDATE_WORDS_FILENAME, {SEVERAL_KEY: word.strip()})
+
+    def _write_json(self, filename: str, data) -> None:
+        path = self.data_dir / filename
         temp = path.with_suffix(".tmp")         # write whole, then swap: never half a file
-        temp.write_text(json.dumps([{"name": t["name"], "text": t["text"]} for t in templates],
-                                   ensure_ascii=False, indent=2), encoding="utf-8")
+        temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         temp.replace(path)
 
     # -- parent messages --------------------------------------------------
-    MESSAGE_FIELDS = ("sent_at", "recipient", "channel", "subject", "body", "body_rich")
+    MESSAGE_FIELDS = ("sent_at", "recipient", "cc", "channel", "subject", "body", "body_rich")
 
     def list_messages(self, sid: int):
         return self.conn.execute(
@@ -685,8 +1038,10 @@ class Database:
         src = Path(src)
         dest_dir = self.data_dir / PROBLEM_FILES_DIR
         dest = dest_dir / src.name
+        # (Not a name an entry has whose file is missing: that entry would show this file.)
+        named = {(r[0] or "").replace("\\", "/").casefold() for r in self.conn.execute("SELECT source_file FROM problem_sets")}
         i = 1
-        while dest.exists():
+        while dest.exists() or self.relative(dest).casefold() in named:
             dest = dest_dir / f"{src.stem} ({i}){src.suffix}"
             i += 1
         shutil.copy2(src, dest)
@@ -910,9 +1265,11 @@ class Database:
         ids = [r[0] for r in self.conn.execute(
             f"SELECT id FROM {table} WHERE name IN ({','.join('?' for _ in names)})",
             names)] if names else []
-        self.conn.execute(f"DELETE FROM {link} WHERE student_id = ?", (sid,))
+        have = {r[0] for r in self.conn.execute(f"SELECT {col} FROM {link} WHERE student_id = ?", (sid,))}
+        self.conn.executemany(f"DELETE FROM {link} WHERE student_id = ? AND {col} = ?",
+                              [(sid, i) for i in sorted(have - set(ids))])
         self.conn.executemany(f"INSERT INTO {link} (student_id, {col}) VALUES (?, ?)",
-                              [(sid, i) for i in ids])
+                              [(sid, i) for i in sorted(set(ids) - have)])
         self.conn.commit()
 
     # The subject spellings used across the app.

@@ -17,6 +17,8 @@ from .compat import resource_path
 
 # Largest unit first, so that times sort correctly as plain text.
 DATETIME_FMT = "%Y-%m-%d %H:%M"
+# A date with no time of day (a to-do's deadline), stored the same way.
+DATE_FMT = "%Y-%m-%d"
 
 # The zones a student can be given: what is shown -> the standard (IANA) name that is
 # stored. Their rules are bundled in assets/timezones (tools/update_timezones.py),

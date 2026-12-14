@@ -2,12 +2,17 @@
 
 import hashlib
 import io
+import os
 import re
+import subprocess
+import textwrap
 import unittest
+import urllib.request
 from pathlib import Path
 from unittest import mock
 
 from student_organizer import release_update as ru
+from student_organizer import web
 from student_organizer.updates import UpdateError
 from tests.helpers import PROJECT_ROOT, TempFolderCase
 
@@ -72,16 +77,67 @@ class ReadingGitHub(unittest.TestCase):
 
     def test_only_github_over_https_is_ever_contacted(self):
         """Catches: a tampered release page pointing the app at some other server."""
-        for url in ("http://github.com/x", "https://evil.example.com/x",
-                    "https://github.com.evil.example/x"):
-            with self.subTest(url=url), self.assertRaises(UpdateError):
+        for url in ("http://github.com/x", "https://evil.example.com/x", "https://github.com.evil.example/x",
+                    "https://evilgithub.com/x"):
+            with self.subTest(url=url), mock.patch.object(web.urllib.request.OpenerDirector, "open") as sent, \
+                    self.assertRaises(UpdateError):
                 ru._open(url)
+            sent.assert_not_called()                    # (nothing is sent to a wrong place)
 
     def test_no_network_is_a_plain_message(self):
         """Catches: a crash with a traceback when the computer is offline."""
-        with mock.patch.object(ru.urllib.request, "urlopen", side_effect=OSError("offline")):
+        with mock.patch.object(web.urllib.request.OpenerDirector, "open", side_effect=OSError("offline")):
             with self.assertRaisesRegex(UpdateError, "internet connection"):
                 ru.get_json(ru.API_LATEST)
+
+
+AT = "@"   # written apart, or the publish check takes these for email addresses
+LOOKALIKES = (
+    "http://github.com/x", "ftp://github.com/x", "//github.com/x", "", "file:///etc/hosts",
+    "https://evilgithub.com/x", "https://github.com.evil.example/x", "https://sub.github.com/x",
+    "https://evil.example/github.com", "https://github.com" + AT + "evil.example/x", "https://me" + AT + "github.com/x",
+    "https://me:pw" + AT + "github.com/x", "https://github.com\\" + AT + "evil.example/x", "https://github.com:8443/x",
+    "https://github.com:bad/x", "https://github.com./x", "https://github.com /x", "https://github.com/\r\nx",
+    "https://g\u0456thub.com/x", "https://evilgithubusercontent.com/x", "https://githubusercontent.com.evil.example/x")
+
+
+class Addresses(unittest.TestCase):
+    def test_only_githubs_exact_hosts_over_https(self):
+        """Catches: a look-alike host (evilgithub.com), a hidden user name in the address or another port being contacted,
+        directly or through a redirect."""
+        for url in LOOKALIKES:
+            for redirected in (False, True):
+                with self.subTest(url=url, redirected=redirected), self.assertRaises(web.UnsafeAddress):
+                    web.check_address(url, redirected)
+        for url in ("https://github.com/a/b", "https://api.github.com/repos/a/b", "https://GitHub.com:443/a"):
+            web.check_address(url)
+
+    def test_githubs_file_servers_count_only_after_a_redirect(self):
+        """Catches: updates breaking because GitHub's own download servers are refused, or such a server (which holds
+        anyone's files) being asked directly."""
+        url = "https://objects.githubusercontent.com/some/file?sig=1"
+        web.check_address(url, redirected=True)
+        with self.assertRaises(web.UnsafeAddress):
+            web.check_address(url)
+
+    def test_a_redirect_is_checked_before_it_is_followed(self):
+        """Catches: the first address being checked and the next one followed blindly."""
+        handler, request = web.CheckedRedirects(), urllib.request.Request("https://github.com/a")
+        with self.assertRaises(web.UnsafeAddress):
+            handler.redirect_request(request, None, 302, "Found", {}, "https://evil.example/a")
+        with self.assertRaises(web.UnsafeAddress):
+            handler.redirect_request(request, None, 302, "Found", {}, "https://github.com" + AT + "evil.example/a")
+        good = "https://release-assets.githubusercontent.com/a"
+        self.assertEqual(handler.redirect_request(request, None, 302, "Found", {}, good).full_url, good)
+
+    def test_the_real_opener_checks_redirects(self):
+        """Catches: the checking handler written but never put into the opener that the updater uses."""
+        built = []
+        real = web.urllib.request.build_opener
+        with mock.patch.object(web.urllib.request, "build_opener", lambda *h: built.append(h) or real(*h)), \
+                mock.patch.object(web.urllib.request.OpenerDirector, "open", return_value="reply"):
+            self.assertEqual(web.open_url("https://github.com/a", {}, 5), "reply")
+        self.assertIn(web.CheckedRedirects, built[0])
 
 
 class Downloading(TempFolderCase):
@@ -146,10 +202,19 @@ class NamesAgree(unittest.TestCase):
         self.assertIn(ru.MAC_ASSET, read("build_mac.sh"))
         self.assertIn(ru.WINDOWS_ASSET, read("build_exe.ps1"))
         workflow = read(".github/workflows/release.yml")
-        for name in (ru.MAC_ASSET, ru.WINDOWS_ASSET):
+        for name in (ru.MAC_ASSET, ru.WINDOWS_ASSET, ru.LEGACY_MAC_ASSET, ru.LEGACY_WINDOWS_ASSET):
             self.assertIn(name, workflow)
+        self.assertIn(ru.LEGACY_MAC_ASSET, read("build_mac.sh"))
+        self.assertIn(ru.LEGACY_WINDOWS_ASSET, read("build_exe.ps1"))
         self.assertIn(ru.REPO, read("README.md"))
         self.assertIsNotNone(re.fullmatch(r"[\w.-]+/[\w.-]+", ru.REPO))
+
+    def test_the_old_file_names_stay_exactly_what_frozen_0_2_2_and_0_3_0_look_for(self):
+        """Catches: the old names being "tidied" away. Installed copies of 0.2.2 and 0.3.0 can't be
+        changed and look for exactly these two names (and "<name>.sha256"); without them they
+        find "no file for this computer" and never update."""
+        self.assertEqual((ru.LEGACY_MAC_ASSET, ru.LEGACY_WINDOWS_ASSET),
+                         ("StudentOrganizer-mac-arm64.zip", "StudentOrganizer-windows-x64.exe"))
 
     def test_only_one_job_creates_the_draft_release(self):
         """Catches: each build job running `gh release create --draft` (a draft doesn't lock its
@@ -159,6 +224,34 @@ class NamesAgree(unittest.TestCase):
         self.assertLess(workflow.index("gh release create"), workflow.index("  build:"))
         self.assertIn("needs: draft", workflow)
         self.assertIn("--clobber", workflow)
+
+    @unittest.skipIf(os.name == "nt", "runs the workflow's own bash lines")
+    def test_a_release_is_published_only_when_complete_and_only_once(self):
+        """Catches: a release made public with a file missing, or before both systems are green; or a
+        re-run replacing the files of a release people already download. Runs the workflow's own
+        lines with a stand-in for GitHub's `gh`."""
+        workflow = (PROJECT_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        build, publish = workflow.split("\n  publish:\n")
+        self.assertIn("needs: [draft, build]", publish)
+        self.assertNotIn("\n    if:", publish)
+        steps = {"publish": publish.split("run: |\n")[1], "upload": build.split("run: |\n")[-1]}
+        files = [n + end for n in (ru.MAC_ASSET, ru.WINDOWS_ASSET, ru.LEGACY_MAC_ASSET, ru.LEGACY_WINDOWS_ASSET)
+                 for end in ("", ".sha256")]
+        gh = ('gh() { case "$*" in *isDraft*) echo "$DRAFT";; *"--json assets"*) echo "$NAMES";; '
+              '*) echo "DID $*";; esac; }\ncat() { :; }\n')
+
+        def run(step, draft, names):
+            done = subprocess.run(["bash", "-eo", "pipefail", "-c", gh + textwrap.dedent(steps[step])],
+                                  env={**os.environ, "TAG": "v9.9.9", "RUNNER_OS": "macOS", "DRAFT": draft,
+                                       "NAMES": "\n".join(names)}, capture_output=True, text=True)
+            return done.returncode, [x for x in done.stdout.splitlines() if x.startswith("DID")]
+        self.assertEqual(run("publish", "true", files), (0, ["DID release edit v9.9.9 --draft=false --latest"]))
+        for lost in files:
+            with self.subTest(missing=lost):
+                self.assertEqual(run("publish", "true", [f for f in files if f != lost]), (1, []))
+        self.assertEqual(len(run("upload", "true", [])[1]), 2)
+        for step in steps:
+            self.assertEqual(run(step, "false", files), (0, []))
 
 
 if __name__ == "__main__":

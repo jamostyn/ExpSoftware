@@ -5,12 +5,15 @@ is not. See docs/CHANGE_PROTOCOL.md for the list of what must change together.
 """
 
 import ast
+import os
 import re
+import subprocess
 import sys
 import unittest
 from pathlib import Path
 
-from student_organizer import (__version__, app, compat, config, contacts, importers, practice,
+from student_organizer import (__version__, app, compat, config, contact_form, contact_roles,
+                               contacts, exchange, importers, practice, session_form, student_form,
                                times)
 from student_organizer import db as dbm
 from tests.helpers import PROJECT_ROOT, TempFolderCase, table_columns
@@ -41,21 +44,30 @@ class FieldLists(TempFolderCase):
     def test_student_form_matches_what_the_database_saves(self):
         """Catches: a box added to the student form that db.py silently never saves
         (db.py ignores keys that are not in STUDENT_FIELDS)."""
-        # `name` is rebuilt from the two name boxes; `email` goes to the contacts.
-        self.assertEqual(form_keys(app.STUDENT_FIELDS) - {"email"},
-                         set(dbm.Database.STUDENT_FIELDS) - {"name"})
+        # `name` is rebuilt from the two name boxes; `email` goes to the contacts;
+        # `no_counselor` and `no_parent` are the tick boxes inside the Counselor and Primary
+        # parent sections (student_form).
+        self.assertEqual(form_keys(student_form.STUDENT_FIELDS) - {"email"},
+                         set(dbm.Database.STUDENT_FIELDS) - {"name", "no_counselor", "no_parent"})
+        self.assertEqual({f["key"] for f in student_form.contact_fields()},
+                         {"primary_parent", "counselor", "contacts"})
 
     def test_contact_form_matches_what_the_database_saves(self):
         """Catches: a box added to the contact form that is silently never saved."""
-        self.assertEqual(form_keys(contacts.CONTACT_FIELDS), set(dbm.Database.CONTACT_FIELDS))
+        self.assertEqual(form_keys(contact_form.CONTACT_FIELDS), set(dbm.Database.CONTACT_FIELDS))
+        # What is stored is what is typed, plus the role (set by which box it was typed in).
+        self.assertEqual(set(dbm.Database.CONTACT_COLUMNS),
+                         set(dbm.Database.CONTACT_FIELDS) | {"role"})
 
     def test_converted_parents_get_a_relationship_the_form_offers(self):
         """Catches: the upgrade labelling old parents with a word missing from the list."""
         self.assertIn(dbm.PARENT, contacts.RELATIONSHIPS)
+        self.assertIn(dbm.PARENT, contacts.PARENT_RELATIONSHIPS)
+        self.assertIn(contact_roles.COUNSELOR_RELATIONSHIP, contacts.RELATIONSHIPS)
 
     def test_meeting_form_matches_what_the_database_saves(self):
         """Catches: a box added to the meeting form that is silently never saved."""
-        self.assertEqual(form_keys(app.MEETING_FIELDS), set(dbm.Database.MEETING_FIELDS))
+        self.assertEqual(form_keys(session_form.MEETING_FIELDS), set(dbm.Database.MEETING_FIELDS))
 
     def test_problem_form_matches_what_the_database_saves(self):
         """Catches: a box added to the problem form that is silently never saved."""
@@ -136,7 +148,7 @@ class TimeZones(TempFolderCase):
 class ProjectRules(unittest.TestCase):
     def source_files(self):
         return sorted(PACKAGE.glob("*.py")) + [PROJECT_ROOT / "run.py",
-                                               PROJECT_ROOT / "Student Organizer.pyw"]
+                                               PROJECT_ROOT / "ExpSoftware.pyw"]
 
     def test_standard_library_only(self):
         """Catches: an import of a package that is not part of Python itself
@@ -155,6 +167,22 @@ class ProjectRules(unittest.TestCase):
                     with self.subTest(file=path.name, module=name):
                         self.assertIn(name.split(".")[0], allowed)
 
+    def test_files_listed_as_having_no_window_code_load_no_window_toolkit(self):
+        """Catches: a file that docs/ARCHITECTURE.md says has no window code importing one that
+        does (contacts once imported widgets, so the to-do list and the recipients logic loaded
+        Tkinter without anyone noticing)."""
+        code = ("import sys\n"
+                "sys.path.insert(0, sys.argv[1])\n"
+                "import student_organizer.contact_roles, student_organizer.contacts, "
+                "student_organizer.todos, student_organizer.update_recipients, "
+                "student_organizer.history, student_organizer.places, student_organizer.sessions, "
+                "student_organizer.notes_pdf, student_organizer.unfinished, "
+                "student_organizer.recording, student_organizer.exchange, student_organizer.merge, student_organizer.merge_data, "
+                "student_organizer.merge_check, student_organizer.importing, student_organizer.db\n"
+                "sys.exit(1 if 'tkinter' in sys.modules else 0)")
+        done = subprocess.run([sys.executable, "-I", "-c", code, str(PROJECT_ROOT)])
+        self.assertEqual(done.returncode, 0, "one of them loads tkinter")
+
     def test_operating_system_checks_live_only_in_compat(self):
         """Catches: a Windows/Mac check written outside compat.py, where the other
         system's version is easily forgotten."""
@@ -171,9 +199,9 @@ class ProjectRules(unittest.TestCase):
         removed, or a new data-folder file (e.g. the update template, which may name the
         owner's company) added without one."""
         lines = (PROJECT_ROOT / ".gitignore").read_text(encoding="utf-8").split()
-        for needed in ("*.db", "problem_files/", "backups/", "in-use.json", "settings.json",
+        for needed in ("*.db", "problem_files/", "backups/", "in-use.json", "settings.json", f"*{exchange.SUFFIX}",
                        "*.csv", "*.xlsx", "*.pdf", "*.docx", f"{dbm.UPDATES_DIR}/",
-                       dbm.TEMPLATES_FILENAME):
+                       dbm.TEMPLATES_FILENAME, dbm.UPDATE_WORDS_FILENAME):
             with self.subTest(line=needed):
                 self.assertIn(needed, lines)
 
@@ -241,10 +269,10 @@ class LaunchersAndBuilds(unittest.TestCase):
 
     def test_windows_shortcut_points_at_the_exe_the_build_makes(self):
         """Catches: renaming the Windows build without updating the shortcut script."""
-        self.assertIn("--name StudentOrganizer", self.read("build_exe.ps1"))
-        self.assertIn("dist\\StudentOrganizer.exe",
-                      self.read("install_shortcuts.ps1"))
-        self.assertIn("Student Organizer.pyw", self.read("install_shortcuts.ps1"))
+        self.assertIn("--name ExpSoftware", self.read("build_exe.ps1"))
+        self.assertIn("dist\\ExpSoftware.exe", self.read("install_shortcuts.ps1"))
+        self.assertIn("ExpSoftware.pyw", self.read("install_shortcuts.ps1"))
+        self.assertIn("--name ExpSoftware", self.read("build_mac.sh"))
 
     def test_every_launcher_starts_run_py_or_the_same_main(self):
         """Catches: a launcher or build script pointing at a start file that was
@@ -252,16 +280,57 @@ class LaunchersAndBuilds(unittest.TestCase):
         self.assertTrue((PROJECT_ROOT / "run.py").is_file())
         self.assertIn("run.py", self.read("build_mac.sh"))
         self.assertIn("run.py", self.read("build_exe.ps1"))
-        self.assertIn("run.py", self.read("Student Organizer.command"))
-        for name in ("run.py", "Student Organizer.pyw", "student_organizer/__main__.py"):
+        self.assertIn("run.py", self.read("ExpSoftware.command"))
+        for name in ("run.py", "ExpSoftware.pyw", "student_organizer/__main__.py"):
             self.assertIn("from student_organizer.app import main", self.read(name))
         self.assertTrue(callable(app.main))
 
     def test_mac_scripts_have_unix_line_endings(self):
         """Catches: a shell script saved with Windows line endings (it will not run
         on a Mac)."""
-        for name in ("build_mac.sh", "Student Organizer.command"):
+        for name in ("build_mac.sh", "ExpSoftware.command", "Student Organizer.command"):
             self.assertNotIn(b"\r", (PROJECT_ROOT / name).read_bytes(), name)
+
+    def test_old_launcher_names_still_start_the_app(self):
+        """Catches: an existing shortcut, alias or Dock stack entry for "Student Organizer.command" /
+        ".pyw" going dead after the rename (in a source copy that updates through git)."""
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            tmp = Path(folder)
+            for name in ("Student Organizer.pyw", "Student Organizer.command"):
+                (tmp / name).write_bytes((PROJECT_ROOT / name).read_bytes())
+            (tmp / "ExpSoftware.pyw").write_text(
+                "from pathlib import Path\nPath(__file__).with_name('pyw-ran').write_text(__name__)\n")
+            subprocess.run([sys.executable, str(tmp / "Student Organizer.pyw")], check=True, timeout=30)
+            self.assertEqual((tmp / "pyw-ran").read_text(), "__main__")
+            if os.name == "posix":
+                (tmp / "ExpSoftware.command").write_text('#!/bin/bash\necho "ran $1" > "$(dirname "$0")/cmd-ran"\n')
+                subprocess.run(["/bin/bash", str(tmp / "Student Organizer.command"), "x"], check=True, timeout=30)
+                self.assertEqual((tmp / "cmd-ran").read_text().strip(), "ran x")
+        self.assertTrue(os.access(PROJECT_ROOT / "Student Organizer.command", os.X_OK) or os.name != "posix")
+
+    def test_nobody_sees_the_old_name(self):
+        """Catches: "Student Organizer" left in a title, dialog, launcher or the README after the
+        rename to ExpSoftware. Allowed: the forwarding launchers' own file names, and the lines that
+        explain the old name in the README."""
+        files = [*PACKAGE.glob("*.py"), PROJECT_ROOT / "ExpSoftware.pyw", PROJECT_ROOT / "ExpSoftware.command",
+                 PROJECT_ROOT / "build_mac.sh", PROJECT_ROOT / "build_exe.ps1",
+                 PROJECT_ROOT / ".github" / "workflows" / "release.yml"]
+        for path in files:
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if path.name == "compat.py" and "Student Organizer.app" in line:
+                    continue   # explains why the program inside an old install has another name
+                self.assertNotIn("Student Organizer", line, f"{path.name}:{number}")
+        self.assertEqual(app.APP_TITLE, "ExpSoftware")
+
+    def test_internal_ids_keep_their_old_text(self):
+        """Catches: the settings folder, bundle id or taskbar id being "tidied" to the new name, which
+        would make every installed copy forget its data folder or lose its permissions and taskbar pin."""
+        self.assertEqual(config.APP_NAME, "StudentOrganizer")
+        self.assertIn("--osx-bundle-identifier local.studentorganizer.app", self.read("build_mac.sh"))
+        self.assertIn('"StudentOrganizer.App"', self.read("student_organizer/compat.py"))
+        self.assertIn("Logs/StudentOrganizer", self.read("ExpSoftware.command"))
 
     def test_version_number_looks_like_a_version(self):
         """Catches: the version shown in Help > About being blanked or mangled."""

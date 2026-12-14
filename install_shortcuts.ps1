@@ -1,14 +1,15 @@
-# Creates Start Menu and Desktop shortcuts for Student Organizer.
-# Uses the built exe if it exists (dist\StudentOrganizer.exe),
+# Creates Start Menu and Desktop shortcuts for ExpSoftware.
+# Uses the built exe if it exists (dist\ExpSoftware.exe),
 # otherwise launches the source with pythonw.exe (no console window).
 #
 # Run:  powershell -ExecutionPolicy Bypass -File install_shortcuts.ps1
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
-$name = "Student Organizer"
+$name = "ExpSoftware"
+$oldName = "Student Organizer"   # the shortcut name before the rename
 $icon = Join-Path $root "assets\app.ico"
-$exe  = Join-Path $root "dist\StudentOrganizer.exe"
+$exe  = Join-Path $root "dist\ExpSoftware.exe"
 
 if (Test-Path $exe) {
     $target = $exe
@@ -23,7 +24,7 @@ if (Test-Path $exe) {
     }
     if (-not (Test-Path $pythonw)) { throw "Couldn't find pythonw.exe. Is Python installed?" }
     $target = $pythonw
-    $arguments = "`"" + (Join-Path $root "Student Organizer.pyw") + "`""
+    $arguments = "`"" + (Join-Path $root "ExpSoftware.pyw") + "`""
     $workdir = $root
 }
 
@@ -34,9 +35,14 @@ $places = @(
 )
 foreach ($dir in $places) {
     # Shortcuts made under the app's earlier, longer name ("<something> Student Organizer").
-    Get-ChildItem -Path $dir -Filter "* $name.lnk" -ErrorAction SilentlyContinue | ForEach-Object {
+    Get-ChildItem -Path $dir -Filter "* $oldName.lnk" -ErrorAction SilentlyContinue | ForEach-Object {
         Remove-Item $_.FullName
         Write-Host "Removed old shortcut: $($_.FullName)"
+    }
+    $before = Join-Path $dir "$oldName.lnk"
+    if (Test-Path $before) {
+        Remove-Item $before
+        Write-Host "Replaced the shortcut made under the old name: $before"
     }
     $lnk = $shell.CreateShortcut((Join-Path $dir "$name.lnk"))
     $lnk.TargetPath = $target
@@ -47,4 +53,4 @@ foreach ($dir in $places) {
     $lnk.Save()
     Write-Host "Created shortcut: $(Join-Path $dir "$name.lnk")"
 }
-Write-Host "`nDone. Search 'Student Organizer' in the Start menu, or use the Desktop icon. You can right-click it to pin to the taskbar."
+Write-Host "`nDone. Search 'ExpSoftware' in the Start menu, or use the Desktop icon. You can right-click it to pin to the taskbar."

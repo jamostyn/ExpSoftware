@@ -9,7 +9,7 @@ from unittest import mock
 
 from student_organizer import compat, richtext
 from student_organizer.richtext import dump, from_html, load, plain, style_of, tags_of
-from tests.helpers import needs_real_mac_apps
+from tests.helpers import ON_GITHUB, needs_real_mac_apps
 
 
 def styles(runs):
@@ -183,7 +183,7 @@ class Clipboard(unittest.TestCase):
         runs = from_html(compat._mac_clipboard_html(name))
         self.assertEqual(styles(runs)["Bold"], {"family": "Helvetica", "size": 14, "b": True})
 
-    @unittest.skipUnless(sys.platform == "win32" and os.environ.get("GITHUB_ACTIONS"),
+    @unittest.skipUnless(sys.platform == "win32" and ON_GITHUB,
                          "uses the real clipboard: only on GitHub's Windows machines")
     def test_windows_reads_html_from_the_real_clipboard(self):
         """Catches: the Windows clipboard reader failing (it talks to Windows directly)."""

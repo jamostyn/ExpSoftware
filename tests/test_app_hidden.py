@@ -6,77 +6,42 @@ from the hidden window with wait_window() replaced by a script that fills them i
 so they stay hidden and never wait for a person. If this computer has no usable Tk, these tests are skipped.
 """
 
-import shutil
-import tempfile
-import tkinter as tk
 import unittest
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
 from student_organizer import app as appm
+from student_organizer import todos
+from student_organizer.contact_roles import ROLE_COUNSELOR, ROLE_PRIMARY
 from student_organizer.contacts import SELF
 from student_organizer.practice import CompletionDialog
 from student_organizer.widgets import FormDialog, form_keys
-from tests.helpers import IN_SANDBOX, INDIA,LOS_ANGELES, NEW_YORK, computer_in, write_outline
+from tests.app_case import AppCase
+from tests.helpers import INDIA, LOS_ANGELES, NEW_YORK, computer_in
+from tests.window_checks import descendants
+
+REAL_STARTUP = appm.App._startup        # AppCase replaces it
+TIMERS, DONT_WAIT = 8, 2                # Tcl's TCL_TIMER_EVENTS and TCL_DONT_WAIT
 
 
-REAL_STARTUP = appm.App._startup        # setUpClass replaces it
+class StartingTheApp(unittest.TestCase):
+    def test_the_window_is_shown_once_it_is_built(self):
+        """Catches: the app starting with no window at all. App() stays hidden (so tests can
+        build it unseen), and only main() shows it."""
+        with mock.patch.object(appm, "App") as app, mock.patch.object(appm, "enable_dpi_awareness"):
+            appm.main([])
+        self.assertEqual([c[0] for c in app.mock_calls], ["", "().deiconify", "().mainloop"])
 
 
-class HiddenApp(unittest.TestCase):
+class HiddenApp(AppCase):
     @classmethod
     def setUpClass(cls):
-        # The start-up prompt runs on a timer. On some Macs (Tk 8.6 with Python 3.10)
-        # merely opening a form sets the timer off, and the prompt waits for a click.
-        startup = mock.patch.object(appm.App, "_startup", lambda self: None)
-        startup.start()
-        cls.addClassCleanup(startup.stop)
-        if IN_SANDBOX:
-            raise unittest.SkipTest("needs window")
-        try:
-            with mock.patch.object(appm.updates, "is_dev_copy", return_value=True):
-                cls.app = appm.App()
-        except tk.TclError as exc:
-            raise unittest.SkipTest(f"Tk is not usable here: {exc}") from None
-        cls.app.withdraw()
-        cls.tmp = Path(tempfile.mkdtemp(prefix="so-app-test-"))
-        assert cls.app._open_db(cls.tmp / "data")
-        db = cls.db = cls.app.db
-
-        cls.sid = db.add_student(name="Made-up Ana", preferred_name="Annie",
-                                 grad_date="2028", active=1)
-        db.add_subject("Subject A")
-        db.set_student_subjects(cls.sid, ["Subject A"])
-        db.set_student_contacts(cls.sid, [
-            {"relationship": SELF, "email": "ana@example.com"},
-            {"relationship": "Mother", "name": "Pat", "email": "pat@example.com"}])
-        db.add_meeting(cls.sid, meeting_at="2026-11-15 16:30", duration_min=90,
-                       title="Algebra", ai_summary="made-up summary", subject="Subject A")
-        db.add_message(cls.sid, sent_at="2026-11-16 10:00", recipient="Pat",
-                       channel="Email", subject="Update", body="made-up message")
-
-        from student_organizer import importers
-        rows, _ = importers.parse_problem_file(write_outline(cls.tmp / "outline.csv"))
-        cls.set_id = db.add_problem_set("Made-up Set")
-        db.add_problems_bulk(cls.set_id, rows)
-        cls.pids = [p["id"] for p in db.list_problems(cls.set_id)]
-        p1, p2, p3, p4, _p5 = cls.pids
-        # p1: exactly 80% (4 of 5)   p2: 75% (3 of 4)   p3: planned   p4: done, no count
-        db.add_attempt(cls.sid, problem_id=p1, attempted_at="2026-11-15 16:30",
-                       context="Session", num_questions=5, num_missed=1)
-        db.add_attempt(cls.sid, problem_id=p2, attempted_at="2026-11-15 16:30",
-                       context="Homework", num_questions=4, num_missed=1)
-        db.add_plan_item(cls.sid, p3, "Homework")
-        db.add_attempt(cls.sid, problem_id=p4, attempted_at="2026-11-15 16:30")
-
-        cls.app.student_id = cls.sid
-        cls.app._load_students()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.app._quit()
-        shutil.rmtree(cls.tmp, ignore_errors=True)
+        # Whatever the app does, its window can't come up on the owner's screen here.
+        shown = mock.patch.object(appm.App, "deiconify")
+        cls.shown = shown.start()
+        cls.addClassCleanup(shown.stop)
+        super().setUpClass()
 
     def setUp(self):
         self.app.show_var.set("All")
@@ -93,17 +58,52 @@ class HiddenApp(unittest.TestCase):
 
     # -- the window itself ---------------------------------------------------
     def test_window_stays_hidden(self):
-        """Catches: a change that makes the tests pop a window onto the owner's screen."""
+        """Catches: a change that makes the tests pop a window onto the owner's screen, such as
+        App() showing itself on a timer: on some Macs opening a form sets timers off."""
+        for _ in range(50):
+            self.app.tk.dooneevent(TIMERS | DONT_WAIT)
+        self.shown.assert_not_called()
         self.assertEqual(self.app.winfo_viewable(), 0)
 
-    def test_tab_order(self):
-        """Catches: tabs being reordered while app.py still switches to them by
-        number (select(1) = Sessions, select(2) = Parent Messages, select(3) = Practice,
-        App.TODO_TAB = To-do). The To-do title carries a count, e.g. "To-do (3)"."""
-        tabs = self.app.tabs
-        self.assertEqual([tabs.tab(i, "text").split(" (")[0] for i in range(tabs.index("end"))],
-                         ["Overview", "Sessions", "Parent Messages", "Practice", "To-do"])
-        self.assertEqual(tabs.tab(self.app.TODO_TAB, "text").split(" (")[0], "To-do")
+    def test_tabs_group_like_with_like(self):
+        """Catches: the To-do list (all students) going back into the row of tabs that
+        belong to one student, or those tabs changing with the selection. The row for the
+        chosen student is Overview / Sessions / Notes / Parent messages / Practice / To-do; the row above it
+        is Students / All to-dos, and choosing another student leaves that row as it was."""
+        app = self.app
+        names = lambda nb: [nb.tab(i, "text").split(" (")[0] for i in range(nb.index("end"))]
+        mine = ["Overview", "Sessions", "Notes", "Parent messages", "Practice", "To-do"]
+        self.assertEqual(names(app.tabs), mine)
+        self.assertEqual(names(app.main_tabs), ["Students", "All to-dos"])
+        before = [app.main_tabs.tab(i, "text") for i in range(app.main_tabs.index("end"))]
+        other = self.db.add_student(name="Made-up Cy")
+        try:
+            app._show_student(other)
+            self.assertEqual([app.main_tabs.tab(i, "text") for i in
+                              range(app.main_tabs.index("end"))][0], before[0])
+            self.assertEqual(names(app.tabs), mine)
+        finally:
+            self.db.delete_student(other)
+            app.student_id = self.sid
+            app._load_students()
+
+    def test_menus_group_like_with_like(self):
+        """Catches: a menu mixing what covers every student with what is done to the chosen
+        one (the subject and tag lists, problem library and email templates once sat under
+        Student; the Practice menu held only the library)."""
+        menubar = self.app.nametowidget(self.app.cget("menu"))
+        menus = {menubar.entrycget(i, "label"): menubar.nametowidget(menubar.entrycget(i, "menu"))
+                 for i in range(menubar.index("end") + 1)}
+        labels = lambda m: [m.entrycget(i, "label") for i in range(m.index("end") + 1)
+                            if m.type(i) == "command"]
+        self.assertEqual(list(menus), ["File", "All students", "Selected student", "Help"])
+        self.assertEqual(labels(menus["All students"]),
+                         ["New student…", "Add to-do (any student)…", "Subject list…", "Tag list…",
+                          "Problem library…", "Email templates…"])
+        self.assertEqual(labels(menus["Selected student"]),
+                         ["Edit student…", "Log session…", "Log parent message…",
+                          "Write update…", "Add to-do…", "Log assignment completion…",
+                          "Delete student…"])
 
     def test_message_form_matches_what_the_database_saves(self):
         """Catches: a box added to the parent-message form that is silently never saved."""
@@ -115,7 +115,7 @@ class HiddenApp(unittest.TestCase):
         the removed School / Parent / Notes boxes coming back."""
         keys = [f["key"] for f in self.app._student_fields()]
         self.assertEqual(set(keys) - set(self.db.STUDENT_FIELDS),
-                         {"subjects", "tags", "contacts", "email"})
+                         {"subjects", "tags", "contacts", "email", "primary_parent", "counselor"})
         self.assertEqual(keys[-1], "active")
 
     # -- header and overview -------------------------------------------------
@@ -136,8 +136,8 @@ class HiddenApp(unittest.TestCase):
         info = {k: v.get() for k, v in self.app.info_vars.items()}
         self.assertEqual(info["up_next"], "Homework: Linear Equations › Hard 1")
         self.assertEqual(info["grad"], "Class of 2028")
-        self.assertEqual(info["contacts"], f"Annie ({SELF})  ·  ana@example.com\n"
-                                           "Pat (Mother)  ·  pat@example.com")
+        self.assertEqual(info["contacts"], "Pat (Mother)  ·  pat@example.com\n"    # primary parent first
+                                           f"Annie ({SELF})  ·  ana@example.com")
 
     def test_message_goes_to_a_parent_before_the_student(self):
         """Catches: 'Log parent message' defaulting to the student, or the To box
@@ -163,17 +163,23 @@ class HiddenApp(unittest.TestCase):
     def run_forms(self, action, *scripts, kind=FormDialog):
         """Run action(); each form it opens, in order, is handed to the next script."""
         pending = list(scripts)
-        viewable = []
+        viewable, states = [], []
 
         def fill(form, _window=None):
             viewable.append(form.winfo_viewable())
-            pending.pop(0)(form)
-            if form.winfo_exists():
-                form.destroy()
+            states.append((form.title(), form.wm_state(), form.winfo_viewable(),
+                           form.winfo_toplevel().master.winfo_viewable()
+                           if form.winfo_toplevel().master else None))
+            try:
+                pending.pop(0)(form)
+            finally:        # a form left open keeps the grab, and later tests fail for no reason
+                if form.winfo_exists():
+                    form.destroy()
         with mock.patch.object(kind, "wait_window", fill):
             action()
         self.assertEqual(pending, [], "a form never opened")
-        self.assertEqual(set(viewable), {0}, "a form appeared on screen")
+        self.assertEqual(set(viewable), {0}, "a form appeared on screen; (title, wm state, viewable, "
+                         f"its parent window viewable) of each form: {states}")
 
     @staticmethod
     def type_in(form, **values):
@@ -202,14 +208,15 @@ class HiddenApp(unittest.TestCase):
             form._ok()
 
         # Forms open in this order: student, then the three contact forms inside it.
-        self.run_forms(self.app._add_student, new_student, add_mother, add_self, cancel)
-        sid = self.app.student_id
+        before = {r["id"] for r in self.db.list_students(include_inactive=True)}
         try:
+            self.run_forms(self.app._add_student, new_student, add_mother, add_self, cancel)
+            sid = self.app.student_id
             self.assertNotEqual(sid, self.sid)
             self.assertEqual(self.db.get_student(sid)["preferred_name"], "Bobby")
             self.assertEqual([tuple(c)[2:] for c in self.db.list_contacts(sid)],
-                             [("Mother", "Mo", "mo@example.com", ""),
-                              (SELF, "", "", "555-0101")])
+                             [("Mother", "Mo", "mo@example.com", "", ""),
+                              (SELF, "", "", "555-0101", "")])
 
             def edit_student(form):
                 box = form._widgets["contacts"][1]["box"]
@@ -228,10 +235,11 @@ class HiddenApp(unittest.TestCase):
                 form._ok()
             self.run_forms(self.app._edit_student, edit_student, change_phone)
             self.assertEqual([tuple(c)[2:] for c in self.db.list_contacts(sid)],
-                             [(SELF, "", "", "555-0199")])
+                             [(SELF, "", "", "555-0199", "")])
         finally:
-            if sid != self.sid:
-                self.db.delete_student(sid)
+            for r in self.db.list_students(include_inactive=True):
+                if r["id"] not in before:
+                    self.db.delete_student(r["id"])
             self.app.student_id = self.sid
             self.app._load_students()
 
@@ -369,7 +377,7 @@ class HiddenApp(unittest.TestCase):
         folder, the update not remembered, or it not logged under Parent messages."""
         from student_organizer import email_update
         self.db.set_templates([{"name": "Long", "text": "Unused [My update]"},
-                               {"name": "Short", "text": "Hi,\n\nNews about [Preferred name] "
+                               {"name": "Short", "text": "Hi [Recipients],\n\nNews about [Preferred name] "
                                                          "([Sessions]).\n\n[My update]\n\nBye"}])
         messages_before = {m["id"] for m in self.db.list_messages(self.sid)}
         win = email_update.UpdateWindow(self.app, self.db, self.sid)
@@ -377,14 +385,15 @@ class HiddenApp(unittest.TestCase):
             self.assertFalse(win.winfo_viewable())
             ticked = [s["title"] for s in win.chosen_sessions()]
             self.assertEqual(ticked, ["Algebra"])            # no update yet: every past one
-            self.assertEqual([c["name"] for c in win.chosen_contacts()], ["Pat"])  # not self
+            self.assertEqual([c["name"] for c in win.recipients().to], ["Pat"])    # not self
+            self.assertEqual(win.recipients().cc, [])
             self.assertEqual(list(win.template_combo["values"]), ["Long", "Short"])
             win.template_var.set("Short")
             win.update_box.set("Made-up progress words.")
             win.write()
-            self.assertEqual(win.to_var.get(), "pat@example.com")
+            self.assertEqual((win.to_var.get(), win.cc_var.get()), ("pat@example.com", ""))
             email = win.email_box.get()
-            self.assertEqual(email, "Hi,\n\nNews about Annie (Nov 15 (Subject A)).\n\n"
+            self.assertEqual(email, "Hi Pat,\n\nNews about Annie (Nov 15 (Subject A)).\n\n"
                                     "Made-up progress words.\n\nBye")
             self.assertEqual(win.pdf_path.parent, self.tmp / "data" / "updates" / "Made-up Ana")
             self.assertTrue(win.pdf_path.read_bytes().startswith(b"%PDF"))
@@ -392,7 +401,9 @@ class HiddenApp(unittest.TestCase):
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["pdf_file"], f"updates/Made-up Ana/{win.pdf_path.name}")
             logged = [m for m in self.db.list_messages(self.sid) if m["id"] not in messages_before]
-            self.assertEqual([(m["recipient"], m["body"]) for m in logged], [("Pat", email)])
+            self.assertEqual([(m["recipient"], m["cc"], m["body"]) for m in logged],
+                             [("Pat", "", email)])
+            self.assertEqual((rows[0]["recipients"], rows[0]["cc"]), ("pat@example.com", ""))
             with mock.patch.object(win, "clipboard_append") as put, \
                     mock.patch.object(win, "clipboard_clear"):
                 win.copy(win.to_var.get())
@@ -447,7 +458,10 @@ class HiddenApp(unittest.TestCase):
                 win.save()
             warn.assert_called_once()
             win.name_var.set("First")
+            self.assertEqual(win.word_var.get(), "Everyone")
+            win.word_var.set("All")
             win.save()
+            self.assertEqual(self.db.get_several_word(), "All")
             self.assertEqual(self.db.get_templates(), [
                 {"name": "First", "text": "one, edited"},
                 {"name": "Second", "text": "Hi [Last name]"}])
@@ -455,6 +469,7 @@ class HiddenApp(unittest.TestCase):
             if win.winfo_exists():
                 win.destroy()
             self.db.set_templates([])
+            self.db.set_several_word("")
 
     def test_student_missing_a_counselor_is_flagged_until_one_is_added(self):
         """Catches: the ⚠ column or the header line not showing a missing contact, or
@@ -465,7 +480,8 @@ class HiddenApp(unittest.TestCase):
         old = [dict(c) for c in self.db.list_contacts(self.sid)]
         try:
             self.db.set_student_contacts(self.sid, old + [
-                {"relationship": "Counselor", "name": "Sam", "email": "sam@example.com"}])
+                {"relationship": "Counselor", "name": "Sam", "email": "sam@example.com",
+                 "role": ROLE_COUNSELOR}])
             app._after_change()
             self.assertEqual(app.students.tree.set(str(self.sid), "flag"), "")
             self.assertNotIn("Missing", app.subheader.cget("text"))
@@ -473,24 +489,451 @@ class HiddenApp(unittest.TestCase):
             self.db.set_student_contacts(self.sid, old)
             app._after_change()
 
+    def test_the_marks_clear_the_flag_the_header_note_and_the_to_do_in_every_combination(self):
+        """Catches: a mark ('No parent' or 'No counselor') clearing only some of the three signs
+        (the warning in the student list, the 'Missing' note in the header, the automatic
+        to-do), hiding the other contact's missing sign too, or both marks together still
+        flagging something."""
+        app = self.app
+        old = [dict(c) for c in self.db.list_contacts(self.sid)]
+        self.db.set_student_contacts(self.sid, [])          # neither contact is on file
+        try:
+            for no_parent in (0, 1):
+                for no_counselor in (0, 1):
+                    with self.subTest(no_parent=no_parent, no_counselor=no_counselor):
+                        self.db.update_student(self.sid, no_parent=no_parent,
+                                              no_counselor=no_counselor)
+                        app._after_change()
+                        missing = ([] if no_parent else ["a parent contact"]) + (
+                            [] if no_counselor else ["a counselor contact"])
+                        self.assertEqual(app.students.tree.set(str(self.sid), "flag"),
+                                         "⚠" if missing else "")
+                        note = app.subheader.cget("text")
+                        if missing:
+                            self.assertIn("Missing " + " and ".join(missing), note)
+                        else:
+                            self.assertNotIn("Missing", note)
+                        asked = [t.text for t in todos.automatic(self.db)
+                                 if t.student_id == self.sid and t.text.startswith("Add a")]
+                        self.assertEqual(asked, [f"Add {' and '.join(missing)}"] if missing else [])
+        finally:
+            self.db.update_student(self.sid, no_parent=0, no_counselor=0)
+            self.db.set_student_contacts(self.sid, old)
+            app._after_change()
+
+    def test_ticking_a_no_box_greys_the_boxes_and_keeps_what_was_typed(self):
+        """Catches: ticking 'No parent' or 'No counselor' erasing the details typed (or the saved
+        ones), saving the student losing them, or unticking not bringing the boxes back."""
+        for section, mark, role, relationship in (
+                ("primary_parent", "no_parent", ROLE_PRIMARY, "Mother"),
+                ("counselor", "no_counselor", ROLE_COUNSELOR, "School counselor")):
+            old = [dict(c) for c in self.db.list_contacts(self.sid)]
+
+            def tick(form):
+                box = form._widgets[section][1]
+                box.set({"relationship": relationship, "name": "Ann", "email": "ann@example.com",
+                         "phone": "555-0102"})
+                box.none_var.set(True)
+                box._sync()
+                self.assertTrue(box.phone.number_entry.instate(["disabled"]))
+                self.assertTrue(all(e.instate(["disabled"]) for e in box._entries))
+                self.assertEqual(box.get()["name"], "Ann")          # still there while greyed
+                self.assertTrue(box.get()[mark])
+                form._ok()
+
+            def untick(form):
+                box = form._widgets[section][1]
+                self.assertTrue(box.none_var.get())
+                self.assertEqual(box.get()["name"], "Ann")
+                box.none_var.set(False)
+                box._sync()
+                self.assertTrue(box.phone.number_entry.instate(["!disabled"]))
+                self.assertTrue(all(e.instate(["!disabled"]) for e in box._entries))
+                form._ok()
+            with self.subTest(section):
+                try:
+                    self.run_forms(self.app._edit_student, tick)
+                    kept = [(c["relationship"], c["name"], c["role"])
+                            for c in self.db.list_contacts(self.sid)]
+                    self.assertIn((relationship, "Ann", role), kept)
+                    self.assertEqual(self.db.get_student(self.sid)[mark], 1)
+                    self.run_forms(self.app._edit_student, untick)
+                    self.assertEqual(self.db.get_student(self.sid)[mark], 0)
+                finally:
+                    self.db.update_student(self.sid, no_parent=0, no_counselor=0)
+                    self.db.set_student_contacts(self.sid, old)
+                    self.app._after_change()
+
+    def test_with_no_parent_ticked_nobody_starts_in_to_but_the_parent_can_be_chosen(self):
+        """Catches: details left in the greyed Primary parent boxes starting in To of Write
+        update, the parent then being impossible to choose, or the log-message form offering
+        the greyed parent as its default recipient."""
+        from student_organizer import email_update
+        old = [dict(c) for c in self.db.list_contacts(self.sid)]
+        self.db.set_student_contacts(self.sid, [*old, {"relationship": "Father", "name": "Lee",
+                                                       "email": "lee@example.com", "role": ""}])
+        self.db.update_student(self.sid, no_parent=1)
+        win = email_update.UpdateWindow(self.app, self.db, self.sid)
+        try:
+            self.assertEqual(win.recipients().to, [])
+            for contact, var in win.contact_choices:
+                if contact["role"] == ROLE_PRIMARY:
+                    var.set("to")                                # chosen by hand
+            self.assertEqual([c["name"] for c in win.recipients().to], ["Pat"])
+            self.assertEqual(self.app._message_fields()[1][0], "Lee")
+        finally:
+            win.destroy()
+            self.db.update_student(self.sid, no_parent=0)
+            self.db.set_student_contacts(self.sid, old)
+            self.app._after_change()
+
+    def test_primary_parent_and_counselor_boxes_save_with_their_marks(self):
+        """Catches: the Primary parent or Counselor box not saving, the marks lost when the
+        student is saved again for another reason, a half phone number being saved, or an old
+        phone note being cut when only the name changed or impossible to remove."""
+        def fill(form):
+            form._widgets["primary_parent"][1].set({"relationship": "Stepmother", "name": "Joy",
+                                                    "email": "joy@example.com",
+                                                    "phone": "call after 5"})
+            box = form._widgets["counselor"][1]
+            box.set({"name": "Ann", "email": "ann@example.com"})
+            box.phone.number.set("5551234567")
+            form._ok()
+        try:
+            self.run_forms(self.app._edit_student, fill)
+            rows = {c["role"]: c for c in self.db.list_contacts(self.sid)}
+            self.assertEqual((rows[ROLE_PRIMARY]["relationship"], rows[ROLE_PRIMARY]["phone"]),
+                             ("Stepmother", "call after 5"))
+            self.assertEqual((rows[ROLE_COUNSELOR]["relationship"], rows[ROLE_COUNSELOR]["phone"]),
+                             ("Counselor", "+1 (555) 123-4567"))
+
+            def rename(form):
+                self.type_in(form, preferred_name="Annie")
+                form._ok()
+            self.run_forms(self.app._edit_student, rename)           # an unrelated save
+            again = {c["role"]: c for c in self.db.list_contacts(self.sid)}
+            self.assertEqual(again[ROLE_PRIMARY]["phone"], "call after 5")
+            self.assertEqual(again[ROLE_COUNSELOR]["phone"], "+1 (555) 123-4567")
+
+            def remove_note(form):
+                primary = form._widgets["primary_parent"][1].phone
+                self.assertEqual(primary.remove_button.winfo_manager(), "grid")
+                self.assertEqual(form._widgets["counselor"][1].phone.remove_button.winfo_manager(), "")
+                primary.remove_button.invoke()
+                form._ok()
+            self.run_forms(self.app._edit_student, remove_note)
+            again = {c["role"]: c for c in self.db.list_contacts(self.sid)}
+            self.assertEqual(again[ROLE_PRIMARY]["phone"], "")
+
+            def half_number(form):
+                form._widgets["counselor"][1].phone.number.set("555")
+                form._ok()
+                self.assertTrue(form.winfo_exists())               # refused: stays open
+            with mock.patch("student_organizer.widgets.messagebox.showerror") as err:
+                self.run_forms(self.app._edit_student, half_number)
+            self.assertIn("10 digits", err.call_args[0][1])
+        finally:
+            self.db.set_student_contacts(self.sid, [
+                {"relationship": SELF, "email": "ana@example.com"},
+                {"relationship": "Mother", "name": "Pat", "email": "pat@example.com",
+                 "role": ROLE_PRIMARY}])
+            self.app._after_change()
+
+    def test_write_update_puts_people_in_to_or_cc_and_keeps_them_apart(self):
+        """Catches: a CC person landing in To (or the stored update and the parent-message log
+        mixing them), a CC list with nobody in To not warning, an empty CC looking like an error
+        (its Copy button must be off), or Copy giving the wrong address line."""
+        from student_organizer import email_update
+        win = email_update.UpdateWindow(self.app, self.db, self.sid)
+        messages_before = {m["id"] for m in self.db.list_messages(self.sid)}
+        try:
+            by_name = {c["name"] or c["relationship"]: v for c, v in win.contact_choices}
+            self.assertEqual(by_name["Pat"].get(), "to")
+            self.assertEqual(by_name[SELF].get(), "none")
+            by_name["Pat"].set("none")
+            by_name[SELF].set("cc")
+            win._update_note()
+            self.assertIn("Nobody is in To", win.recipient_note.cget("text"))   # a warning, not a stop
+            by_name["Pat"].set("to")
+            win._update_note()
+            self.assertEqual(win.recipient_note.cget("text"), "")
+            by_name[SELF].set("cc")
+            win.update_box.set("Words.")
+            win.write()
+            self.assertEqual((win.to_var.get(), win.cc_var.get()),
+                             ("pat@example.com", "ana@example.com"))
+            copied = []
+            with mock.patch.object(win, "clipboard_append", copied.append), \
+                    mock.patch.object(win, "clipboard_clear"):
+                win.copy(win.cc_var.get())
+            self.assertEqual(copied, ["ana@example.com"])
+            row = self.db.list_updates(self.sid)[0]
+            self.assertEqual((row["recipients"], row["cc"]), ("pat@example.com", "ana@example.com"))
+            logged = [m for m in self.db.list_messages(self.sid) if m["id"] not in messages_before]
+            self.assertEqual([(m["recipient"], m["cc"]) for m in logged], [("Pat", "Made-up Ana")])
+        finally:
+            win.destroy()
+            self.db.conn.execute("DELETE FROM updates")
+            for m in self.db.list_messages(self.sid):
+                if m["id"] not in messages_before:
+                    self.db.delete_message(m["id"])
+            self.db.conn.commit()
+            self.app._load_messages()
+            self.app._after_change()
+
+    def test_an_empty_cc_looks_empty_not_wrong(self):
+        """Catches: an empty CC drawn as an error (red text) or its Copy button still working."""
+        from student_organizer import email_update
+        win = email_update.UpdateWindow(self.app, self.db, self.sid)
+        try:
+            win._result("pat@example.com", "", "text", Path("Made-up.pdf"))
+            labels = [w for w in descendants(win.body) if w.winfo_class() == "TLabel"
+                      and w.cget("text") == "Nobody is CC'd"]
+            self.assertEqual(len(labels), 1)
+            self.assertNotEqual(str(labels[0].cget("foreground")), email_update.PROBLEM)
+            copies = [w for w in descendants(win.body) if w.winfo_class() == "TButton"
+                      and w.cget("text") == "Copy"]
+            self.assertEqual([c.instate(["disabled"]) for c in copies], [False, True])    # To, CC
+        finally:
+            win.destroy()
+
+    def _todo_case(self):
+        """Ana (selected) and Ben, with nothing hand-added; undone by the caller's cleanup."""
+        app = self.app
+        other = self.db.add_student(name="Made-up Ben")
+        self.addCleanup(self._todo_cleanup, other)
+        app._after_change()
+        return app, other
+
+    def _todo_cleanup(self, other):
+        app = self.app
+        for t in self.db.list_todos(include_done=True):
+            self.db.delete_todo(t["id"])
+        self.db.delete_student(other)
+        for tab in (app.todo_tab, app.student_todos):
+            tab.today = date.today
+        app.student_id = self.sid
+        app._load_students()
+        app._after_change()
+        app.main_tabs.select(app.students_page)
+        app.tabs.select(app.overview_tab)
+
+    def _row(self, tab, text):
+        return next(i for i, t in tab.items.items() if t.text == text)
+
+    def test_student_to_do_tab_and_all_to_dos_are_one_list_seen_twice(self):
+        """Catches: a to-do added, edited, ticked or deleted in one list not showing in the other
+        at once, the student's tab showing another student's or a nobody's to-do, the student's
+        form asking who it is about (or saving it about someone else), and the tab titles not
+        following."""
+        app, other = self._todo_case()
+        mine, everyone = app.student_todos, app.todo_tab
+        self.assertEqual([c for c in mine.tree["columns"]], ["what", "due", "kind"])
+        self.assertIn("student", everyone.tree["columns"])
+
+        def fill(text, due=""):
+            def go(form):
+                self.assertNotIn("student", form._widgets)         # about this student, no question
+                form._widgets["text"][1].set(text)
+                form._widgets["due"][1].set(due)
+                form._ok()
+            return go
+        self.run_forms(mine.add, fill("Print sheet", "12/31/2026"))
+        self.db.add_todo("Ben's", other)
+        self.db.add_todo("Nobody's")
+        app._reload_todos()
+        text = lambda tab: [t.text for t in tab.items.values() if t.kind == "Mine"]
+        self.assertEqual(text(mine), ["Print sheet"])
+        self.assertEqual(sorted(text(everyone)), ["Ben's", "Nobody's", "Print sheet"])
+        saved = next(t for t in self.db.list_todos() if t["text"] == "Print sheet")
+        self.assertEqual((saved["student_id"], saved["due"]), (self.sid, "2026-12-31"))
+        self.assertEqual(app.tabs.tab(mine, "text"),
+                         todos.tab_title("To-do", list(mine.items.values()), date.today()))
+        self.assertEqual(app.main_tabs.tab(everyone, "text"),
+                         todos.tab_title("All to-dos", list(everyone.items.values()), date.today()))
+
+        # edit in All to-dos: the student's tab follows at once
+        everyone.tree.selection_set(self._row(everyone, "Print sheet"))
+        self.run_forms(everyone.edit, lambda f: (f._widgets["text"][1].set("Print the sheet"), f._ok()))
+        self.assertEqual(text(mine), ["Print the sheet"])
+        # tick it off on the student's tab: gone from both
+        mine.tree.selection_set(self._row(mine, "Print the sheet"))
+        mine.toggle_done()
+        self.assertEqual(text(mine), [])
+        self.assertNotIn("Print the sheet", text(everyone))
+        # show done in All to-dos, delete there: gone from the student's tab when shown too
+        everyone.show_done.set(True)
+        mine.show_done.set(True)
+        app._reload_todos()
+        self.assertEqual(text(mine), ["Print the sheet"])
+        everyone.tree.selection_set(self._row(everyone, "Print the sheet"))
+        with mock.patch("student_organizer.todo_tab.confirm", return_value=True):
+            everyone.delete()
+        self.assertEqual(text(mine), [])
+        everyone.show_done.set(False)
+        mine.show_done.set(False)
+
+    def test_student_tab_follows_the_selected_student(self):
+        """Catches: the student's To-do tab keeping the previous student's list after another
+        student is chosen, or showing everything when no student is selected."""
+        app, other = self._todo_case()
+        self.db.add_todo("Ana's", self.sid)
+        self.db.add_todo("Ben's", other)
+        app._show_student(other)
+        self.assertEqual({t.student_id for t in app.student_todos.items.values()}, {other})
+        app._show_student(self.sid)
+        self.assertEqual({t.student_id for t in app.student_todos.items.values()}, {self.sid})
+        self.assertIn("Ana's", [t.text for t in app.student_todos.items.values()])
+
+    def test_making_a_student_inactive_updates_all_to_dos_at_once(self):
+        """Catches: All to-dos (or its title) keeping an inactive student's to-do until something
+        else redoes it, or editing a to-do on the inactive student's own tab losing the student."""
+        app, other = self._todo_case()
+        self.addCleanup(app.show_inactive.set, False)
+        tid = self.db.add_todo("Ben's", other)
+        app.show_inactive.set(True)
+        app._show_student(other)
+        app.todo_tab.reload()
+        listed = lambda: "Ben's" in [t.text for t in app.todo_tab.items.values()]
+
+        def set_active(on):
+            def go(form):
+                form._widgets["active"][1].set(on)
+                form._ok()
+            self.run_forms(app._edit_student, go)
+        self.assertTrue(listed())
+        set_active(False)
+        self.assertFalse(listed())
+        self.assertEqual(app.main_tabs.tab(app.todo_tab, "text"), todos.tab_title(
+            "All to-dos", list(app.todo_tab.items.values()), date.today()))
+        mine = app.student_todos
+        mine.tree.selection_set(self._row(mine, "Ben's"))
+        self.run_forms(mine.edit, lambda f: f._ok())
+        self.assertEqual([t["student_id"] for t in self.db.list_todos() if t["id"] == tid], [other])
+        set_active(True)
+        self.assertTrue(listed())
+
+    def test_to_do_menu_entries_open_the_right_list_and_form(self):
+        """Catches: Selected student > Add to-do… saving about nobody or about the wrong
+        student, or All students > Add to-do (any student)… not asking who it is about."""
+        app, other = self._todo_case()
+
+        def about_nobody(form):
+            self.assertIn("student", form._widgets)
+            form._widgets["text"][1].set("From the menu")
+            form._widgets["student"][1].set("(none)")
+            form._ok()
+        self.run_forms(app._add_any_todo, about_nobody)
+        self.assertEqual(app.main_tabs.select(), str(app.todo_tab))
+        app.main_tabs.select(app.students_page)
+
+        def just_text(form):
+            self.assertNotIn("student", form._widgets)
+            form._widgets["text"][1].set("For Ana")
+            form._ok()
+        self.run_forms(app._add_student_todo, just_text)
+        self.assertEqual(app.tabs.select(), str(app.student_todos))
+        got = {t["text"]: t["student_id"] for t in self.db.list_todos()}
+        self.assertEqual(got, {"From the menu": None, "For Ana": self.sid})
+
+    def test_deadlines_show_in_words_sort_and_turn_overdue_at_midnight(self):
+        """Catches: overdue or due-today shown by colour only, the soonest deadline not first,
+        the overdue count missing from the tab title, the list not following the computer's date
+        after midnight, and a ticked-off to-do still counted overdue."""
+        app, other = self._todo_case()
+        tab = app.student_todos
+        self.db.add_todo("later", self.sid, "2026-12-20")
+        self.db.add_todo("soon", self.sid, "2026-12-14")
+        self.db.add_todo("no date", self.sid)
+        finished = self.db.add_todo("finished", self.sid, "2026-12-01")
+        self.db.set_todo_done(finished, True)
+        day = {"now": date(2026, 12, 13)}
+        for t in (app.todo_tab, tab):
+            t.today = lambda: day["now"]
+        tab.reload()
+        mine = lambda: [(t.text, tab.tree.set(i, "due")) for i, t in tab.items.items()
+                        if t.kind == "Mine"]
+        self.assertEqual(mine(), [("soon", "Dec 14"), ("later", "Dec 20"), ("no date", "")])
+        self.assertEqual(tuple(tab.tree.item(self._row(tab, "soon"), "tags")), ())
+        day["now"] = date(2026, 12, 14)              # midnight passes with the app open
+        app._show_tab(tab)
+        app._todos_maybe_shown()                     # the list is shown again
+        self.assertEqual(mine()[0], ("soon", "Today"))
+        day["now"] = date(2026, 12, 15)
+        tab.reload()
+        self.assertEqual(mine()[0], ("soon", "Overdue · Dec 14"))
+        self.assertEqual(tuple(tab.tree.item(self._row(tab, "soon"), "tags")), ("overdue",))
+        self.assertTrue(app.tabs.tab(tab, "text").endswith(", 1 overdue)"), app.tabs.tab(tab, "text"))
+        tab.show_done.set(True)
+        tab.reload()
+        self.assertEqual(tuple(tab.tree.item(self._row(tab, "finished"), "tags")), ("done",))
+        self.assertEqual(tab.tree.set(self._row(tab, "finished"), "due"), "Dec 1")
+        tab.show_done.set(False)
+
+    def test_a_date_that_is_not_a_date_is_refused_and_a_deadline_can_be_cleared(self):
+        """Catches: an impossible date being saved (or silently dropped), the form closing on it
+        with no message, and a deadline that can't be removed again."""
+        app, other = self._todo_case()
+        tab = app.student_todos
+        with mock.patch("student_organizer.widgets.messagebox.showerror") as shown:
+            def bad(form):
+                form._widgets["text"][1].set("Dated wrongly")
+                form._widgets["due"][1].set("2026-02-30")
+                form._ok()
+                self.assertTrue(form.winfo_exists())         # still open, for the person to fix
+                form._widgets["due"][1].set("12/31/2026")
+                form._ok()
+            self.run_forms(tab.add, bad)
+        self.assertEqual(shown.call_count, 1)
+        self.assertIn("not a date", shown.call_args[0][1])
+        self.assertEqual([t["due"] for t in self.db.list_todos()], ["2026-12-31"])
+        tab.tree.selection_set(self._row(tab, "Dated wrongly"))
+        self.run_forms(tab.edit, lambda f: (f._widgets["due"][1].set(""), f._ok()))
+        self.assertEqual([t["due"] for t in self.db.list_todos()], [""])
+
+    def test_two_students_with_one_name_are_told_apart_in_the_to_do_form(self):
+        """Catches: a to-do about the first of two same-named students being saved against the
+        second (the form once looked the student up by name)."""
+        app, other = self._todo_case()
+        twin = self.db.add_student(name="Made-up Ben")
+        self.addCleanup(self.db.delete_student, twin)
+        app._after_change()
+        labels = todos.student_labels([(s["id"], appm._display_name(s))
+                                       for s in self.db.list_students()])
+        first = next(label for label, sid in labels if sid == other)
+        second = next(label for label, sid in labels if sid == twin)
+        self.assertNotEqual(first, second)
+        for want, label in ((other, first), (twin, second)):
+            def pick(form, label=label):
+                form._widgets["text"][1].set(f"for {label}")
+                form._widgets["student"][1].set(label)
+                form._ok()
+            self.run_forms(app.todo_tab.add, pick)
+            saved = next(t for t in self.db.list_todos() if t["text"] == f"for {label}")
+            self.assertEqual(saved["student_id"], want)
+
     def test_todo_tab_lists_and_opens_where_the_work_is(self):
         """Catches: automatic to-dos not reaching the tab (or its count); opening an
-        update to-do not landing on that student's Parent Messages tab; or a hand-added
+        update to-do not landing on that student's Parent messages tab; or a hand-added
         to-do not being saved."""
         app = self.app
         other = self.db.add_student(name="Made-up Ben")
+        yesterday = datetime.now() - timedelta(days=1)
+        self.db.add_meeting(other, meeting_at=f"{yesterday:%Y-%m-%d %H:%M}", ai_summary="done")
         try:
             app._after_change()
             tab = app.todo_tab
             rows = {(t.student, t.text) for t in tab.items.values()}
-            self.assertIn(("Made-up Ben", "Send an update (nothing sent yet)"), rows)
+            self.assertIn(("Made-up Ben", "Send an update (1 session, nothing sent yet)"), rows)
             self.assertIn(("Made-up Ben", "Add a parent contact and a counselor contact"), rows)
-            self.assertEqual(app.tabs.tab(app.TODO_TAB, "text"), f"To-do ({len(tab.items)})")
+            self.assertEqual(app.main_tabs.tab(app.todo_tab, "text"),
+                             f"All to-dos ({len(tab.items)})")
             iid = next(i for i, t in tab.items.items()
                        if t.student == "Made-up Ben" and t.go == "messages")
             tab.tree.selection_set(iid)
             tab.open_selected()
-            self.assertEqual((app.student_id, app.tabs.index("current")), (other, 2))
+            self.assertEqual((app.student_id, app.main_tabs.select(), app.tabs.select()),
+                             (other, str(app.students_page), str(app.messages_tab)))
 
             def fill(form):
                 form._widgets["text"][1].set("Print the practice sheet")
@@ -506,7 +949,8 @@ class HiddenApp(unittest.TestCase):
             app.student_id = self.sid
             app._load_students()
             app._after_change()
-            app.tabs.select(0)
+            app.main_tabs.select(app.students_page)
+            app.tabs.select(app.overview_tab)
 
     def test_session_subject_is_automatic_with_one_and_chosen_with_several(self):
         """Catches: a one-subject student's session not getting that subject; a session
@@ -669,13 +1113,13 @@ class HiddenApp(unittest.TestCase):
             self.type_in(form, first_name="Made-up Anna", last_name="Example",
                          email="new@example.com")
             form._ok()
-        self.run_forms(self.app._edit_student, shows)
         try:
+            self.run_forms(self.app._edit_student, shows)
             row = self.db.get_student(self.sid)
             self.assertEqual((row["name"], row["first_name"], row["last_name"]),
                              ("Made-up Anna Example", "Made-up Anna", "Example"))
             self.assertEqual([c["email"] for c in self.db.list_contacts(self.sid)],
-                             ["new@example.com", "pat@example.com"])    # same contact, no duplicate
+                             ["pat@example.com", "new@example.com"])    # same contact, no duplicate
             self.assertEqual(self.app.header.cget("text"), "Made-up Anna Example (Annie)")
 
             def bad_email(form):
@@ -693,12 +1137,14 @@ class HiddenApp(unittest.TestCase):
             with mock.patch("student_organizer.widgets.messagebox.showerror") as err:
                 self.run_forms(self.app._edit_student, both_changed)
             self.assertIn("different", err.call_args[0][1])
-            self.assertEqual(self.db.list_contacts(self.sid)[0]["email"], "new@example.com")
+            self.assertEqual([c["email"] for c in self.db.list_contacts(self.sid)],
+                             ["pat@example.com", "new@example.com"])
         finally:
             self.db.update_student(self.sid, first_name="Made-up", last_name="Ana")
             self.db.set_student_contacts(self.sid, [
                 {"relationship": SELF, "email": "ana@example.com"},
-                {"relationship": "Mother", "name": "Pat", "email": "pat@example.com"}])
+                {"relationship": "Mother", "name": "Pat", "email": "pat@example.com",
+                 "role": ROLE_PRIMARY}])
             self.app._load_students()
 
     def test_student_time_zone_is_saved_and_shown_again(self):
@@ -825,13 +1271,62 @@ class HiddenApp(unittest.TestCase):
             self.back_home()
         self.assertNotEqual(self.app._lock, token)
 
+    def test_older_data_is_converted_only_after_a_yes(self):
+        """Catches: data converted without the person being told to close the app elsewhere first;
+        "Cancel" converting anyway or asking for another folder; or a refused conversion being
+        reported as a folder that can't be found."""
+        from student_organizer import convert
+        from tests import old_folders
+        folder = old_folders.make(self.tmp / "older data", "13")
+        before = (folder / "organizer.db").read_bytes()
+        self.addCleanup(setattr, self.app, "_kept_out", False)
+        with mock.patch.object(appm, "messagebox") as box:
+            box.askokcancel.return_value = False
+            self.assertFalse(self.app._open_db(folder))
+            self.assertIn("close the app everywhere", box.askokcancel.call_args.args[1])
+            self.assertTrue(self.app._kept_out)
+            box.askokcancel.return_value = True
+            self.app._kept_out = False
+            with mock.patch.object(convert, "_swap", side_effect=OSError("made up")):
+                self.assertFalse(self.app._open_db(folder))
+            self.assertIn("exactly as it was", box.showwarning.call_args.args[1])
+            self.assertTrue(self.app._kept_out)
+        self.assertEqual((folder / "organizer.db").read_bytes(), before)
+        self.assertEqual(self.app.db.data_dir, self.tmp / "data")
+
+    def test_an_unfinished_save_is_asked_about_and_reported(self):
+        """Catches: Cancel opening the data anyway, Yes and No swapped, or what was done (and where the
+        copy is) never shown."""
+        from student_organizer import unfinished
+        self.addCleanup(setattr, self.app, "_kept_out", False)
+        for answer, choice in ((None, None), (True, unfinished.REPAIR), (False, unfinished.LEAVE_OUT)):
+            self.app._kept_out = False
+            with self.subTest(answer=answer), mock.patch.object(appm, "messagebox") as box, mock.patch.object(
+                    appm, "settle_unfinished", side_effect=[unfinished.Unsettled("asked"), "it is in X"]) as settle:
+                box.askyesnocancel.return_value = answer
+                self.assertEqual(self.app._settle_unfinished(self.tmp), answer is not None)
+                self.assertEqual(self.app._kept_out, answer is None)
+                if answer is None:
+                    settle.assert_called_once()
+                else:
+                    self.assertEqual(settle.call_args.args, (self.tmp, choice))
+                    self.assertEqual(box.showinfo.call_args.args[1], "it is in X")
+
     def test_data_open_elsewhere_warns_first(self):
         """Catches: opening data that another computer has open without a word, or 'No'
-        opening it anyway (or closing the app instead of leaving it open to choose)."""
-        other = self.tmp / "shared"
-        other.mkdir()
+        opening it anyway (or closing the app instead of leaving it open to choose); or 'Yes' making
+        a new empty database where only the other computer's note has arrived so far."""
+        other, only_note = self.tmp / "shared", self.tmp / "only the note"
+        appm.Database(other).close()
+        only_note.mkdir()
         self.elsewhere(other)
+        self.elsewhere(only_note)
         with mock.patch.object(appm, "messagebox") as box:
+            box.askyesno.return_value = True
+            self.assertFalse(self.app._open_db(only_note))
+            self.assertIn("There is no student data", box.showwarning.call_args.args[1])
+            self.assertEqual([p.name for p in only_note.iterdir()], [appm.in_use.NOTE])
+            self.app._kept_out = False
             box.askyesno.return_value = False
             self.assertFalse(self.app._open_db(other))
             self.assertIn("Other-PC since", box.askyesno.call_args.args[1])
@@ -906,8 +1401,8 @@ class HiddenApp(unittest.TestCase):
         def leave_alone(form):
             self.assertTrue(form._widgets["tags"][1]["vars"]["Before Software"].get())
             form._ok()
-        self.run_forms(self.app._edit_student, tick)
         try:
+            self.run_forms(self.app._edit_student, tick)
             self.run_forms(self.app._edit_student, leave_alone)  # editing keeps the tag
             self.assertEqual(self.db.get_student_tags(self.sid), ["Before Software"])
             self.assertIn("Before Software", self.app.subheader.cget("text"))
@@ -924,21 +1419,21 @@ class HiddenApp(unittest.TestCase):
             self.app.student_id = self.sid
             self.app._load_students()
 
-    def test_student_menu_opens_the_tag_list(self):
-        """Catches: Student → Edit tag list… missing, or opening the subject list."""
+    def test_all_students_menu_opens_the_tag_list(self):
+        """Catches: All students → Tag list… missing, or opening the subject list."""
         menubar = self.app.nametowidget(self.app.cget("menu"))
         student = next(m for m in menubar.winfo_children()
-                       if any(m.type(i) == "command" and m.entrycget(i, "label") == "New student…"
+                       if any(m.type(i) == "command" and m.entrycget(i, "label") == "Tag list…"
                               for i in range(m.index("end") + 1)))
         labels = {student.entrycget(i, "label"): i for i in range(student.index("end") + 1)
                   if student.type(i) == "command"}
         with mock.patch.object(self.app, "_edit_list") as edit:
-            student.invoke(labels["Edit tag list…"])
-            student.invoke(labels["Edit subject list…"])
+            student.invoke(labels["Tag list…"])
+            student.invoke(labels["Subject list…"])
         self.assertEqual([c.args for c in edit.call_args_list], [("tag",), ("subject",)])
 
     def test_tag_list_editor_works_on_tags_not_subjects(self):
-        """Catches: Student → Edit tag list… opening (or changing) the subject list."""
+        """Catches: All students → Tag list… opening (or changing) the subject list."""
         def add(dialog):
             self.assertEqual(dialog.title(), "Tag list")
             self.assertEqual(dialog.listbox.get(0, "end"), ("Before Software",))
