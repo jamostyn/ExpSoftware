@@ -30,7 +30,7 @@ app.py ──► practice.py ──► importers.py, db.py, times.py, datepicker
   ├──► compat.py
   ├──► times.py ──► compat.py
   ├──► update_button.py ──► updates.py ──► compat.py
-  ├──► release_update.py ──► release_install.py ──► compat.py, config.py, updates.py (UpdateError)
+  ├──► release_update.py ──► web.py, release_install.py ──► compat.py, config.py, updates.py (UpdateError)
   ├──► selftest.py ──► compat.py, db.py (headless check, for --self-test)
   ├──► settings_dialog.py ──► widgets.py, compat.py
   ├──► in_use.py ──► times.py
@@ -45,6 +45,7 @@ app.py ──► practice.py ──► importers.py, db.py, times.py, datepicker
 | `times.py` | Stored times, typed times, the computer's zone and students' zones | `compat` | no |
 | `updates.py` | Updating a development copy (a `git` clone): fetch, apply, start again; and `current()`, which picks the updater that fits this copy (git clone, packaged app, or none). Every updater offers `check()`, `apply()`, `start_again()`, `describe()` | `compat` | no |
 | `release_update.py` | The packaged app's updater: asks the public repo's GitHub Releases for the newest version, compares versions, picks this system's file, downloads it and checks size and SHA-256, once-a-day limit for the automatic check, and the four updater functions | `release_install`, `compat`, `config`, `updates` (only `UpdateError`) | no |
+| `web.py` | The one place that decides which addresses the updater may contact: GitHub's exact hosts over https (no user name, no other port), every redirect checked; opens the connection | `compat` | no |
 | `release_install.py` | Putting a downloaded version in place of the running app: unpack, self-test, swap with a backup, roll back, the `--apply-update` helper, and the note the next start shows | `compat`, `config`, `updates` (only `UpdateError`) | no |
 | `selftest.py` | `--self-test`: a headless check that a built app is whole (code imports, database opens, bundled files, secure connections); no window | `compat`, `db` | no |
 | `in_use.py` | The note in the data folder saying which computer has it open | `times` | no |

@@ -365,6 +365,7 @@ student_organizer/
     practice.py             problem library + log-completion dialog
     updates.py              updates for a development copy (git); picks the right updater
     release_update.py       updates for the packaged app: find, download, check
+    web.py                  which addresses the updater may contact (GitHub only, https)
     release_install.py      swapping the new version in, backup and roll back
     selftest.py             --self-test, the headless check of a built app
     update_button.py        the Check for updates button

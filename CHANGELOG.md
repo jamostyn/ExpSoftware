@@ -58,13 +58,24 @@ here before the release script will run.
   a copy and checks it (kept for good in the backups folder as `before-v14.db`), converts a second copy, and compares
   every entry with your original. Only if everything is there does the converted copy take its place. If anything goes
   wrong, your data stays exactly as it was and you are told why. Before you say yes, close the app everywhere else it
-  has this data open.
+  has this data open. This happens once: afterwards the checked copy of your old data stays in the backups folder (it is
+  never cleaned out), and copies of the app older than this one can no longer open the converted data, so update every
+  computer that uses it before you open the data there.
 - **Work on two computers.** **File → Export data…** puts everything in one file; **File → Import data…** on the other
   computer adds what is new there to what that computer has. You first see a list of what would be added, changed and deleted, and nothing
   happens until you click *Import*. If the same box was changed on both computers, the one saved later is used and the
   other text is kept: **File → Differences to look at…** shows the two side by side, and you choose. If the app can't tell
   whether two students are the same person, it keeps both and asks there. **File → Undo last import…** takes an import back.
   The export file has no password: delete it once you have imported it. Both computers need this version.
+- Importing is careful with what you have: before each import a checked copy of your data and your email templates is kept
+  in the backups folder, files that come along are compared with the originals before they are used, and if anything
+  fails your data stays exactly as it was. When both computers deleted a different copy of the same session, parent or
+  student, one copy stays and the preview says so; two different old texts that can't be told apart by date are always shown
+  under Differences. Working files an export or import leaves behind if the app is stopped are removed the next time it
+  starts.
+- **Safer updates.** *Check for updates* only talks to GitHub's own addresses over a secure connection, also after GitHub
+  sends it on to another server for the download. An address that only looks like GitHub's (for instance one that merely
+  ends in "github.com", or has a user name or another port in it) is refused.
 - Each computer keeps its own data folder. The app no longer suggests a folder shared through Google Drive or a similar service.
 - If the app or the computer stopped in the middle of a save, the app now says so when it opens your data, keeps a copy
   of everything as it was, and asks you when it can't tell whether the unfinished save belongs to this data.

@@ -170,6 +170,29 @@ def _safe(part: str) -> str:
     return f"_{part}" if part.split(".")[0].strip().upper() in DEVICES else part
 
 
+def _copy_whole(source: Path, part: Path) -> None:
+    """Copy ``source`` to ``part``, read both again to see that they are the same, and have it really written."""
+    shutil.copyfile(source, part)
+    with part.open("rb") as a, source.open("rb") as b:
+        if exchange.digest(a) != exchange.digest(b):
+            raise OSError("the copy did not come out the same")
+    convert.save_to_disk(part)
+
+
+def _copy_file(source: Path, to: Path) -> None:
+    """Put a copy of ``source`` at ``to``, replacing what is there: whole or not at all, compared, written to the disk."""
+    part = to.with_name(f".{uuid.uuid4().hex}.part")
+    try:
+        _copy_whole(source, part)
+        os.replace(part, to)
+        try:
+            convert.save_to_disk(to.parent)
+        except OSError:
+            pass                                        # already in place; this only makes it last through a power cut
+    finally:
+        part.unlink(missing_ok=True)
+
+
 def _add_files(data_dir: Path, new: dict[str, Path]) -> list[Path]:
     """Put new files in place, each whole or not at all. -> the files added."""
     added = []
@@ -179,11 +202,7 @@ def _add_files(data_dir: Path, new: dict[str, Path]) -> list[Path]:
             to.parent.mkdir(parents=True, exist_ok=True)
             part = to.with_name(f".{uuid.uuid4().hex}.part")
             try:
-                shutil.copyfile(source, part)
-                with part.open("rb") as a, source.open("rb") as b:
-                    if exchange.digest(a) != exchange.digest(b):
-                        raise OSError("the copy did not come out the same")
-                convert.save_to_disk(part)
+                _copy_whole(source, part)
                 if to.exists():
                     raise FileExistsError(f"{name} appeared meanwhile")
                 os.replace(part, to)
@@ -214,7 +233,11 @@ def _read_json(path: Path):
 
 def _write_json(path: Path, data) -> None:
     temp = path.with_suffix(".tmp")
-    temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    text = json.dumps(data, ensure_ascii=False, indent=2)
+    temp.write_text(text, encoding="utf-8")
+    if temp.read_text(encoding="utf-8") != text:
+        raise OSError("the copy did not come out the same")
+    convert.save_to_disk(temp)
     temp.replace(path)
 
 
@@ -253,7 +276,7 @@ def _bring_words(data_dir: Path, label: str, exported: exchange.Exported) -> lis
         here, there = data_dir / name, exported.files.get(name)
         kept = data_dir / BACKUPS_DIR / f"{label}-{name}"
         if here.exists():
-            shutil.copy2(here, kept)
+            _copy_file(here, kept)
         else:
             _write_json(kept, None)                     # there was none
         theirs = _read_json(there) if there else None
@@ -332,8 +355,16 @@ def _words(what: str):
 
 
 def _named_files(path: Path) -> set:
+    """Every file name the entries in this database use. A table that isn't there names nothing."""
+    out = set()
     with closing(sqlite3.connect(path)) as conn:
-        return {v.replace("\\", "/") for t, c in merge.PATHS for (v,) in conn.execute(f"SELECT {c} FROM {t}") if v}
+        for t, c in merge.PATHS:
+            try:
+                out |= {v.replace("\\", "/") for (v,) in conn.execute(f"SELECT {c} FROM {t}") if v}
+            except sqlite3.OperationalError as exc:
+                if "no such table" not in str(exc):
+                    raise
+    return out
 
 
 def _all_well(original: Path, copy: Path, theirs: Path | None, places: Places | None) -> None:
@@ -446,11 +477,11 @@ def undo(data_dir: Path) -> Done:
         here, before = data_dir / name, last.kept.with_name(f"{last.kept.stem}-{name}")
         try:
             if here.exists():
-                shutil.copy2(here, data_dir / BACKUPS_DIR / f"{label}-{name}")
+                _copy_file(here, data_dir / BACKUPS_DIR / f"{label}-{name}")
             if before.exists() and before.read_text(encoding="utf-8").strip() == "null":
                 here.unlink(missing_ok=True)
             elif before.exists():
-                shutil.copy2(before, here)
+                _copy_file(before, here)
         except OSError as exc:
             notes.append(f"The email templates could not be put back: {convert.reason(exc)}")
     return Done(kept, holder, merge.Report(), notes)

@@ -248,7 +248,9 @@ It appears under its name only when it has been read back whole. Reading one (`e
 changed: anything not listed or not matching its size and SHA-256, names outside those places, a newer `format` or
 `data_version`, a damaged database. A database of an older version is converted in the unpacked copy. The unpacked files get names
 of our own in `exchange-<random>/` in the data folder, removed afterwards. While it is in use `in-use.db` in it is locked; if the app was stopped,
-the folder (and the half-written export named in its `half-written.txt`) goes at the next opening of the data.
+the folder (and the half-written export named in its `half-written.txt`) goes at the next opening of the data. A stop between making the folder and locking it leaves an
+empty one, without `in-use.db`: it goes the same way, only if its name is exactly ours (`exchange-` and 32 hex digits), it is not a link, it has been empty for
+`EMPTY_FOR` seconds and `rmdir` accepts it (which refuses anything with a file in it). If the folder can't be made lockable the app removes it again at once.
 
 ## Import
 
@@ -257,7 +259,7 @@ says Import; then: files are added (never overwritten: a taken name gets a mark 
 Windows and Macs both accept, and that differ in more than capitals or the way an accent is stored: characters, endings and device names
 that Windows refuses are changed, a path stays under `LONGEST_PATH`; the entries point to the new name. An entry whose file is not in the export gets a name that no file here has, `... (missing)`, if its
 own is taken, and gets the file once an export has it. A name that an entry here uses is taken too, also if its file is missing: so
-no other file lands under it), a checked copy is kept as `backups/before-import-<when>.db` (with `...-update_templates.json` and `...-update_words.json`;
+no other file lands under it), a checked copy is kept as `backups/before-import-<when>.db` (with `...-update_templates.json` and `...-update_words.json`, each copied, compared with its original and written to the disk like the database, the backups folder too;
 never pruned), the merge is done on another copy, checked against both originals, and put in place in one step. Email templates are
 added after that; ours are never changed. `before-import-<when>-after.json` holds what was decided, and the templates, just after the import: to count
 what an undo would take back.

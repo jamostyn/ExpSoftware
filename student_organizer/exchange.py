@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import sqlite3
+import time
 import unicodedata
 import uuid
 import zipfile
@@ -36,6 +37,7 @@ FOLDERS = (PROBLEM_FILES_DIR, UPDATES_DIR)
 WORDS_FILES = (TEMPLATES_FILENAME, UPDATE_WORDS_FILENAME)
 SCRATCH = "exchange-"               # our own folder in the data folder until we are done
 IN_USE = "in-use.db"                # locked in it as long as we are busy
+EMPTY_FOR = 60                      # seconds a folder of ours must have been empty before it counts as left behind
 HALF = "half-written.txt"           # names the unfinished export file, which is outside the data folder
 PIECE = 1 << 20
 JUNK = {".DS_Store", "Thumbs.db", "desktop.ini"}                # what the systems themselves put in a folder
@@ -67,7 +69,11 @@ class OwnFolder:
         clean_up(data_dir)
         self.path = Path(data_dir) / f"{SCRATCH}{uuid.uuid4().hex}"
         self.path.mkdir()
-        self._lock = _locked(self.path)
+        try:
+            self._lock = _locked(self.path)
+        except BaseException:
+            shutil.rmtree(self.path, ignore_errors=True)    # (ours, made a moment ago)
+            raise
 
     def close(self) -> None:
         self._lock.close()
@@ -88,7 +94,10 @@ def _locked(folder: Path):
 def clean_up(data_dir: Path) -> None:
     """Remove what a stopped export or import left. Only folders with a name of ours that have our lock in them, free."""
     for old in Path(data_dir).glob(f"{SCRATCH}*"):
-        if not re.fullmatch(SCRATCH + "[0-9a-f]{32}", old.name) or old.is_symlink() or not (old / IN_USE).is_file():
+        if not re.fullmatch(SCRATCH + "[0-9a-f]{32}", old.name) or old.is_symlink():
+            continue
+        if not (old / IN_USE).is_file():
+            _remove_if_empty(old)           # (stopped between making the folder and locking it)
             continue
         try:
             _locked(old).close()
@@ -98,6 +107,16 @@ def clean_up(data_dir: Path) -> None:
         except (OSError, ValueError, sqlite3.Error):
             continue                        # in use, or its other half is on a disk that isn't connected
         shutil.rmtree(old, ignore_errors=True)
+
+
+def _remove_if_empty(folder: Path) -> None:
+    """A folder of ours with nothing in it that has been so for a minute: a copy of the app that has only just made one
+    is about to lock it. ``rmdir`` itself refuses anything that holds a file."""
+    try:
+        if folder.is_dir() and time.time() - folder.stat().st_mtime > EMPTY_FOR and not any(folder.iterdir()):
+            folder.rmdir()
+    except OSError:
+        pass
 
 
 def digest(stream) -> tuple[int, str]:

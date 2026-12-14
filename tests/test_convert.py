@@ -372,6 +372,24 @@ class Refused(QuickDisk, Case):
         self.assertIn("saved unchecked", done)
         self.assertIn("saved converting", done[done.index("checked"):])
 
+    def test_the_backups_folder_and_the_data_folder_are_on_the_disk_too(self):
+        """Catches: the kept copy's NAME lost in a power cut (the file is there but the folder doesn't list it), or
+        the switch itself (the new file's name in the data folder) lost. Windows can't flush a folder, so what is checked
+        is that it is asked, and when."""
+        folder, steps = self.old(), []
+        backups = (folder / "backups").resolve()
+
+        def flush(path):
+            steps.append(("flushed", Path(path).resolve(), (backups / KEPT).is_file() and (backups / KEPT).stat().st_size > 0))
+
+        def switch(*args, real=convert._swap):
+            real(*args)
+            steps.append(("switched", None, None))
+        with mock.patch.object(convert, "save_to_disk", flush), mock.patch.object(convert, "_swap", switch):
+            dbm.Database(folder).close()
+        self.assertIn(("flushed", backups, True), steps)
+        self.assertIn(("flushed", folder.resolve(), True), steps[steps.index(("switched", None, None)):])
+
     def test_technical_errors_become_plain_words(self):
         """Catches: "UNIQUE constraint failed: ..." shown to a tutor as the whole explanation."""
         folder = self.old("half converted")

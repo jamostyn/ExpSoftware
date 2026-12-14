@@ -3,6 +3,7 @@
 import json
 import os
 import sqlite3
+import time
 import unittest
 import zipfile
 from contextlib import closing
@@ -184,6 +185,28 @@ class Export(QuickDisk, TempFolderCase):
         exchange.clean_up(self.folder)
         self.assertFalse(stopped.path.exists() or half.exists())
         self.assertTrue(mine.is_dir())
+
+    def test_an_empty_folder_of_ours_that_was_left_goes_too(self):
+        """Catches: one empty folder left in the data folder for good when the app was stopped just after making its
+        working folder; and a folder removed that is new (about to be locked), holds something, or is not ours."""
+        def make(name, age=3600, inside=None):
+            folder = self.folder / name
+            folder.mkdir()
+            if inside:
+                (folder / inside).write_bytes(b"x")
+            os.utime(folder, (time.time() - age,) * 2)
+            return folder
+        ours = exchange.SCRATCH + "a" * 32
+        gone = make(ours)
+        stay = [make(exchange.SCRATCH + "b" * 32, age=5), make(exchange.SCRATCH + "c" * 32, inside="x.txt"),
+                make(exchange.SCRATCH + "notes"), make(exchange.SCRATCH + "D" * 32), make("other")]
+        exchange.clean_up(self.folder)
+        self.assertFalse(gone.exists())
+        self.assertTrue(all(p.is_dir() for p in stay))
+        with mock.patch.object(exchange, "_locked", side_effect=sqlite3.OperationalError("locked")), \
+                self.assertRaises(sqlite3.OperationalError):
+            exchange.OwnFolder(self.folder)
+        self.assertEqual(sorted(p.name for p in self.folder.glob(f"{exchange.SCRATCH}*")), sorted(p.name for p in stay[:-1]))
 
     def test_a_file_whose_records_do_not_fit_together_is_refused(self):
         """Catches: an error the window doesn't know, from a file that was changed after it was exported."""

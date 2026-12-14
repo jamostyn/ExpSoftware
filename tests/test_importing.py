@@ -583,6 +583,31 @@ class Rules(Case):
                     self.bring(b, a)
                     self.assertEqual(left(b), 0)
 
+    def test_three_students_that_may_be_the_same_each_side_deleted_others(self):
+        """Catches: all three of a chain of students that may be the same gone for good, one side having deleted the first two,
+        the other one the third; or such an import refused for no reason."""
+        third = self.tmp / "c"
+        self.edit(self.a, lambda d: d.add_student(name="Dee Poe", preferred_name="a"))
+        shutil.copytree(self.a, third)
+        for folder, name in ((self.b, "b"), (third, "c")):
+            self.edit(folder, lambda d: d.add_student(name="Dee Poe", preferred_name=name))
+        self.bring(self.a, self.b)
+        self.bring(self.a, third)
+        self.assertEqual(len(self.questions(self.a)), 2)                # a chain: a-b, and c with one of them
+        dee = lambda f, name: dict(self.rows(f, "students", "preferred_name, id"))[name]
+        other = Path(shutil.copytree(self.a, self.tmp / "a2"))
+        self.edit(self.a, lambda d: (d.delete_student(dee(self.a, "a")), d.delete_student(dee(self.a, "b"))))
+        self.edit(other, lambda d: d.delete_student(dee(other, "c")))
+        mixed = lambda f: sorted(n for n, in self.rows(f, "students", "preferred_name") if n in ("a", "b", "c"))
+        prepared = importing.prepare(self.a, self.export(other))
+        with mock.patch.object(merge, "_copies", return_value=[]), self.assertRaisesRegex(convert.NotConverted, "the last"):
+            importing.carry_out(prepared)
+        prepared.close()
+        self.bring(self.a, other)
+        self.bring(other, self.a)
+        self.assertEqual(mixed(self.a), mixed(other))
+        self.assertEqual(len(mixed(self.a)), 1)
+
     def test_the_same_parent_under_two_students_that_may_be_one(self):
         """Catches: a parent gone for good: there under each of two students that may be the same; one computer deleted one of
         the students, the other one the parent of the other."""
@@ -937,6 +962,79 @@ class Files(Case):
                 self.assertEqual(any("emplates" in h or h.startswith("Files") for h, _ in importing.preview(prepared)), new)
                 importing.carry_out(prepared).holder.close()
                 prepared.close()
+
+    def test_a_file_that_comes_along_is_compared_with_its_source(self):
+        """Catches: a copy that came out different (a full or failing disk, a virus scanner) put in the data folder as
+        if it were the file, and the entry pointing at it."""
+        def work(d):
+            (d.data_dir / "problem_files" / "new.csv").write_text("the real text")
+            d.add_problem_set("New", source_file="problem_files/new.csv")
+        self.edit(self.b, work)
+        prepared = importing.prepare(self.a, self.export(self.b))
+        real = shutil.copyfile
+
+        def spoiled(source, to):
+            real(source, to)
+            with open(to, "ab") as f:
+                f.write(b"!")
+            return to
+        with mock.patch.object(importing.shutil, "copyfile", spoiled), self.assertRaises(convert.NotConverted):
+            importing.carry_out(prepared)
+        prepared.close()
+        self.assertEqual(sorted(p.name for p in (self.a / "problem_files").iterdir()), ["sheet.csv"])
+        self.assertEqual(len(self.rows(self.a, "problem_sets")), 1)
+
+    def test_the_kept_copies_of_the_email_templates_are_compared_and_written_to_the_disk(self):
+        """Catches: a kept copy of the templates (what an undo puts back) that is cut short or different, or lost in a power
+        cut, with nobody told; the same for the copy kept when undoing."""
+        self.edit(self.a, lambda d: d.set_templates([{"name": "Weekly", "text": "a"}]))
+        self.edit(self.b, lambda d: d.set_templates([{"name": "Only b", "text": "o"}]))
+        real, kept = convert.save_to_disk, "update_templates.json"
+        flushed = []
+
+        def flush(path):
+            flushed.append((Path(path).name, sorted(p.name for p in (self.a / "backups").glob(f"before-*-{kept}"))))
+            real(path)
+        with mock.patch.object(convert, "save_to_disk", flush):
+            self.bring(self.a, self.b)
+            (name,) = (self.a / "backups").glob(f"before-import-*-{kept}")
+            self.assertEqual(json.loads(name.read_text(encoding="utf-8")), [{"name": "Weekly", "text": "a"}])
+            self.assertTrue(any(n.endswith(".part") and not names for n, names in flushed))      # the file, before it was named
+            self.assertIn(("backups", [name.name]), flushed)                                    # and the folder after
+            flushed.clear()
+            importing.undo(self.a).holder.close()
+            self.assertIn(("backups", sorted(p.name for p in (self.a / "backups").glob(f"before-*-{kept}"))), flushed)
+        # one that comes out different is never left, and what is ours is not touched
+        shutil.rmtree(self.a / "backups")
+        (self.a / "backups").mkdir()
+        shutil.copy(self.b / kept, self.tmp / "b.json")
+        real_copy = shutil.copyfile
+
+        def spoiled(source, to):
+            real_copy(source, to)
+            with open(to, "ab") as f:
+                f.write(b" ")
+            return to
+        self.edit(self.b, lambda d: d.set_templates([{"name": "Newer b", "text": "n"}]))
+        with mock.patch.object(importing.shutil, "copyfile", spoiled):
+            done = self.bring(self.a, self.b)
+        self.assertTrue(any("could not be brought over" in n for n in done.notes), done.notes)
+        self.assertEqual([t["name"] for t in self.edit(self.a, lambda d: d.get_templates())], ["Weekly"])
+        self.assertEqual(list((self.a / "backups").glob(f"before-import-*-{kept}")), [])
+
+    def test_places_for_files_need_no_tables(self):
+        """Catches: a crash (no such table) when the data folder holds a database without the tables that name files: an empty
+        or unfinished one. Found by a window test that gave the import window a folder with no data."""
+        empty = self.tmp / "empty"
+        empty.mkdir()
+        places = importing.Places(empty, {})
+        self.assertEqual(places.at, {})
+        sqlite3.connect(empty / "organizer.db").close()
+        with closing(sqlite3.connect(empty / "organizer.db")) as conn:
+            conn.execute("CREATE TABLE problem_sets (id INTEGER, source_file TEXT)")
+            conn.execute("INSERT INTO problem_sets VALUES (1, 'problem_files\\x.csv')")
+            conn.commit()
+        self.assertIn("problem_files/x.csv", importing._named_files(empty / "organizer.db"))
 
     def test_templates(self):
         """Catches: a wording lost or overwritten, or added again at every import."""

@@ -47,7 +47,8 @@ it has not been guessed.
 | Automatic update check | at most once a day, at start-up | `release_update.CHECK_EVERY_S` | GitHub allows 60 anonymous requests an hour; once a day is plenty. The button always checks |
 | Update server wait | 20 seconds per request | `release_update.TIMEOUT_S` | A slow connection; after that, a plain message |
 | Largest download accepted | 400 MB | `release_update.MAX_BYTES` | Far above a real build (about 12 MB); stops a runaway download |
-| Hosts the updater will contact | github.com, githubusercontent.com, https only | `release_update.TRUSTED_HOSTS` | A release can't point the app at another server |
+| Hosts the updater will contact | exactly github.com and api.github.com, https on port 443, no user name; after a redirect also names under .githubusercontent.com | `web.HOSTS`, `web.DOWNLOAD_DOMAIN` | A release can't point the app at another server, and a look-alike name is refused |
+| Empty working folder counts as left behind after | 60 seconds | `exchange.EMPTY_FOR` | A copy of the app that has only just made its folder is about to lock it |
 | Built app's own check | 180 seconds | `release_install.SELF_TEST_TIMEOUT_S` | A one-file Windows program unpacks itself first |
 | Helper waits for the app to quit | 60 seconds | `release_install.QUIT_TIMEOUT_S` | If the old app is still open (a form waiting?), nothing is swapped |
 | Update time limit | 60 seconds per step | `updates.TIMEOUT_S` | A small download on a slow connection |
