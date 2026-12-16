@@ -5,6 +5,15 @@ update is offered, so write them for the owner, not for programmers. Each releas
 here before the release script will run.
 
 ## [Unreleased]
+- **Take notes while reading your other sessions.** On the Sessions tab, *Take notes…* (also in the Selected student
+  menu) opens a separate notes window for the selected session. The main window stays usable behind it. Your notes are
+  saved by themselves a second after you stop typing, when you click another session and when you close the window.
+  Beside your notes is a list of the student's other sessions, newest first, with a search box; click one to read its
+  notes and AI summary (you can select and copy from it into your notes).
+
+## [0.3.1] - 2026-12-14
+- Version 0.3.0 was never published, so this version also brings its change: students now have separate First name,
+  Last name and Email boxes. Students you already have are split for you; fix any split in the student form.
 - **Read your sessions while you write an update.** Write update now has a panel at the right that shows one
   session's AI summary and your own notes (with their bold, bullets and so on; you can select and copy). Click a
   session's name in the list to read it there; ticking is separate, so looking never changes what is included, and
@@ -75,6 +84,9 @@ here before the release script will run.
   again without deleting anything, keeps every text that differs for you to look at, and tells you; two different old texts that can't be told apart by date are always shown
   under Differences. Working files an export or import leaves behind if the app is stopped are removed the next time it
   starts.
+- Good to know when two computers exchange data: look at the list of deletions before you click *Import*. If an entry
+  exists twice, the two differ in several details, and each computer deleted another one, both are deleted; the copy kept
+  before the import still has them.
 - **Safer updates.** *Check for updates* only talks to GitHub's own addresses over a secure connection, also after GitHub
   sends it on to another server for the download. An address that only looks like GitHub's (for instance one that merely
   ends in "github.com", or has a user name or another port in it) is refused.

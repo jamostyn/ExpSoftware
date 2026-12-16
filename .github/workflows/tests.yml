@@ -1,7 +1,8 @@
 name: Tests
 
 # Runs the test suite on Windows and a Mac for every pull request and every
-# push to main or to dev-tests. (Pushes to other branches are covered by their pull request;
+# push to main or to dev-tests, with the newest Python only (one Mac job, one Windows job). The full
+# Python-version matrix (3.10, 3.12, newest) runs only when a release tag is pushed. (Pushes to other branches are covered by their pull request;
 # testing both would run everything twice.) dev-tests is where the workspace pushes its
 # in-progress files to be tested between releases; users' copies never update from it.
 # Tests only: nothing is built or released. Uses made-up data only.
@@ -10,6 +11,7 @@ name: Tests
 on:
   push:
     branches: [main, dev-tests]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -23,9 +25,10 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest]
         # 3.10 is the oldest Python the README supports; 3.12 is the one the release build uses;
-        # 3.x is the newest release.
-        python-version: ['3.10', '3.12', '3.x']
-        # Which of the stops of one slow test each Windows job does (tests/test_convert.py, Interrupted).
+        # 3.x is the newest release. Only a release tag runs all three.
+        python-version: ${{ startsWith(github.ref, 'refs/tags/v') && fromJSON('["3.10", "3.12", "3.x"]') || fromJSON('["3.x"]') }}
+        # Which of the stops of one slow test each Windows job does on a release tag (tests/test_convert.py,
+        # Interrupted); otherwise the one Windows job does all of them (STOPS below).
         include:
           - {os: windows-latest, python-version: '3.10', stops: 1/3}
           - {os: windows-latest, python-version: '3.12', stops: 2/3}
@@ -47,7 +50,7 @@ jobs:
         shell: bash
         timeout-minutes: 10
         env:
-          STOPS: ${{ matrix.stops || '1/1' }}
+          STOPS: ${{ startsWith(github.ref, 'refs/tags/v') && matrix.stops || '1/1' }}
           # Windows: the runner's own temporary folder is on a faster disk than the user's.
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}

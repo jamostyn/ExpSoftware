@@ -15,6 +15,7 @@ from unittest import mock
 
 from student_organizer import compat, convert, unfinished
 from student_organizer import db as dbm
+from tests import old_folders
 from tests.helpers import PROJECT_ROOT
 from tests.test_convert import Case, contents
 from tests.window_checks import leave_timing
@@ -59,6 +60,12 @@ os._exit(9)
 class Unfinished(Case):
     def setUp(self):
         super().setUp()
+        # These tests need data big enough that a save spills pages to the journal while it is going on: the long
+        # text is 100 KB here (the other tests use 7 KB, which is faster to copy and check).
+        big = ["long " * 20000 if v == "long " * 1500 else v for v in old_folders.AWKWARD]
+        patch = mock.patch.object(old_folders, "AWKWARD", big)
+        patch.start()
+        self.addCleanup(patch.stop)
         self.folder = self.old()
         self.path = self.folder / "organizer.db"
         self.journal = self.folder / "organizer.db-journal"
@@ -220,7 +227,8 @@ class Unfinished(Case):
         """Catches: such data changed, or opened."""
         self.save(3)
         damaged = self.path.read_bytes()
-        damaged = damaged[:20000] + b"\xff" * 30000 + damaged[50000:]
+        quarter = len(damaged) // 4
+        damaged = damaged[:quarter] + b"\xff" * quarter + damaged[2 * quarter:]
         self.path.write_bytes(damaged)
         self.journal.write_bytes(self.left[:5000])
         with self.assertRaises(convert.NotConverted) as caught:

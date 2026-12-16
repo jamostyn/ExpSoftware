@@ -347,9 +347,11 @@ ExpSoftware.pyw             Windows launcher (no console window)
 ExpSoftware.command         Mac launcher (double-click in Finder)
 Student Organizer.pyw/.command   old launcher names, kept only to pass on to the two above
 install_shortcuts.ps1       Windows: Start menu + Desktop shortcuts
+build_app.spec              the build definition both scripts run (also puts the licence texts in the apps)
 build_exe.ps1               Windows: builds the standalone .exe (and the release files)
 build_mac.sh                Mac: builds ExpSoftware.app (and the release zips)
 requirements-build.txt      the pinned build tools
+THIRD_PARTY_NOTICES.md      what the apps bundle and under which licences (texts in licenses/)
 CHANGELOG.md                what changed in each release (shown in the app as What's new)
 assets/                     app.ico (Windows), app.icns + app.png (Mac)
                             regenerate with: python tools/make_icon.py

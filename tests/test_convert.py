@@ -21,11 +21,12 @@ from student_organizer import convert, unfinished
 from student_organizer import db as dbm
 from student_organizer.times import local_offset
 from tests import old_folders
-from tests.helpers import PROJECT_ROOT, QuickDisk, TempFolderCase, all_tables
+from tests.helpers import PROJECT_ROOT, QuickDisk, TempFolderCase, all_tables, quick_stand_in, slow
 from tests.window_checks import leave_timing
 
 KEPT = "before-v14.db"
-AT_ONCE = 4                         # processes at the same time (GitHub's machines have 3 or 4 cores)
+AT_ONCE = max(2, min(8, os.cpu_count() or 2))      # processes at the same time (GitHub's machines have 3 or 4 cores)
+SAMPLE_EVERY = 8                    # affected runs stop at every 8th step only; the full run and GitHub stop at all of them
 
 
 def contents(path: Path) -> dict:
@@ -182,10 +183,19 @@ def open_and_stop(folder: Path, stop: int, which: str = "first"):
 
 
 class Interrupted(Case):
+    @slow
     def test_the_app_ended_at_any_step(self):
         """Catches: the data half converted after the app or the computer stops part-way, or a
         conversion that can't be finished afterwards. Every step is stopped as it starts and as it
         ends."""
+        self.stop_at_steps(1)
+
+    @quick_stand_in
+    def test_the_app_ended_at_a_sample_of_steps(self):
+        """Catches: the same as the test of every step, for every 8th step: for affected runs."""
+        self.stop_at_steps(SAMPLE_EVERY)
+
+    def stop_at_steps(self, every_nth: int):
         started = time.monotonic()
         original = self.old("earliest", "original")
         before = contents(original / "organizer.db")
@@ -197,7 +207,7 @@ class Interrupted(Case):
         # On Windows every stop takes a second or more, so each of GitHub's three Windows jobs does every third one
         # (STOPS, tests.yml): together all of them.
         first, every = map(int, os.environ.get("STOPS", "1/1").split("/"))
-        stops = range(first, steps + 1, every)
+        stops = range(first, steps + 1, every * every_nth)
         folders = [shutil.copytree(original, self.tmp / f"stop {stop}") for stop in stops]
         # Starting Python takes most of the time, on Windows over a minute one after the other.
         with ThreadPoolExecutor(AT_ONCE) as pool:
@@ -242,7 +252,7 @@ class KeptCopy(Case):
         whole = (self.old("13", "for a copy") / "organizer.db").read_bytes()
         older = old_folders.make(self.tmp / "version 12", "12") / "organizer.db"
         for name, data in (("damaged", b"not a database"), ("cut short", whole[:len(whole) // 2]),
-                           ("damaged inside", whole[:-20000] + b"\xff" * 20000), ("older", older.read_bytes())):
+                           ("damaged inside", whole[:-len(whole) // 4] + b"\xff" * (len(whole) // 4)), ("older", older.read_bytes())):
             with self.subTest(name):
                 folder = self.old("13", name)
                 before = contents(folder / "organizer.db")
@@ -650,6 +660,7 @@ class OthersUsingTheData(Case):
         self.assertFalse(dbm.must_convert(folder))
         self.assertEqual(contents(folder / "backups" / KEPT), before)
 
+    @slow
     def test_changes_still_in_a_second_file_come_along(self):
         """Catches: the last changes lost when the data has a -wal file beside it, that file left
         beside the converted data (it would be read into it), or the files not kept first."""

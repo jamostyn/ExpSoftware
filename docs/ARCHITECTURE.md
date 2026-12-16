@@ -23,6 +23,8 @@ app.py ──► practice.py ──► importers.py, db.py, times.py, datepicker
   ├──► window_fit.py ──► compat.py
   ├──► navigation.py ──► history.py, compat.py        (places.py: what a place is, no window code)
   ├──► notes_tab.py ──► rich_box.py, sessions.py, compat.py, window_fit.py
+  ├──► notes_window.py ──► note_taking.py, session_panel.py, rich_box.py, widgets.py, window_fit.py
+  ├──► note_taking.py ──► sessions.py   (no window code)
   ├──► session_panel.py ──► rich_box.py, sessions.py, compat.py, window_fit.py
   ├──► session_form.py ──► datepicker.py, times.py
   ├──► school.py
@@ -88,6 +90,8 @@ app.py ──► practice.py ──► importers.py, db.py, times.py, datepicker
 | `places.py` | What a place of the main window is (page, student, the student's tab, a session a jump showed) and whether it still exists | standard library only (it is handed the database to ask) | no |
 | `navigation.py` | The Back and Forward buttons and keys, given `here()`, `show(place)`, `exists(place)`; the history is `history.py` | `compat`, `history` | yes |
 | `session_panel.py` | The read-only panel with one session's AI summary and notes and Previous / Next | `compat`, `rich_box`, `sessions`, `window_fit` | yes |
+| `note_taking.py` | What the note-taking window decides: which other sessions it lists (newest first, not the open one, not upcoming), the search, the count line, where the window opens, and `Autosave` (saves only a real change) | `sessions` | no |
+| `notes_window.py` | The note-taking window: this session's notes (saved by themselves) beside a searchable list of the student's other sessions and a `SessionPanel`; not modal, no grab | `note_taking`, `session_panel`, `rich_box`, `widgets`, `window_fit`, `compat` | yes |
 | `notes_tab.py` | The student's Notes tab: one text area in which each session with notes is a shaded box with its buttons, newest first, made when the tab is shown | `compat`, `rich_box`, `sessions`, `window_fit` | yes |
 | `session_form.py` | The session form's boxes, the subjects it offers, checking what was typed | `datepicker`, `times` | no window of its own (the form window is `widgets.FormDialog`), but it imports the window parts it names |
 | `app.py` | The main window; connects everything (including what a Back / Forward place is on screen: `_here`, `_show_place`) | all of the above | yes |
@@ -100,7 +104,7 @@ the app separately from Terminal and then closes its own Terminal window; what
 the app prints goes to `~/Library/Logs/StudentOrganizer/launcher.log`.
 Starting `run.py` by hand keeps its output in the terminal, for development.
 
-Build files: `build_mac.sh`, `build_exe.ps1`, `install_shortcuts.ps1`,
+Build files: `build_app.spec` (the one PyInstaller definition; also bundles `THIRD_PARTY_NOTICES.md` and the licence texts that `tools/licence_texts.py` works out from what is bundled), `build_mac.sh`, `build_exe.ps1`, `install_shortcuts.ps1`,
 `tools/make_icon.py` (draws the icons in `assets/`; build-time only).
 
 ## Dependency rules
