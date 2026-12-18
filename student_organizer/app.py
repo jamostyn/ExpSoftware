@@ -366,7 +366,7 @@ class App(tk.Tk):
         ttk.Button(bar, text="Edit", command=edit).pack(side="left", padx=4)
         ttk.Button(bar, text="Delete", command=delete).pack(side="left")
         for label, command in extra:            # e.g. Write update on the Sessions tab
-            ttk.Button(bar, text=label, command=command).pack(side="left", padx=(12, 0))
+            ttk.Button(bar, text=label, command=command).pack(side="left", padx=(2 if IS_MAC else 12, 0))   # a Mac button's frame is the gap
         paned = ttk.PanedWindow(tab, orient="vertical")
         paned.pack(fill="both", expand=True)
         table = Table(paned, columns, height=SHORT_TABLE_ROWS, stretch_col=stretch)
