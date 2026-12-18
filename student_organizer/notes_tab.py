@@ -61,6 +61,13 @@ def page_lines(chunks, line: str) -> list[tuple]:
     return page
 
 
+def tag_looks(colour: str, more: dict) -> dict:
+    """The options of one box's tag: the shared ones, then ``more`` (which may replace them,
+    e.g. the sub-heading's own foreground; passing a name twice to Tk is a TypeError)."""
+    return {"background": colour, "lmargincolor": colour, "rmargincolor": colour,
+            "lmargin1": INSIDE, "lmargin2": INSIDE, "rmargin": INSIDE, "foreground": TEXT_FG, **more}
+
+
 def line_to_show(top: int, before: dict[int, int], after: dict[int, int]) -> int:
     """The line to put at the top after the page was made again, so it stays where it was: the same
     place in the same box. ``before`` / ``after``: session id -> the line its box starts on.
@@ -117,7 +124,6 @@ class NotesTab(ttk.Frame):
         text.configure(borderwidth=0, highlightthickness=0, background=around, cursor="xterm")
         text.tag_configure(LINE, foreground=MUTED)
         text.tag_configure(GAP, font=ui_font(10))       # a whole line in the window's colour
-        inside = {"lmargin1": INSIDE, "lmargin2": INSIDE, "rmargin": INSIDE, "foreground": TEXT_FG}
         for tag, colour, more in (
                 (HEADING, HEADING_BG, {"font": ui_font(10, "bold"), "spacing1": ABOVE_BELOW,
                                        "spacing3": ABOVE_BELOW}),
@@ -125,8 +131,7 @@ class NotesTab(ttk.Frame):
                 (NOTE, TEXT_BG_READONLY, {}),
                 (BUTTONS, TEXT_BG_READONLY, {"spacing1": ABOVE_BELOW, "spacing3": ABOVE_BELOW}),
                 (FIELD, TEXT_BG, {})):
-            text.tag_configure(tag, background=colour, lmargincolor=colour, rmargincolor=colour,
-                               **inside, **more)
+            text.tag_configure(tag, **tag_looks(colour, more))
         text.tag_configure(FIELD_HEAD, font=ui_font(9, "bold"), foreground=MUTED, spacing1=ABOVE_BELOW)
         text.tag_raise(FIELD_HEAD, FIELD)
         # A click puts the keyboard here, and Copy goes to the box that has it.
