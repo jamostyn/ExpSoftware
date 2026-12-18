@@ -4,7 +4,9 @@ import hashlib
 import io
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 import textwrap
 import unittest
 import urllib.request
@@ -224,6 +226,36 @@ class NamesAgree(unittest.TestCase):
         self.assertLess(workflow.index("gh release create"), workflow.index("  build:"))
         self.assertIn("needs: draft", workflow)
         self.assertIn("--clobber", workflow)
+
+    @unittest.skipIf(os.name == "nt", "the release workflow runs its bash lines on Linux only")
+    @unittest.skipUnless(shutil.which("bash") and shutil.which("git"), "needs bash and git")
+    def test_a_release_skips_testing_only_for_files_dev_tests_passed_apart_from_the_version_line(self):
+        """Catches: the skip never matching (the release writes its own version into
+        student_organizer/__init__.py, so a plain tree hash always differed), or matching when any
+        other file differs. Runs the workflow's own comparison on made-up commits."""
+        workflow = (PROJECT_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        function = re.search(r"^ +(norm\(\) \{.*?^ +\})$", workflow, re.M | re.S).group(1)
+        self.assertIn("fetch-depth: 0", workflow)   # the comparison reads the test branch's commits
+        with tempfile.TemporaryDirectory() as folder:
+            def git(*args, **options):
+                return subprocess.run(["git", "--git-dir", folder, "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                                      check=True, capture_output=True, text=True, **options).stdout.strip()
+
+            def commit(version, other, changelog="x"):   # a bare repository: the commit is built from blobs and trees
+                def blob(text):
+                    return git("hash-object", "-w", "--stdin", input=text)
+                init = blob('__version__ = "%s"\n' % version)
+                package = git("mktree", input=f"100644 blob {init}\t__init__.py\n")
+                top = git("mktree", input=f"100644 blob {blob(changelog)}\tCHANGELOG.md\n100644 blob {blob(other)}\tother.py\n040000 tree {package}\tstudent_organizer\n")
+                return git("commit-tree", top, "-m", "c")
+            git("init", "-q", "--bare", "--template=")
+            tested, released, changed = commit("0.3.0", "a"), commit("0.3.1", "a", "new notes"), commit("0.3.1", "b")
+
+            def norm(commit_id):
+                return subprocess.run(["bash", "-c", function + f"\nnorm {commit_id}"], env={**os.environ, "GIT_DIR": folder},
+                                      check=True, capture_output=True, text=True).stdout
+            self.assertEqual(norm(tested), norm(released))
+            self.assertNotEqual(norm(released), norm(changed))
 
     @unittest.skipIf(os.name == "nt", "runs the workflow's own bash lines")
     def test_a_release_is_published_only_when_complete_and_only_once(self):

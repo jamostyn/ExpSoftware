@@ -22,6 +22,7 @@ QUIET = {"position", "done_attempt_id"}         # (the newer wins without a word
 NEARLY = {"meetings": (("meeting_at utc_offset", "duration_min", "title", "subject"), ("notes", "ai_summary")),
           "messages": (("sent_at utc_offset", "channel", "recipient", "cc", "subject"), ("body",)),
           "updates": (("created_at utc_offset", "recipients", "cc"), ("body",)), "todos": (("due", "done_at"), ("text",)),
+          "student_notes": (("written_at utc_offset", "placed_at"), ("text",)),
           "attempts": (("attempted_at utc_offset", "context", "num_questions", "num_missed", "time_spent_min"),
                        ("notes", "student_answer")),
           "contacts": (("relationship", "email", "phone", "role"), ("name",)),

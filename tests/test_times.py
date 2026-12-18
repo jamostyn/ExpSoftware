@@ -28,6 +28,7 @@ class Storage(TempFolderCase):
             message = self.db.add_message(self.sid, sent_at=when)
             attempt = self.db.add_attempt(self.sid, problem_id=pid, attempted_at=when)
             item = self.db.add_plan_item(self.sid, pid, "Session")
+            self.db.save_typed_note(self.sid, "Made-up typed note", "")
 
         def everywhere():
             db, sid = self.db, self.sid
@@ -40,7 +41,8 @@ class Storage(TempFolderCase):
                     db.get_attempt(attempt)["attempted_at"],
                     db.list_attempts_for_problem(sid, pid)[0]["attempted_at"],
                     db.latest_attempts_in_set(sid, set_id)[pid]["attempted_at"],
-                    db.list_plan(sid)[0]["created_at"], db.get_plan_item(item)["created_at"]}
+                    db.list_plan(sid)[0]["created_at"], db.get_plan_item(item)["created_at"],
+                    db.list_student_notes(sid)[0]["written_at"]}
         for zone, shown in ((NEW_YORK, "2026-12-07 16:30"), (LOS_ANGELES, "2026-12-07 13:30"),
                             (INDIA, "2026-12-08 03:00")):
             with self.subTest(zone=zone), computer_in(zone):

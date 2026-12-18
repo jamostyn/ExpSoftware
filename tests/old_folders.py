@@ -22,8 +22,9 @@ VERSIONS = {
     "early 14": (t.V14_EARLY_TABLES, 14), "mid 14": (t.V14_MID_TABLES, 14),
     "late 14": (t.V14_LATE_TABLES, 14)}
 
+# (the long text, 7 KB, is long enough to cross a database page; at 100 KB every folder was slow to copy and check)
 AWKWARD = ["", None, "  two  spaces  ", "Zoë 🎓 日本", "it's \"quoted\" \\ %s {x}; DROP TABLE students",
-           "line one\r\nline two\n\n\ttab \n", "long " * 20000, "a\x00b", "ÉCOLE", "école", "007"]
+           "line one\r\nline two\n\n\ttab \n", "long " * 1500, "a\x00b", "ÉCOLE", "école", "007"]
 PHONES = ["555-0100", "(555) 123-4567 x12", "+44 20 7946 0958", "call after 5", "", None]
 NAMES = ["Sam Lee", "Sam Lee", "Madonna", "Mary  Ann   Van Dyke", "  Spaced   Out  ", "Zoë O'Neil 🎓", ""]
 GRADES = ["11", "College", "", None, "Gap year", "K", "12"]

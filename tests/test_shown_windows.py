@@ -276,6 +276,42 @@ class ShownWindows(AppCase):
         text.yview_moveto(1)
         if text.dlineinfo("end-2c") is None:
             found.append("the Notes page does not scroll to the end of the last note")
+        # the field: at the end of the page, whole in view and inside the page's width, and only it takes typing
+        field = app.notes_tab.page.text
+        field.see("fieldstart")
+        box = field.bbox("fieldstart")
+        if box is None or box[0] < 0 or box[0] + box[2] > field.winfo_width():
+            found.append(f"the field at the bottom of the Notes page is not inside the page: {box}")
+        if field.get("fieldstart", "end-1c").strip():
+            found.append("the field is not empty and at the end of the page")
+        self.finish(found)
+
+    def test_the_notes_page_opens_at_the_bottom_in_the_field_and_fits_a_1280_pixel_screen(self):
+        """Catches: the page opening at the top, the cursor not in the field, or the field cut off or
+        overlapping the chunks above it at the width of a 1280 px screen."""
+        app = self.app
+        sid = self.db.add_student(name="Made-up Notes Student")
+        self.addCleanup(self.back_to_first_student, sid)
+        app._show_student(sid)
+        self.add_long_notes(sid, 12)
+        app._show_tab(app.notes_tab)
+        self.assertTrue(wc.settle(app))
+        text = app.notes_tab.page.text
+        app.update()
+        wc.settle(app)
+        self.assertGreater(text.yview()[1], 0.99, "the Notes page did not open at the bottom")
+        self.assertTrue(text.compare("insert", ">=", "fieldstart"), "the cursor is not in the field")
+        self.assertEqual(app.focus_get(), text)
+        app.geometry(f"1280x{min(app.winfo_screenheight() - 80, 800)}")
+        self.assertTrue(wc.settle(app))
+        text.yview_moveto(1)
+        head = text.bbox("headstart")
+        start = text.bbox("fieldstart")
+        found = []
+        if head is None or start is None or start[1] <= head[1]:
+            found.append(f"the field's head line and the field overlap or are out of view: {head} {start}")
+        if text.xview() != (0.0, 1.0):
+            found.append(f"the Notes page is wider than its window at 1280 px: {text.xview()}")
         self.finish(found)
 
     def test_moving_a_divider_leaves_the_smallest_size_alone(self):

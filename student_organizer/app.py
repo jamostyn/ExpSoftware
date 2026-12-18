@@ -21,7 +21,9 @@ from .email_templates import TemplatesDialog
 from .todo_tab import TodoTab
 from .email_update import UpdateWindow
 from .navigation import BackForward
+from . import note_chunks
 from .notes_tab import NotesTab
+from .notes_window import NotesWindow
 from .places import Place
 from .places import exists as place_exists
 from .datepicker import DateTimeField
@@ -105,6 +107,7 @@ class App(tk.Tk):
         self._style()
         self.db: Database | None = None
         self.student_id: int | None = None
+        self._notes_windows: dict[int, NotesWindow] = {}     # session id -> its note-taking window
         self._zone_shown = times.my_zone()
         self._kept_out = False  # data found but not opened (too new, or in use elsewhere)
         self._lock = ""  # token of our in-use note in the data folder
@@ -187,6 +190,7 @@ class App(tk.Tk):
                              accelerator=f"{MOD_LABEL}+M")
         studentm.add_command(label="Log parent message…", command=lambda: self._add_message(),
                              accelerator=f"{MOD_LABEL}+P")
+        studentm.add_command(label="Take session notes…", command=lambda: self._take_notes())
         studentm.add_command(label="Write update…", command=lambda: self._write_update())
         studentm.add_command(label="Add to-do…", command=self._add_student_todo)
         studentm.add_command(label="Log assignment completion…",
@@ -363,7 +367,7 @@ class App(tk.Tk):
         ttk.Button(bar, text="Edit", command=edit).pack(side="left", padx=4)
         ttk.Button(bar, text="Delete", command=delete).pack(side="left")
         for label, command in extra:            # e.g. Write update on the Sessions tab
-            ttk.Button(bar, text=label, command=command).pack(side="left", padx=(12, 0))
+            ttk.Button(bar, text=label, command=command).pack(side="left", padx=(2 if IS_MAC else 12, 0))   # a Mac button's frame is the gap
         paned = ttk.PanedWindow(tab, orient="vertical")
         paned.pack(fill="both", expand=True)
         table = Table(paned, columns, height=SHORT_TABLE_ROWS, stretch_col=stretch)
@@ -386,17 +390,32 @@ class App(tk.Tk):
              ("title", "Title / focus", 180), ("summary", "Summary", 280)],
             "summary", ("Log session", self._add_meeting), self._edit_meeting,
             self._delete_meeting, "AI summary & notes",
-            extra=[("Write update…", lambda: self._write_update())])
+            extra=[("Take notes…", lambda: self._take_notes()),
+                   ("Write update…", lambda: self._write_update())])
         self.meetings.bind_select(self._preview_meeting)
 
     def _build_notes_tab(self):
         self.notes_tab = NotesTab(
             self.tabs, rows=lambda: (self.db.list_meetings(self.student_id)
                                      if self.db and self.student_id is not None else []),
+            typed=self._typed_notes, save_typed=self._save_typed_note, student_id=lambda: self.student_id,
             is_shown=self._notes_on_top, go_to_summary=self._show_session,
             edit_session=lambda sid: self._edit_meeting(sid),
             on_change=lambda title: self._set_title(self.tabs, self.notes_tab, title), padding=TAB_PADDING)
         self.tabs.add(self.notes_tab, text="Notes")
+
+    def _typed_notes(self):
+        """The student's typed notes; any open draft whose next session was recorded closes first."""
+        if not (self.db and self.student_id is not None):
+            return []
+        self.db.settle_student_notes(self.student_id)
+        return self.db.list_student_notes(self.student_id)
+
+    def _save_typed_note(self, student_id: int, plain: str, formatted: str):
+        """Save the Notes page's field; gives back the day the draft began (shown, in this zone)."""
+        self.db.save_typed_note(student_id, plain, formatted)
+        draft = note_chunks.field_draft(self.db.list_student_notes(student_id))
+        return draft["written_at"] if draft is not None and plain else None
 
     def _notes_on_top(self) -> bool:
         return (self.main_tabs.select() == str(self.students_page)
@@ -788,6 +807,7 @@ class App(tk.Tk):
             messagebox.showerror(APP_TITLE, f"Couldn't open data in {folder}:\n\n{reason(exc)}",
                                  parent=self)
             return False
+        self._close_notes_windows()
         self._let_go()
         exchange.clean_up(folder)   # (what an export or import left behind if the app was stopped)
         self.db = new_db
@@ -965,6 +985,7 @@ class App(tk.Tk):
                           "one. If so, don't delete it: choose File > Differences to look at, then Same student."
                           if importing.maybe_the_same(self.db.conn, self.student_id) else "")):
             return
+        self._close_notes_windows()
         self.db.delete_student(self.student_id)
         self.student_id = None
         self._load_students()
@@ -1109,6 +1130,8 @@ class App(tk.Tk):
         mid = mid or self.meetings.selected_id()
         if mid is None:
             return
+        if self._raise_notes_window(mid):       # its notes are being written: one editor at a time
+            return
         initial = dict(self.db.get_meeting(mid))
         fields, choices = self._meeting_fields(initial["subject"] or "")
         if not initial["subject"] and len(choices) == 1:
@@ -1119,6 +1142,44 @@ class App(tk.Tk):
             self.db.update_meeting(mid, **dlg.result)
             self._load_meetings()
             self._after_change()
+
+    # -- taking notes (notes_window.py) -----------------------------------
+    def _take_notes(self, mid=None):
+        """Open the note-taking window for the selected session (or ``mid``): not modal, so this
+        window stays usable."""
+        if not self._require_student():
+            return
+        mid = mid or self.meetings.selected_id()
+        if mid is None:
+            messagebox.showinfo(APP_TITLE, "Select a session on the Sessions tab first.", parent=self)
+            return
+        if self._raise_notes_window(mid):
+            return
+        win = NotesWindow(self, self.db, mid, on_saved=self._notes_saved)
+        self._notes_windows[mid] = win
+        win.bind("<Destroy>", lambda e, mid=mid, win=win: self._notes_windows.pop(mid, None)
+                 if e.widget is win else None, add="+")
+
+    def _raise_notes_window(self, mid) -> bool:
+        win = self._notes_windows.get(mid)
+        if win is None or not win.winfo_exists():
+            return False
+        win.lift()
+        win.editor.text.focus_set()
+        return True
+
+    def _close_notes_windows(self, mid=None) -> None:
+        """Close (saving) the note-taking windows: all, or one session's. Closing all also saves the
+        Notes page's field (quitting, restarting, other data, a student deleted)."""
+        if mid is None and self.db is not None:
+            self.notes_tab.flush()
+        for key, win in list(self._notes_windows.items()):
+            if (mid is None or key == mid) and win.winfo_exists():
+                win.close()
+
+    def _notes_saved(self) -> None:
+        self._load_meetings()
+        self.notes_tab.reload()
 
     def _meeting_fields(self, session_subject: str = ""):
         """The session form for this student, and the subjects it offers."""
@@ -1142,6 +1203,7 @@ class App(tk.Tk):
             return
         m = self.db.get_meeting(mid)
         if confirm(self, "Delete session", f"Delete the session on {m['meeting_at']}?"):
+            self._close_notes_windows(mid)
             self.db.delete_meeting(mid)
             self._load_meetings()
             self._after_change()
@@ -1623,10 +1685,12 @@ class App(tk.Tk):
                        save_meeting_time=config.set_meeting_time)
 
     def _quit(self):
+        self._close_notes_windows()
         self._let_go()
         self.destroy()
 
     def _restart(self):
+        self._close_notes_windows()
         self._let_go()  # before the new copy opens the same data
         try:
             self.update_backend.start_again()

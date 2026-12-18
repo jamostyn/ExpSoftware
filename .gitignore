@@ -3,6 +3,7 @@ __pycache__/
 build/
 dist/
 *.spec
+!build_app.spec
 # Never commit student data or tutoring materials, even if a data folder (or an
 # uploaded sheet) ends up in here by mistake. This repository is public.
 *.db

@@ -1,15 +1,17 @@
 name: Tests
 
-# Runs the test suite on Windows and a Mac for every pull request and every
-# push to main or to dev-tests. (Pushes to other branches are covered by their pull request;
-# testing both would run everything twice.) dev-tests is where the workspace pushes its
-# in-progress files to be tested between releases; users' copies never update from it.
+# Runs the test suite on Windows and a Mac (one job each, on Python 3.12: the Python the release build
+# uses, so the same Tk as the app people run) for every pull request and every push to dev-tests or
+# dev-probe. Not on main pushes and not on release tags: a release does not test again what dev-tests
+# already passed (release.yml compares the files). dev-tests is where the workspace pushes its in-progress
+# files to be tested between releases; users' copies never update from it. dev-probe is a window probe
+# (tools/push_tests.py --probe): when the file .probe-tests exists, only the tests listed in it run.
 # Tests only: nothing is built or released. Uses made-up data only.
 # Window tests run here (a real screen session). Tests that drive other Mac apps skip when
 # CI=true (GitHub sets it) and are listed as "Mac only" in the run summary.
 on:
   push:
-    branches: [main, dev-tests]
+    branches: [dev-tests, dev-probe]
   pull_request:
   workflow_dispatch:
 
@@ -22,14 +24,7 @@ jobs:
       fail-fast: false   # one system failing should not hide the other's result
       matrix:
         os: [windows-latest, macos-latest]
-        # 3.10 is the oldest Python the README supports; 3.12 is the one the release build uses;
-        # 3.x is the newest release.
-        python-version: ['3.10', '3.12', '3.x']
-        # Which of the stops of one slow test each Windows job does (tests/test_convert.py, Interrupted).
-        include:
-          - {os: windows-latest, python-version: '3.10', stops: 1/3}
-          - {os: windows-latest, python-version: '3.12', stops: 2/3}
-          - {os: windows-latest, python-version: '3.x', stops: 3/3}
+        python-version: ['3.12']   # the Python release.yml builds with
     runs-on: ${{ matrix.os }}
     timeout-minutes: 13   # the tests themselves get 10; the rest is to say which one was running if they are cut off
     steps:
@@ -47,11 +42,16 @@ jobs:
         shell: bash
         timeout-minutes: 10
         env:
-          STOPS: ${{ matrix.stops || '1/1' }}
           # Windows: the runner's own temporary folder is on a faster disk than the user's.
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
-        run: python -X faulthandler -m unittest discover -s tests -t . -v 2>&1 | tee tests.log
+        run: |
+          if [ -f .probe-tests ]; then
+            # Windows checks the file out with CRLF line ends: strip the \r or each id ends in one
+            python -X faulthandler -m unittest -v $(tr -d '\r' < .probe-tests) 2>&1 | tee tests.log
+          else
+            python -X faulthandler -m unittest discover -s tests -t . -v 2>&1 | tee tests.log
+          fi
       # Read back later without signing in: what stopped the run, one annotation per failing test, and the slowest tests.
       - name: Name the failing and the slowest tests
         if: always()

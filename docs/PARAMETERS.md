@@ -90,3 +90,6 @@ it has not been guessed.
 No switches: tests run with the window hidden, except `tests/test_shown_windows.py`, which shows windows and runs only
 where `GITHUB_ACTIONS` is set (GitHub's machines). The tests redirect the settings folder to a throwaway location in
 `tests/__init__.py`.
+
+## Notes page (notes_tab.py)
+- `SAVE_MS` 300: typing in the field is saved this long after it stops, so a crash loses at most that. `FIELD_LINES` 4: the field is at least this many lines tall (blank lines under the text, never saved). The page is put at the bottom for the first 500 ms after it is made, because Tk finishes laying out lines later than it inserts them.

@@ -4,7 +4,7 @@
 import unittest
 from datetime import datetime
 
-from student_organizer import notes_tab, places, richtext, sessions
+from student_organizer import note_chunks, notes_tab, places, richtext, sessions
 from student_organizer.history import History
 from tests.helpers import TempFolderCase
 
@@ -127,40 +127,66 @@ class SessionTexts(TempFolderCase):
         upcoming = self.add("2030-01-01 10:00")
         self.assertEqual(sessions.summary_runs(upcoming), [("(upcoming session)", ())])
 
-    def test_the_notes_tab_lists_only_sessions_with_notes_newest_first(self):
-        """Catches: sessions without notes taking a box, the wrong order, a wrong count in the
-        tab's title or in the line about the ones left out."""
+    def test_the_notes_page_orders_sessions_and_typed_notes_oldest_first(self):
+        """Catches: sessions with nothing recorded taking a chunk, a typed note not sitting right
+        above the session that closed it, the wrong order, or a wrong line about those left out."""
         self.add("2026-11-10 16:30", title="first", notes="note one")
         self.add("2026-11-12 16:30", title="no notes")
-        self.add("2026-11-14 16:30", title="blank", notes="  \n ")
+        self.add("2026-11-14 16:30", title="summary only", ai_summary="a summary")
         self.add("2026-11-20 16:30", title="last", notes="note last")
-        kept, left_out = sessions.with_notes(self.db.list_meetings(self.sid))
-        self.assertEqual([s["title"] for s in kept], ["last", "first"])
-        self.assertEqual(left_out, 2)
-        self.assertEqual(sessions.notes_title(len(kept)), "Notes (2)")
+        rows = self.db.list_meetings(self.sid)
+        typed = [{"id": 1, "written_at": "2026-11-16 09:00", "text": "between", "text_rich": "",
+                  "placed_at": "2026-11-20 16:30"},
+                 {"id": 2, "written_at": "2026-11-22 09:00", "text": "still open", "text_rich": "", "placed_at": ""}]
+        order = note_chunks.page_order(typed, rows, field=typed[1])
+        self.assertEqual([(k, r["title"] if k == "session" else r["text"]) for k, r in order],
+                         [("session", "first"), ("session", "summary only"), ("typed", "between"),
+                          ("session", "last")])
+        self.assertEqual(sessions.notes_title(len(order)), "Notes (4)")
         self.assertEqual(sessions.notes_title(0), "Notes")
-        self.assertEqual(sessions.notes_line(4, 2), "2 sessions without notes are not shown.")
-        self.assertEqual(sessions.notes_line(3, 1), "1 session without notes is not shown.")
-        self.assertEqual(sessions.notes_line(2, 0), "")
-        self.assertIn("No session notes yet", sessions.notes_line(2, 2))
-        self.assertEqual(sessions.notes_line(0, 0), "No sessions logged yet.")
+        self.assertEqual(note_chunks.top_line(4, 2), "2 sessions without an AI summary or notes are not shown.")
+        self.assertEqual(note_chunks.top_line(3, 1), "1 session without an AI summary or notes is not shown.")
+        self.assertEqual(note_chunks.top_line(2, 0), "")
+        self.assertEqual(note_chunks.top_line(0, 0), "No sessions logged yet.")
+        # a second open draft (two computers) is shown read-only by its day, not the field's one
+        other = [typed[1]]
+        self.assertEqual(note_chunks.page_order(other, [], field={"id": 99})[0][0], "typed")
+        self.assertEqual(note_chunks.field_draft([typed[0], typed[1]])["id"], 2)
 
-    def test_the_notes_page_has_a_whole_box_for_each_session(self):
-        """Catches: a note cut short or without its formatting, a box without its buttons, the
-        buttons of another session, or two boxes running into each other."""
+    def test_a_typed_text_closes_before_the_first_session_recorded_on_or_after_its_day(self):
+        """Catches: old sessions closing a new draft, a session with nothing recorded closing it, or
+        the text closing before the wrong session."""
+        self.add("2026-11-10 16:30", notes="old")
+        self.add("2026-11-18 16:30", title="nothing")
+        late = self.add("2026-11-25 16:30", notes="late")
+        later = self.add("2026-11-27 16:30", ai_summary="s")
+        rows = self.db.list_meetings(self.sid)
+        self.assertEqual(note_chunks.closes_before("2026-11-15 09:00", rows), late["meeting_at"])
+        self.assertEqual(note_chunks.closes_before("2026-11-26 09:00", rows), later["meeting_at"])
+        self.assertIsNone(note_chunks.closes_before("2026-11-28 09:00", rows))
+
+    def test_the_notes_page_has_a_whole_chunk_for_each_session_and_typed_note(self):
+        """Catches: a note cut short or without its formatting, a chunk without its buttons, the
+        buttons of another session, a missing label, or two chunks running into each other."""
         long = "line\n" * 40 + "the end"
-        rows = [self.add("2026-11-20 16:30", title="last", notes=long),
-                self.add("2026-11-10 16:30", title="first", notes="bold plain",
-                         notes_rich=richtext.dump([("bold", BOLD), (" plain", ())]))]
-        page = notes_tab.page_lines(rows, "1 session without notes is not shown.")
-        self.assertEqual([kind for kind, _ in page], [
-            notes_tab.LINE, *[notes_tab.GAP, notes_tab.HEADING, notes_tab.BUTTONS, notes_tab.NOTE] * 2])
+        rows = [self.add("2026-11-10 16:30", title="first", notes="bold plain", ai_summary="sum",
+                         notes_rich=richtext.dump([("bold", BOLD), (" plain", ())])),
+                self.add("2026-11-20 16:30", title="last", notes=long)]
+        typed = {"id": 1, "written_at": "2026-11-15 09:00", "text": "typed", "text_rich": "",
+                 "placed_at": "2026-11-20 16:30"}
+        chunks = note_chunks.page_order([typed], rows)
+        page = notes_tab.page_lines(chunks, "1 session without notes is not shown.")
+        kinds = notes_tab.LINE, *[notes_tab.GAP, notes_tab.HEADING, notes_tab.BUTTONS, notes_tab.SUB, notes_tab.NOTE,
+                                  notes_tab.SUB, notes_tab.NOTE], notes_tab.GAP, notes_tab.HEADING, notes_tab.NOTE, \
+            notes_tab.GAP, notes_tab.HEADING, notes_tab.BUTTONS, notes_tab.SUB, notes_tab.NOTE
+        self.assertEqual([kind for kind, _ in page], list(kinds))
         self.assertEqual([what for kind, what in page if kind == notes_tab.BUTTONS], [r["id"] for r in rows])
         self.assertEqual([what for kind, what in page if kind == notes_tab.NOTE],
-                         [[(long, ()), ("\n", ())], [("bold", BOLD), (" plain", ()), ("\n", ())]])
+                         [[("sum", ()), ("\n", ())], [("bold", BOLD), (" plain", ()), ("\n", ())],
+                          [("typed", ()), ("\n", ())], [(long, ()), ("\n", ())]])
         for kind, what in page:                 # every stretch ends its line
             self.assertTrue(kind == notes_tab.BUTTONS or what[-1][0].endswith("\n"), kind)
-        self.assertEqual(notes_tab.page_lines(rows, "")[0][0], notes_tab.HEADING)
+        self.assertEqual(notes_tab.page_lines(chunks, "")[0][0], notes_tab.HEADING)
 
     def test_the_notes_page_stays_where_it_was_when_made_again(self):
         """Catches: the page jumping to the top after a session was edited, or another student's

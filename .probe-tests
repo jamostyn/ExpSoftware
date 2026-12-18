@@ -1,0 +1,2 @@
+tests.test_shown_windows
+tests.test_session_views_hidden

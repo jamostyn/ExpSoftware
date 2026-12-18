@@ -1,0 +1,10 @@
+SQLite, bundled inside the Python runtime of the built app (Python's sqlite3 module, which the app uses for its data).
+SQLite is in the public domain; its source carries this notice instead of a copyright line.
+Source of this file: written for ExpSoftware from the notice in SQLite's source files (https://www.sqlite.org/copyright.html).
+
+The author disclaims copyright to this source code.  In place of
+a legal notice, here is a blessing:
+
+   *   May you do good and not evil.
+   *   May you find forgiveness for yourself and forgive others.
+   *   May you share freely, never taking more than you give.

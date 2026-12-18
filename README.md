@@ -258,12 +258,13 @@ Control-click.
   Unticking a subject on a student only means they no longer take it: past sessions keep it.
   The *Status* column says **Upcoming** for a session that
   hasn't started and **Needs AI summary** once a session ended over two hours ago with no summary.
-- **Notes tab** (each student's own tabs, after *Sessions*): your own notes of every session that has some,
-  one box per session, newest first, headed with its date, time, subject and title. Each box shows its
-  whole text with its formatting (the page scrolls, not the box; the text can be selected and copied).
-  Under each heading, *Go to AI summary* opens that session on the Sessions tab with its summary showing; *Edit session*
-  opens the session form, the one place notes are edited. A line at the top says how many sessions
-  have no notes (they get no box). The tab's title counts the boxes, e.g. *Notes (12)*.
+- **Notes tab** (each student's own tabs, after *Sessions*): one scrolling page of everything written about the
+  student, oldest first. Each session that has an AI summary or notes of yours is a chunk headed with its date, time,
+  subject and title, showing the whole summary and notes with their formatting (all of it can be selected and copied);
+  *Go to AI summary* opens that session on the Sessions tab, *Edit session* opens the session form. At the bottom is a
+  box where you just start typing; it is saved as you type. When the next session is recorded, what you typed becomes
+  its own chunk (headed *Notes written* and the day) just above that session, and the box is empty again. The page
+  opens at the bottom, in the box. The tab's title counts the chunks, e.g. *Notes (12)*.
 - **Back and Forward** (top left of the main window; Cmd+[ and Cmd+] on a Mac, Alt+Left and Alt+Right on
   Windows): retrace where you were, like a browser: the page (Students or All to-dos), the student, the
   student's tab, and the session a jump showed. Opening a to-do and *Go to AI summary* are steps you can go
@@ -347,9 +348,11 @@ ExpSoftware.pyw             Windows launcher (no console window)
 ExpSoftware.command         Mac launcher (double-click in Finder)
 Student Organizer.pyw/.command   old launcher names, kept only to pass on to the two above
 install_shortcuts.ps1       Windows: Start menu + Desktop shortcuts
+build_app.spec              the build definition both scripts run (also puts the licence texts in the apps)
 build_exe.ps1               Windows: builds the standalone .exe (and the release files)
 build_mac.sh                Mac: builds ExpSoftware.app (and the release zips)
 requirements-build.txt      the pinned build tools
+THIRD_PARTY_NOTICES.md      what the apps bundle and under which licences (texts in licenses/)
 CHANGELOG.md                what changed in each release (shown in the app as What's new)
 assets/                     app.ico (Windows), app.icns + app.png (Mac)
                             regenerate with: python tools/make_icon.py

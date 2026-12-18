@@ -38,12 +38,12 @@ ANCHOR = {"students": "name", "meetings": "meeting_at", "messages": "sent_at", "
 # What two entries that are there twice may differ in and still be copies: ONE of these, and the rest the same with a text in it.
 DETAILS = {"meetings": {"meeting_at", "duration_min", "title", "subject"},
            "messages": {"sent_at", "channel", "recipient", "cc", "subject"},
-           "updates": {"created_at", "recipients", "cc"}, "todos": {"due", "done_at"},
+           "updates": {"created_at", "recipients", "cc"}, "todos": {"due", "done_at"}, "student_notes": {"written_at", "placed_at"},
            "attempts": {"attempted_at", "context", "num_questions", "num_missed", "time_spent_min"},
            "contacts": {"relationship", "email", "phone", "role"}, "problem_sets": {"name", "subject"},
            "problems": {"section", "number", "topic", "difficulty"}}
 # The texts of which one at least must be there, and the same.
-MAIN = {"meetings": ("notes", "ai_summary"), "messages": ("body",), "updates": ("body",), "todos": ("text",),
+MAIN = {"meetings": ("notes", "ai_summary"), "messages": ("body",), "updates": ("body",), "todos": ("text",), "student_notes": ("text",),
         "attempts": ("notes", "student_answer"), "contacts": ("name",), "problem_sets": ("notes", "source_file"),
         "problems": ("prompt", "answer")}
 PATHS = {("problem_sets", "source_file"), ("updates", "pdf_file")}
