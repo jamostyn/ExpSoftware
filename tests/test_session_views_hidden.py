@@ -133,29 +133,60 @@ class SessionViews(AppCase):
             seen[0].destroy()
 
     # -- the Notes tab -------------------------------------------------------------------
-    def test_the_notes_tab_shows_each_session_with_notes_and_says_how_many_are_left_out(self):
-        """Catches: sessions without notes taking a box, the wrong order, a heading without its
-        date, subject and title, lost formatting, a box that can be typed in, or a wrong count."""
+    def test_the_notes_tab_shows_each_recorded_session_oldest_first_and_says_how_many_are_left_out(self):
+        """Catches: sessions with nothing recorded taking a chunk, a heading without its date, subject
+        and title, a missing summary or notes, lost formatting, a wrong count, or a page that is
+        made again leaving the old buttons behind."""
         app = self.app
         app.notes_tab.shown()
-        self.assertEqual(app.tabs.tab(app.notes_tab, "text"), "Notes (1)")
+        self.assertEqual(app.tabs.tab(app.notes_tab, "text"), "Notes (2)")
         text = app.notes_tab.page.text
-        self.assertEqual(text.get("1.0", "end").split("\n")[:5],
-                         ["2 sessions without notes are not shown.", "",
-                          "Fri 20 Nov 2026, 4:30 PM — Subject A — Geometry", "", "bold note and plain"])
-        self.assertEqual([str(i) for i in text.tag_ranges("font:::b")], ["5.0", "5.9"])
-        self.assertEqual(str(text.cget("state")), "disabled")
-        self.assertEqual(list(app.notes_tab.buttons), [self.noted])
+        self.assertEqual(text.get("1.0", "end").split("\n")[:8],
+                         ["1 session without an AI summary or notes is not shown.", "",
+                          "Sun 15 Nov 2026, 4:30 PM — Subject A — Algebra", "", "AI summary", "made-up summary",
+                          "", "Fri 20 Nov 2026, 4:30 PM — Subject A — Geometry"])
+        self.assertEqual(text.get("12.0", "14.0").split("\n")[:2], ["My notes", "bold note and plain"])
+        self.assertEqual([str(i) for i in text.tag_ranges("font:::b")][:2], ["13.0", "13.9"])
+        self.assertEqual(list(app.notes_tab.buttons), [self.first, self.noted])
         self.assertEqual([b.cget("text") for b in app.notes_tab.buttons[self.noted]],
                          ["Go to AI summary", "Edit session"])
         self.assertIn("notes buttons", text.tag_names(str(app.notes_tab.buttons[self.noted][0])))
-        # Made again (a note changed): no buttons of the old page are left behind.
         self.db.update_meeting(self.noted, notes="changed", notes_rich="")
         app.notes_tab._stale = True
         app.notes_tab.reload()
         app.notes_tab.shown()
-        self.assertEqual(text.get("5.0", "5.end"), "changed")
-        self.assertEqual(len(text.winfo_children()), 2)
+        self.assertEqual(text.get("13.0", "13.end"), "changed")
+        self.assertEqual(len(text.winfo_children()), 4)
+
+    def test_only_the_field_at_the_bottom_can_be_typed_in_and_it_saves_what_is_typed(self):
+        """Catches: a chunk that can be edited, typing lost on leaving the tab, the field not
+        starting empty, or a closed text coming back into the field."""
+        app = self.app
+        tab, text = app.notes_tab, app.notes_tab.page.text
+        tab.shown()
+        before = text.get("1.0", "end")
+        text.insert("1.0", "x")                          # a chunk: refused
+        text.delete("1.0", "3.0")
+        text.delete("fieldstart -3c", "fieldstart")      # reaching up from the field: refused
+        self.assertEqual(text.get("1.0", "end"), before)
+        text.insert("fieldstart", "made-up typed words")
+        tab.flush()
+        # typed "today": back-dated so the session below (held later) still closes it after that day
+        self.db._update("student_notes", self.db.list_student_notes(self.sid)[0]["id"],
+                        {"written_at": "2026-11-21 10:00"})
+        self.addCleanup(lambda: [self.db._delete("student_notes", n["id"])
+                                 for n in self.db.list_student_notes(self.sid)])
+        self.assertEqual([n["text"] for n in self.db.list_student_notes(self.sid)], ["made-up typed words"])
+        # the next session is recorded: the text becomes a chunk above it and the field is empty
+        later = self.db.add_meeting(self.sid, meeting_at="2999-01-01 16:30", notes="after")
+        self.addCleanup(self.db.delete_meeting, later)
+        self.db.update_meeting(later, meeting_at="2026-12-30 16:30")
+        tab.reload()
+        tab.shown()
+        page = text.get("1.0", "end")
+        self.assertLess(page.index("made-up typed words"), page.index("after"))
+        self.assertIn("Notes written", page)
+        self.assertEqual(tab._read_field(), ("", ""))
 
     def test_go_to_ai_summary_opens_that_session_and_back_returns_to_the_notes(self):
         """Catches: the button not selecting the session or not showing the Sessions tab, a

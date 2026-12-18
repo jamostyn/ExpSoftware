@@ -17,7 +17,7 @@ from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 
-from . import convert, recording, unfinished
+from . import convert, note_chunks, recording, unfinished
 from .convert import ADDED, Intended, NotConverted
 from .contact_roles import PARENT, ROLE_COUNSELOR, ROLE_PRIMARY, choose_roles
 from .in_use import NOTE, this_computer
@@ -32,7 +32,7 @@ UPDATE_WORDS_FILENAME = "update_words.json"   # the word used in them for severa
 SEVERAL_KEY = "several_recipients"
 MAX_BACKUPS = 15
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS students (
@@ -198,6 +198,19 @@ CREATE TABLE IF NOT EXISTS todos (
     due         TEXT DEFAULT ''              -- since version 14: the deadline, 'YYYY-MM-DD'; empty = none
 );
 
+-- Notes the tutor types between sessions (version 15; note_chunks.py). placed_at '' = the open
+-- draft (the field at the bottom of the Notes page); else the time of the session that closed it.
+CREATE TABLE IF NOT EXISTS student_notes (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_id  INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    written_at  TEXT NOT NULL,              -- 'YYYY-MM-DD HH:MM' when the typing began, as entered
+    utc_offset  INTEGER,                    -- minutes, where it was entered
+    text        TEXT NOT NULL DEFAULT '',
+    text_rich   TEXT NOT NULL DEFAULT '',   -- formatting for text (richtext.dump)
+    placed_at   TEXT NOT NULL DEFAULT ''    -- the closing session's time, for ordering only
+);
+CREATE INDEX IF NOT EXISTS idx_student_notes_student ON student_notes(student_id);
+
 CREATE INDEX IF NOT EXISTS idx_meetings_student ON meetings(student_id, meeting_at);
 CREATE INDEX IF NOT EXISTS idx_messages_student ON messages(student_id, sent_at);
 CREATE INDEX IF NOT EXISTS idx_problems_set ON problems(set_id);
@@ -211,7 +224,7 @@ SCHEMA += recording.TABLES
 # The time each table is about. It is stored as entered, next to the UTC offset it was
 # entered in (utc_offset); see times.py.
 TIMES = {"meetings": "meeting_at", "messages": "sent_at", "attempts": "attempted_at",
-         "plan_items": "created_at", "updates": "created_at"}
+         "plan_items": "created_at", "updates": "created_at", "student_notes": "written_at"}
 
 
 def _shown(table: str, alias: str = "") -> str:
@@ -866,6 +879,42 @@ class Database:
             ids.update(int(i) for i in (r["meeting_ids"] or "").split(",") if i.strip().isdecimal())
             out[r["student_id"]] = (r["created_at"], ids)
         return out
+
+    # -- notes typed between sessions (note_chunks.py) -----------------------
+    def list_student_notes(self, sid: int):
+        """Every typed note of a student, the open draft(s) too, in the order they were made."""
+        return self.conn.execute(
+            f"SELECT {_shown('student_notes')}, * FROM student_notes WHERE student_id = ? ORDER BY id",
+            (sid,)).fetchall()
+
+    def save_typed_note(self, sid: int, text: str, rich: str) -> None:
+        """Store what is typed in the field: into the open draft (made when there is none). A
+        draft emptied and typed in again begins a new day of writing, so its row is reused, never
+        deleted and added again."""
+        draft = note_chunks.field_draft(self.list_student_notes(sid))
+        if draft is None:
+            self._insert("student_notes", {"student_id": sid, "written_at": now_str(), "text": text,
+                                           "text_rich": rich, "placed_at": ""})
+            return
+        values = {"text": text, "text_rich": rich}
+        if not (draft["text"] or "").strip() and text.strip():
+            values["written_at"] = now_str()
+        self._update("student_notes", draft["id"], values)
+
+    def settle_student_notes(self, sid: int) -> bool:
+        """Close each open draft whose next session has been recorded (note_chunks.closes_before).
+        It only ever fills in ``placed_at``, so running it again changes nothing; True if any closed."""
+        sessions = None
+        closed = False
+        for note in self.list_student_notes(sid):
+            if note["placed_at"] or not (note["text"] or "").strip():
+                continue
+            sessions = self.list_meetings(sid) if sessions is None else sessions
+            at = note_chunks.closes_before(note["written_at"], sessions)
+            if at:
+                self._update("student_notes", note["id"], {"placed_at": at})
+                closed = True
+        return closed
 
     # -- to-dos added by hand -----------------------------------------------
     def list_todos(self, include_done: bool = False):

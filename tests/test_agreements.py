@@ -176,7 +176,7 @@ class ProjectRules(unittest.TestCase):
                 "import student_organizer.contact_roles, student_organizer.contacts, "
                 "student_organizer.todos, student_organizer.update_recipients, "
                 "student_organizer.history, student_organizer.places, student_organizer.sessions, "
-                "student_organizer.notes_pdf, student_organizer.unfinished, "
+                "student_organizer.notes_pdf, student_organizer.unfinished, student_organizer.note_taking, student_organizer.note_chunks, "
                 "student_organizer.recording, student_organizer.exchange, student_organizer.merge, student_organizer.merge_data, "
                 "student_organizer.merge_check, student_organizer.importing, student_organizer.db\n"
                 "sys.exit(1 if 'tkinter' in sys.modules else 0)")
@@ -215,11 +215,15 @@ class ProjectRules(unittest.TestCase):
         except (OSError, subprocess.CalledProcessError):
             self.skipTest("not a git checkout")
         allowed = {".py", ".pyw", ".md", ".yml", ".sh", ".command", ".ps1", ".png", ".ico",
-                   ".icns", ".gitignore", ".gitattributes", "requirements-build.txt"}
+                   ".icns", ".gitignore", ".gitattributes", "requirements-build.txt", "build_app.spec"}
         for name in out:
             path = Path(name)
             if path.parts[:2] == ("assets", "timezones"):
                 continue  # the bundled zone rules (see test TimeZones)
+            if path.parts[0] == "licenses" and path.suffix == ".txt":
+                continue  # licence texts of the bundled libraries (tests/test_licence_texts.py)
+            if path.name == "LICENSE":
+                continue  # the project's own licence, once chosen (one file; the build spec bundles it)
             with self.subTest(file=name):
                 self.assertTrue(path.suffix in allowed or path.name in allowed, name)
 
@@ -257,29 +261,30 @@ class LaunchersAndBuilds(unittest.TestCase):
         compat_text = self.read("student_organizer/compat.py")
         self.assertIn('"app.ico"', compat_text)
         self.assertIn('"app.png"', compat_text)
-        self.assertIn("assets/app.icns", self.read("build_mac.sh"))
-        self.assertIn("assets\\app.ico", self.read("build_exe.ps1"))
+        spec = self.read("build_app.spec")
+        self.assertIn("'assets/app.icns'", spec)
+        self.assertIn("'assets\\\\app.ico'", spec)
 
     def test_built_apps_bundle_the_assets_folder_the_app_looks_for(self):
         """Catches: the built app losing its icon because the bundled folder name
         and the name app.py looks up no longer match."""
         self.assertIn('resource_path("assets")', self.read("student_organizer/app.py"))
-        self.assertIn('--add-data "assets:assets"', self.read("build_mac.sh"))
-        self.assertIn('--add-data "assets;assets"', self.read("build_exe.ps1"))
+        self.assertIn("('assets', 'assets')", self.read("build_app.spec"))
+        for script in ("build_mac.sh", "build_exe.ps1"):
+            self.assertIn("build_app.spec", self.read(script))
 
     def test_windows_shortcut_points_at_the_exe_the_build_makes(self):
         """Catches: renaming the Windows build without updating the shortcut script."""
-        self.assertIn("--name ExpSoftware", self.read("build_exe.ps1"))
+        self.assertIn("name='ExpSoftware'", self.read("build_app.spec"))
         self.assertIn("dist\\ExpSoftware.exe", self.read("install_shortcuts.ps1"))
         self.assertIn("ExpSoftware.pyw", self.read("install_shortcuts.ps1"))
-        self.assertIn("--name ExpSoftware", self.read("build_mac.sh"))
+        self.assertIn("name='ExpSoftware.app'", self.read("build_app.spec"))
 
     def test_every_launcher_starts_run_py_or_the_same_main(self):
         """Catches: a launcher or build script pointing at a start file that was
         moved or renamed."""
         self.assertTrue((PROJECT_ROOT / "run.py").is_file())
-        self.assertIn("run.py", self.read("build_mac.sh"))
-        self.assertIn("run.py", self.read("build_exe.ps1"))
+        self.assertIn("['run.py']", self.read("build_app.spec"))
         self.assertIn("run.py", self.read("ExpSoftware.command"))
         for name in ("run.py", "ExpSoftware.pyw", "student_organizer/__main__.py"):
             self.assertIn("from student_organizer.app import main", self.read(name))
@@ -328,7 +333,7 @@ class LaunchersAndBuilds(unittest.TestCase):
         """Catches: the settings folder, bundle id or taskbar id being "tidied" to the new name, which
         would make every installed copy forget its data folder or lose its permissions and taskbar pin."""
         self.assertEqual(config.APP_NAME, "StudentOrganizer")
-        self.assertIn("--osx-bundle-identifier local.studentorganizer.app", self.read("build_mac.sh"))
+        self.assertIn("bundle_identifier='local.studentorganizer.app'", self.read("build_app.spec"))
         self.assertIn('"StudentOrganizer.App"', self.read("student_organizer/compat.py"))
         self.assertIn("Logs/StudentOrganizer", self.read("ExpSoftware.command"))
 

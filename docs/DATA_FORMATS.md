@@ -48,7 +48,7 @@ A missing or unreadable file is treated as a first run.
 ## Database tables
 
 Defined in `SCHEMA` in `db.py`. `PRAGMA user_version` is set to
-`SCHEMA_VERSION` (currently 14) on every open. If the file's number is higher
+`SCHEMA_VERSION` (currently 15) on every open. If the file's number is higher
 than the app's, the app refuses to open it (`db.NewerData`) before touching anything.
 Copies of the app from before 2026-12-07 don't check.
 
@@ -68,6 +68,7 @@ relies on `PRAGMA foreign_keys = ON` being set at connect time.
 | `student_subjects` | "this student takes this subject" | — |
 | `tags` | a tag on the editable list (since version 8) | `name` unique ignoring capitals; `position` = list order |
 | `student_tags` | "this student has this tag" | — |
+| `student_notes` | a note the tutor typed between sessions on the Notes page (since version 15; `note_chunks.py`) | `written_at` + `utc_offset` (when the typing began, shown in the computer's zone); `text`, `text_rich` (formatting, `richtext.dump`); `placed_at`: `''` = the open draft, the text still in the field at the bottom of the page (a student has one; an import of two computers can leave two: the page shows the one written last, ties by text, and the others read-only, none hidden); otherwise the date and time of the session that closed it, copied once and used only to put the note right above that session (a later change to that session's date does not move it). An emptied draft keeps its row and is reused. Existing notes are not touched: session notes stay in `meetings.notes` |
 | `todos` | a to-do the tutor added by hand (since version 12; automatic to-dos are worked out each time, never stored) | `student_id` (empty if not about one student; deleted with the student); `text`; `created_at`; `done_at` (when ticked off, empty while still to do); `due` (since version 14: the deadline as `YYYY-MM-DD`, a date with no time; empty = none; only hand-added to-dos have one; written only after `todos.parse_due` / `db._stored_date` checked it; a stored value that is not a valid date reads as no deadline) |
 | `updates` | an update written to a student's contacts (since version 10) | `created_at` (a time, with `utc_offset`); `body` (the finished email); `recipients` (the To addresses, `; `-separated; the name is older than CC), `cc` (the CC addresses, since version 14; empty on older rows, which read as To only); `meeting_ids` (comma-separated session ids in the PDF); `pdf_file` (relative to the data folder). The newest one decides which sessions start ticked next time |
 | `plan_items` | an assignment queued in Up next | `kind` ('Session' or 'Homework'), `position`, `done_attempt_id` (empty = still open) |
@@ -153,7 +154,7 @@ Converting stored data never loses any. How that is met (`convert.py`, used by `
    without an identity or an identity without its row (written by a copy of the app that doesn't record). If not, opening writes nothing
    to the database (it only makes the usual backup). If so, the app asks the person first.
 3. The database is locked against writing, SQLite checks it, and a copy is made and compared with it in every value:
-   `backups/before-v14.db`, or `before-v14-2.db` and so on when a different one has that name. Never overwritten or pruned.
+   `backups/before-vNN.db` (NN = the new version number), or `before-vNN-2.db` and so on when a different one has that name. Never overwritten or pruned.
 4. `Database._upgrade()` runs on a second copy (`converting-<random>.db` in the data folder): missing tables (`SCHEMA`) →
    `_migrate()` adds missing columns → `_fill_names()` → `_fill_offsets()` → `DEFAULT_TAGS` only if the `tags` table did
    not exist before → if the `contacts` table did not exist before, the version 6 conversion → roles (version 14) →

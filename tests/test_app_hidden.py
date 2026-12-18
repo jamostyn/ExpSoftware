@@ -102,7 +102,7 @@ class HiddenApp(AppCase):
                           "Problem library…", "Email templates…"])
         self.assertEqual(labels(menus["Selected student"]),
                          ["Edit student…", "Log session…", "Log parent message…",
-                          "Write update…", "Add to-do…", "Log assignment completion…",
+                          "Take session notes…", "Write update…", "Add to-do…", "Log assignment completion…",
                           "Delete student…"])
 
     def test_message_form_matches_what_the_database_saves(self):

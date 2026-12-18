@@ -27,11 +27,7 @@ if ($LASTEXITCODE -ne 0) { throw "Installing the build tools failed." }
 if (-not (Test-Path "assets\app.ico")) { & $py tools\make_icon.py }
 
 $env:PYINSTALLER_CONFIG_DIR = Join-Path $root "build\.pyinstaller-cache"
-& $py -m PyInstaller --noconfirm --clean --windowed --onefile `
-    --name ExpSoftware `
-    --icon assets\app.ico `
-    --add-data "assets;assets" `
-    run.py
+& $py -m PyInstaller --noconfirm --clean build_app.spec
 if ($LASTEXITCODE -ne 0) { throw "The build failed." }
 
 # The built app must start and pass its own check (no window opens). A windowed program has no

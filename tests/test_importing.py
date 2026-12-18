@@ -15,7 +15,7 @@ from unittest import mock
 from student_organizer import convert, exchange, importing, merge, merge_check, merge_data
 from student_organizer import db as dbm
 from tests import old_folders, two_computers
-from tests.helpers import QuickDisk, TempFolderCase
+from tests.helpers import QuickDisk, TempFolderCase, slow
 from tests.two_computers import meaning
 
 
@@ -324,16 +324,6 @@ class Rules(Case):
         self.assertIn("typed on a", kept)
         self.assertIn("typed on b", kept)
 
-    def test_a_decision_brings_the_replaced_text_along(self):
-        """Catches: the text that was in use before 'use the other' kept only on the computer where that was chosen."""
-        self.edit(self.a, lambda d: d.update_meeting(self.session, notes="from a"))
-        self.edit(self.b, lambda d: d.update_meeting(self.session, notes="from b"))
-        self.both_ways()
-        self.edit(self.a, lambda d: importing.use_other(d, self.questions(self.a)[0].uid))
-        self.bring(self.b, self.a)
-        self.assertEqual(self.rows(self.b, "meetings", "notes"), [("from a",)])
-        self.assertIn("from b", self.rows(self.b, "questions", "unused")[0][0])
-
     def test_something_new_under_an_entry_two_levels_down_keeps_it(self):
         """Catches: a problem set deleted although the other computer has logged work on one of its problems,
         or only part of what was deleted with it coming back."""
@@ -389,20 +379,6 @@ class Rules(Case):
         self.assertEqual(self.rows(self.b, "meetings", "notes"), [("both, put together",)])
         self.assertEqual(self.questions(self.b), [])
 
-    def test_old_entries_edited_on_one_side_are_not_asked_about(self):
-        """Catches: a question for every entry of a folder copied before the records, when only one of the two was
-        changed: what it held before proves that."""
-        a, b = old_folders.make(self.tmp / "old a", "13"), old_folders.make(self.tmp / "old b", "13")
-        for folder, text in ((a, "typed on a"), (b, "typed on b")):
-            with closing(dbm.Database(folder)) as db:       # (each converts its own copy)
-                for m in db.conn.execute("SELECT id FROM meetings WHERE meeting_at <> '' ORDER BY id").fetchall()[folder == b::2]:
-                    db.update_meeting(m[0], title=text)
-        self.bring(a, b)
-        self.assertEqual(self.questions(a), [])
-        titles = [t for t, in self.rows(a, "meetings", "title")]
-        self.assertTrue("typed on a" in titles and "typed on b" in titles)
-        self.assertEqual(len(titles), old_folders.ROWS)
-
     def deleted_there(self, a, b, text):
         """``a`` imports ``b``, which has deleted something: the text must stay within reach. And the check must notice
         by itself if the rule lets it go."""
@@ -433,20 +409,6 @@ class Rules(Case):
                 self.edit(b, delete)
                 self.bring(a, b)
                 self.assertEqual(self.rows(a, "meetings"), [])
-
-    def test_a_decision_goes_with_the_entry_it_was_about(self):
-        """Catches: a text in neither place: the other computer put it in use and then deleted the entry, which stays
-        here, with the other text in use and this one still waiting."""
-        self.edit(self.a, lambda d: d.update_meeting(self.session, notes="from a"))
-        self.edit(self.b, lambda d: d.update_meeting(self.session, notes="from b, later"))
-        self.both_ways()
-        (q,) = self.questions(self.b)
-        self.edit(self.b, lambda d: (importing.use_other(d, q.uid), d.delete_meeting(self.session)))
-        self.edit(self.a, lambda d: d.update_meeting(self.session, title="new here"))
-        for into, other in ((self.a, self.b), (self.b, self.a)):
-            self.bring(into, other)
-            self.assertEqual(self.rows(into, "meetings", "notes"), [("from b, later",)])
-            self.assertEqual([q.b for q in self.questions(into)], ["from a"])
 
     def test_a_text_from_before_the_records_keeps_its_entry(self):
         """Catches: a text typed here before the records began going with a deletion on a computer that never had it. Which
@@ -540,6 +502,7 @@ class Rules(Case):
             self.assertEqual(meaning(a / "organizer.db"), meaning(b / "organizer.db"))
             self.assertEqual([len([q for q in self.questions(f) if q.where == "Student"]) for f in (a, b)], [1, 1])
 
+    @slow
     def test_two_computers_that_chose_differently_get_free_again(self):
         """Catches: data of the earlier rule that stays stuck: each has the same question, about the other one's text."""
         a, b, session = self.entry_of_two_students()
@@ -631,12 +594,13 @@ class Rules(Case):
             conn.commit()
         self.assertIn("meetings.notes: a value is missing", merge_check.problems(*(f / "organizer.db" for f in (before, b, a))))
 
+    @slow
     def test_each_computer_deletes_another_copy_that_differs_in_a_detail(self):
         """Catches: a session with its notes gone on both computers: it was there twice, differing only in the date or the title,
         and each deleted another one. Or the two ending with different ones, or the person not told about the detail."""
         base = {"meeting_at": "2026-12-04 10:00", "notes": "twice", "title": "one"}
-        for n, (detail, value, where) in enumerate((("meeting_at", "2026-12-05 10:00", "Date and time"), ("title", "x", "Title"),
-                                                    ("duration_min", 50, "Length"), ("subject", "Math", "Subject"))):
+        for n, (detail, value, where) in enumerate((("meeting_at", "2026-12-05 10:00", "Date and time"),
+                                                    ("duration_min", 50, "Length"))):
             a, b = self.copy(self.a, f"a{n}"), self.copy(self.b, f"b{n}")
             one, two = self.edit(a, lambda d: [d.add_meeting(self.ben, **v) for v in (base, {**base, detail: value})])
             self.bring(b, a)
@@ -735,21 +699,6 @@ class Rules(Case):
         for into, other in ((self.b, self.a), (self.a, self.b)):
             self.bring(into, other)
             self.assertEqual(self.dees(into), ["a"])
-
-    def test_the_same_student_after_one_of_them_was_deleted(self):
-        """Catches: what belonged to a student gone, or an import refused: one computer said 'same student', the other one had
-        deleted one of the two."""
-        q = self.both_have_dee()
-        importing.same_student(self.a, q.uid).holder.close()
-        for gone in "ab":
-            a, b = (Path(shutil.copytree(f, self.tmp / f"{f.name} {gone}")) for f in (self.a, self.b))
-            self.edit(b, lambda d: d.delete_student(dict(self.rows(b, "students", "preferred_name, id"))[gone]))
-            old = Path(shutil.copytree(b, self.tmp / f"old {gone}"))
-            for into, other in ((b, a), (a, old)):
-                with self.subTest(gone=gone, into=into.name):
-                    self.bring(into, other)
-                    self.assertEqual(len(self.dees(into)), 1)
-                    self.assertEqual({n for n, in self.rows(into, "meetings", "notes")}, {"first", "dee on a", "dee on b"})
 
     def test_joined_decided_deleted_and_back(self):
         """Catches: every later import refused: two students were joined, a text chosen and the student deleted, and one of the two

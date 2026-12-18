@@ -30,6 +30,11 @@ needs_real_mac_apps = unittest.skipIf(
 # The sandbox also stops git from making a repository (its hooks folder is protected) and stops
 # a program from opening a pseudo-terminal.
 needs_real_machine = unittest.skipIf(IN_SANDBOX, "git init / terminals are blocked in the sandbox")
+# A test over 2 s is marked @slow. Affected runs set SKIP_SLOW=1 (tools/affected_tests.py prints it) and skip them; the
+# full run and GitHub run them all. @quick_stand_in marks the small sample that stands in for a slow test in affected runs only.
+SKIP_SLOW = bool(os.environ.get("SKIP_SLOW"))
+slow = unittest.skipIf(SKIP_SLOW, "slow: runs in the full run and on GitHub")
+quick_stand_in = unittest.skipUnless(SKIP_SLOW, "only in affected runs: the full run does the slow test it stands in for")
 
 
 def new_tk_root():

@@ -41,17 +41,12 @@ if [ ! -f "assets/app.icns" ] || [ ! -f "assets/app.png" ]; then
     .venv-build/bin/python tools/make_icon.py
 fi
 
-# The bundle id below is an internal id, not shown anywhere. It keeps its old text on purpose: macOS
+# The bundle id (in build_app.spec) is an internal id, not shown anywhere. It keeps its old text on purpose: macOS
 # ties an app's saved permissions (such as access to a folder) to it, and an update must not reset them.
 # PyInstaller keeps its cache inside the project (build/ is ignored by git), not in the home folder.
 export PYINSTALLER_CONFIG_DIR="$PWD/build/.pyinstaller-cache"
-.venv-build/bin/python -m PyInstaller --noconfirm --clean --windowed \
-    --target-architecture arm64 \
-    --name ExpSoftware \
-    --icon assets/app.icns \
-    --add-data "assets:assets" \
-    --osx-bundle-identifier local.studentorganizer.app \
-    run.py
+# The build definition is build_app.spec (it also puts the notices and licence texts inside the app).
+.venv-build/bin/python -m PyInstaller --noconfirm --clean build_app.spec
 
 APP="dist/ExpSoftware.app"
 # The built app must start and pass its own check (no window opens).

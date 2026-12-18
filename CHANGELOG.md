@@ -4,7 +4,13 @@ What changed in each release. The newest section's lines appear in the app as "W
 update is offered, so write them for the owner, not for programmers. Each release needs a section
 here before the release script will run.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-18
+- **One notes page per student.** A student's Notes page is now one scrolling page with every session's summary and notes, oldest first. Type at the bottom at any time: it saves as you type, and becomes its own dated part when the next session is recorded. This changes the data format: update the app on every computer before moving data between them.
+- **Take notes while reading your other sessions.** On the Sessions tab, *Take notes…* (also in the Selected student
+  menu) opens a separate notes window for the selected session. The main window stays usable behind it. Your notes are
+  saved by themselves a second after you stop typing, when you click another session and when you close the window.
+  Beside your notes is a list of the student's other sessions, newest first, with a search box; click one to read its
+  notes and AI summary (you can select and copy from it into your notes).
 
 ## [0.3.1] - 2026-12-14
 - Version 0.3.0 was never published, so this version also brings its change: students now have separate First name,
