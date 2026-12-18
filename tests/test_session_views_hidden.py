@@ -139,14 +139,15 @@ class SessionViews(AppCase):
         made again leaving the old buttons behind."""
         app = self.app
         app.notes_tab.shown()
-        self.assertEqual(app.tabs.tab(app.notes_tab, "text"), "Notes (1)")
+        self.assertEqual(app.tabs.tab(app.notes_tab, "text"), "Notes (2)")
         text = app.notes_tab.page.text
         self.assertEqual(text.get("1.0", "end").split("\n")[:8],
-                         ["2 sessions without an AI summary or notes are not shown.", "",
-                          "Fri 20 Nov 2026, 4:30 PM — Subject A — Geometry", "", "AI summary", "the summary",
-                          "My notes", "bold note and plain"])
-        self.assertEqual([str(i) for i in text.tag_ranges("font:::b")][:2], ["8.0", "8.9"])
-        self.assertEqual(list(app.notes_tab.buttons), [self.noted])
+                         ["1 session without an AI summary or notes is not shown.", "",
+                          "Sun 15 Nov 2026, 4:30 PM — Subject A — Algebra", "", "AI summary", "made-up summary",
+                          "", "Fri 20 Nov 2026, 4:30 PM — Subject A — Geometry"])
+        self.assertEqual(text.get("11.0", "13.0").split("\n")[:2], ["My notes", "bold note and plain"])
+        self.assertEqual([str(i) for i in text.tag_ranges("font:::b")][:2], ["12.0", "12.9"])
+        self.assertEqual(list(app.notes_tab.buttons), [self.first, self.noted])
         self.assertEqual([b.cget("text") for b in app.notes_tab.buttons[self.noted]],
                          ["Go to AI summary", "Edit session"])
         self.assertIn("notes buttons", text.tag_names(str(app.notes_tab.buttons[self.noted][0])))
@@ -154,8 +155,8 @@ class SessionViews(AppCase):
         app.notes_tab._stale = True
         app.notes_tab.reload()
         app.notes_tab.shown()
-        self.assertEqual(text.get("8.0", "8.end"), "changed")
-        self.assertEqual(len(text.winfo_children()), 2)
+        self.assertEqual(text.get("12.0", "12.end"), "changed")
+        self.assertEqual(len(text.winfo_children()), 4)
 
     def test_only_the_field_at_the_bottom_can_be_typed_in_and_it_saves_what_is_typed(self):
         """Catches: a chunk that can be edited, typing lost on leaving the tab, the field not
