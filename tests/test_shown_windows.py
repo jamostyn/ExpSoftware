@@ -301,7 +301,7 @@ class ShownWindows(AppCase):
         wc.settle(app)
         self.assertGreater(text.yview()[1], 0.99, "the Notes page did not open at the bottom")
         self.assertTrue(text.compare("insert", ">=", "fieldstart"), "the cursor is not in the field")
-        self.assertEqual(app.focus_get(), text)
+        self.assertEqual(app.focus_lastfor(), text)      # focus_get is None when the runner has no system focus
         app.geometry(f"1280x{min(app.winfo_screenheight() - 80, 800)}")
         self.assertTrue(wc.settle(app))
         text.yview_moveto(1)

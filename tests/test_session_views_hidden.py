@@ -145,8 +145,8 @@ class SessionViews(AppCase):
                          ["1 session without an AI summary or notes is not shown.", "",
                           "Sun 15 Nov 2026, 4:30 PM — Subject A — Algebra", "", "AI summary", "made-up summary",
                           "", "Fri 20 Nov 2026, 4:30 PM — Subject A — Geometry"])
-        self.assertEqual(text.get("11.0", "13.0").split("\n")[:2], ["My notes", "bold note and plain"])
-        self.assertEqual([str(i) for i in text.tag_ranges("font:::b")][:2], ["12.0", "12.9"])
+        self.assertEqual(text.get("12.0", "14.0").split("\n")[:2], ["My notes", "bold note and plain"])
+        self.assertEqual([str(i) for i in text.tag_ranges("font:::b")][:2], ["13.0", "13.9"])
         self.assertEqual(list(app.notes_tab.buttons), [self.first, self.noted])
         self.assertEqual([b.cget("text") for b in app.notes_tab.buttons[self.noted]],
                          ["Go to AI summary", "Edit session"])
@@ -155,7 +155,7 @@ class SessionViews(AppCase):
         app.notes_tab._stale = True
         app.notes_tab.reload()
         app.notes_tab.shown()
-        self.assertEqual(text.get("12.0", "12.end"), "changed")
+        self.assertEqual(text.get("13.0", "13.end"), "changed")
         self.assertEqual(len(text.winfo_children()), 4)
 
     def test_only_the_field_at_the_bottom_can_be_typed_in_and_it_saves_what_is_typed(self):
@@ -171,6 +171,9 @@ class SessionViews(AppCase):
         self.assertEqual(text.get("1.0", "end"), before)
         text.insert("fieldstart", "made-up typed words")
         tab.flush()
+        # typed "today": back-dated so the session below (held later) still closes it after that day
+        self.db._update("student_notes", self.db.list_student_notes(self.sid)[0]["id"],
+                        {"written_at": "2026-11-21 10:00"})
         self.addCleanup(lambda: [self.db._delete("student_notes", n["id"])
                                  for n in self.db.list_student_notes(self.sid)])
         self.assertEqual([n["text"] for n in self.db.list_student_notes(self.sid)], ["made-up typed words"])
