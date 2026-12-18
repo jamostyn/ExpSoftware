@@ -102,7 +102,8 @@ PARTS = {
     "messages": [("sent_at", "utc_offset"), ("body", "body_rich")],
     "attempts": [("attempted_at", "utc_offset")],
     "plan_items": [("created_at", "utc_offset")],
-    "updates": [("created_at", "utc_offset")]}
+    "updates": [("created_at", "utc_offset")],
+    "student_notes": [("written_at", "utc_offset"), ("text", "text_rich")]}
 
 # What the fingerprint of an old row is made of. FROZEN: two computers convert at different times, with
 # different versions, and must get the same for the same row. So no column that came after version 13,

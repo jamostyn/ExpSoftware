@@ -3,7 +3,7 @@ nothing about this app's own tables: db.py says what to change and which changes
 
 ``safely`` never changes the original. It
 1. locks it, so nothing else can write to it meanwhile,
-2. keeps a copy for good, checked to be the same (``before-v14.db``),
+2. keeps a copy for good, checked to be the same (``before-vNN.db``),
 3. converts a second copy and compares every table, row and column with the original,
 4. puts the converted copy in the original's place in one step, only if everything matches.
 Whatever goes wrong before that one step, the original stays as it was (``NotConverted`` says why).

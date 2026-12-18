@@ -5,6 +5,11 @@ update is offered, so write them for the owner, not for programmers. Each releas
 here before the release script will run.
 
 ## [Unreleased]
+- **One notes page per student, oldest first.** The Notes tab is now one scrolling page: every session's AI summary and
+  your notes, each under its date, oldest first (it used to be newest first). At the bottom is a box where you just
+  start typing; it is saved as you type, with no Save button. When the next session is recorded, what you typed
+  becomes its own dated note just above that session and the box is empty again. The page opens at the bottom, in the
+  box. This changes the data format: update the app on every computer before moving data between them.
 - **Take notes while reading your other sessions.** On the Sessions tab, *Take notes…* (also in the Selected student
   menu) opens a separate notes window for the selected session. The main window stays usable behind it. Your notes are
   saved by themselves a second after you stop typing, when you click another session and when you close the window.

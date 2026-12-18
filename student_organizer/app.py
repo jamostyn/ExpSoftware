@@ -21,6 +21,7 @@ from .email_templates import TemplatesDialog
 from .todo_tab import TodoTab
 from .email_update import UpdateWindow
 from .navigation import BackForward
+from . import note_chunks
 from .notes_tab import NotesTab
 from .notes_window import NotesWindow
 from .places import Place
@@ -397,10 +398,24 @@ class App(tk.Tk):
         self.notes_tab = NotesTab(
             self.tabs, rows=lambda: (self.db.list_meetings(self.student_id)
                                      if self.db and self.student_id is not None else []),
+            typed=self._typed_notes, save_typed=self._save_typed_note, student_id=lambda: self.student_id,
             is_shown=self._notes_on_top, go_to_summary=self._show_session,
             edit_session=lambda sid: self._edit_meeting(sid),
             on_change=lambda title: self._set_title(self.tabs, self.notes_tab, title), padding=TAB_PADDING)
         self.tabs.add(self.notes_tab, text="Notes")
+
+    def _typed_notes(self):
+        """The student's typed notes; any open draft whose next session was recorded closes first."""
+        if not (self.db and self.student_id is not None):
+            return []
+        self.db.settle_student_notes(self.student_id)
+        return self.db.list_student_notes(self.student_id)
+
+    def _save_typed_note(self, student_id: int, plain: str, formatted: str):
+        """Save the Notes page's field; gives back the day the draft began (shown, in this zone)."""
+        self.db.save_typed_note(student_id, plain, formatted)
+        draft = note_chunks.field_draft(self.db.list_student_notes(student_id))
+        return draft["written_at"] if draft is not None and plain else None
 
     def _notes_on_top(self) -> bool:
         return (self.main_tabs.select() == str(self.students_page)
@@ -1154,7 +1169,10 @@ class App(tk.Tk):
         return True
 
     def _close_notes_windows(self, mid=None) -> None:
-        """Close (saving) the note-taking windows: all, or one session's."""
+        """Close (saving) the note-taking windows: all, or one session's. Closing all also saves the
+        Notes page's field (quitting, restarting, other data, a student deleted)."""
+        if mid is None and self.db is not None:
+            self.notes_tab.flush()
         for key, win in list(self._notes_windows.items()):
             if (mid is None or key == mid) and win.winfo_exists():
                 win.close()

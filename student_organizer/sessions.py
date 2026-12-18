@@ -128,23 +128,6 @@ def neighbour(session_ids: list[int], current: int | None, step: int) -> int | N
 
 
 # -- the Notes tab ----------------------------------------------------------------------------
-def with_notes(rows) -> tuple[list, int]:
-    """(the sessions that have notes, in the order given; how many did not)."""
-    kept = [s for s in rows if has_notes(s)]
-    return kept, len(rows) - len(kept)
-
-
 def notes_title(count: int) -> str:
     """'Notes' or 'Notes (3)'."""
     return f"Notes ({count})" if count else "Notes"
-
-
-def notes_line(total: int, left_out: int) -> str:
-    """The line above the notes: what is missing from them, or ''."""
-    if not total:
-        return "No sessions logged yet."
-    if left_out == total:
-        return "No session notes yet. Notes you write in a session show up here."
-    if left_out == 1:
-        return "1 session without notes is not shown."
-    return f"{left_out} sessions without notes are not shown." if left_out else ""

@@ -25,7 +25,7 @@ from .db import (BACKUPS_DIR, DB_FILENAME, RECORDED, TEMPLATES_FILENAME, _needs_
 from .in_use import this_computer
 
 KINDS = {"students": "Students", "contacts": "Contacts", "meetings": "Sessions", "messages": "Parent messages",
-         "updates": "Updates", "todos": "To-dos", "attempts": "Logged assignments", "plan_items": "Up next",
+         "updates": "Updates", "todos": "To-dos", "student_notes": "Typed notes", "attempts": "Logged assignments", "plan_items": "Up next",
          "problem_sets": "Problem sets", "problems": "Problems", "subjects": "Subjects", "tags": "Tags",
          "student_subjects": "Subjects of students", "student_tags": "Tags of students"}
 PARTS = {"ai_summary": "AI summary", "meeting_at": "Date and time", "sent_at": "Date and time",
@@ -34,7 +34,8 @@ PARTS = {"ai_summary": "AI summary", "meeting_at": "Date and time", "sent_at": "
          "problem_id": "Assignment", "set_id": "Problem set", "meeting_ids": "Sessions in the PDF", "pdf_file": "PDF",
          "source_file": "File", "num_questions": "Questions", "num_missed": "Missed", "done_at": "Ticked off",
          "time_spent_min": "Minutes spent", "role": "Primary parent / counselor", "no_parent": "No parent",
-         "no_counselor": "No counselor"}
+         "no_counselor": "No counselor", "text": "Text", "placed_at": "Placed above session",
+         "written_at": "Date written"}
 
 
 LONGEST_PATH = 220                  # a whole path: Windows stops at 259, and our own names beside it need some
@@ -667,6 +668,7 @@ def describe(rec: merge_data.Rec) -> str:
             "messages": [of("student_id"), day("sent_at"), row.get("subject")],
             "updates": [of("student_id"), day("created_at")],
             "todos": [(row.get("text") or "")[:60], of("student_id")],
+            "student_notes": [of("student_id"), day("written_at"), (row.get("text") or "")[:40]],
             "problems": [of("set_id"), row.get("section"), row.get("number") or (row.get("prompt") or "")[:40]],
             "attempts": [of("student_id"), of("problem_id"), day("attempted_at")],
             "plan_items": [of("student_id"), of("problem_id")],

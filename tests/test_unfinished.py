@@ -99,7 +99,7 @@ class Unfinished(Case):
         db = dbm.Database(self.folder)
         db.close()
         self.assertNothingLost(newer, self.path, "13")
-        self.assertEqual(contents(self.folder / "backups" / "before-v14.db"), newer)
+        self.assertEqual(contents(self.folder / "backups" / "before-v15.db"), newer)
         kept, = self.kept()
         self.assertIn(str(kept), db.settled)
         self.assertIn("another copy", db.settled)

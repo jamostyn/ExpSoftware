@@ -176,7 +176,7 @@ class ProjectRules(unittest.TestCase):
                 "import student_organizer.contact_roles, student_organizer.contacts, "
                 "student_organizer.todos, student_organizer.update_recipients, "
                 "student_organizer.history, student_organizer.places, student_organizer.sessions, "
-                "student_organizer.notes_pdf, student_organizer.unfinished, student_organizer.note_taking, "
+                "student_organizer.notes_pdf, student_organizer.unfinished, student_organizer.note_taking, student_organizer.note_chunks, "
                 "student_organizer.recording, student_organizer.exchange, student_organizer.merge, student_organizer.merge_data, "
                 "student_organizer.merge_check, student_organizer.importing, student_organizer.db\n"
                 "sys.exit(1 if 'tkinter' in sys.modules else 0)")

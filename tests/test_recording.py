@@ -36,6 +36,8 @@ class Recorded(QuickDisk, Case):
         """Every table filled, opened (so converted) once."""
         db = self.open_db(self.old(version))
         db.conn.execute("PRAGMA foreign_keys = OFF")        # (the made-up folders have orphans)
+        # (a typed note: no old version has any)
+        db.save_typed_note(db.conn.execute("SELECT id FROM students").fetchone()[0], "Made-up typed note", "")
         return db
 
     def test_every_column_of_every_table_is_recorded(self):

@@ -36,7 +36,7 @@ class World:
         self.log: list = []
         self.seen: Counter = Counter()      # what the imports did, to know that the history had it all
         with closing(sqlite3.connect(self.a)) as conn:
-            conn.executescript(tables.V14_TABLES)
+            conn.executescript(tables.V15_TABLES)
             conn.execute("PRAGMA user_version = 14")
             if start != "separate":
                 for _ in range(20):

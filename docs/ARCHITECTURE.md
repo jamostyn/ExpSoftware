@@ -22,7 +22,7 @@ app.py ──► practice.py ──► importers.py, db.py, times.py, datepicker
   ├──► widgets.py ──► compat.py, window_fit.py, scroll_body.py
   ├──► window_fit.py ──► compat.py
   ├──► navigation.py ──► history.py, compat.py        (places.py: what a place is, no window code)
-  ├──► notes_tab.py ──► rich_box.py, sessions.py, compat.py, window_fit.py
+  ├──► notes_tab.py ──► rich_box.py, sessions.py, note_chunks.py, note_taking.py, compat.py, window_fit.py
   ├──► notes_window.py ──► note_taking.py, session_panel.py, rich_box.py, widgets.py, window_fit.py
   ├──► note_taking.py ──► sessions.py   (no window code)
   ├──► session_panel.py ──► rich_box.py, sessions.py, compat.py, window_fit.py
@@ -92,7 +92,8 @@ app.py ──► practice.py ──► importers.py, db.py, times.py, datepicker
 | `session_panel.py` | The read-only panel with one session's AI summary and notes and Previous / Next | `compat`, `rich_box`, `sessions`, `window_fit` | yes |
 | `note_taking.py` | What the note-taking window decides: which other sessions it lists (newest first, not the open one, not upcoming), the search, the count line, where the window opens, and `Autosave` (saves only a real change) | `sessions` | no |
 | `notes_window.py` | The note-taking window: this session's notes (saved by themselves) beside a searchable list of the student's other sessions and a `SessionPanel`; not modal, no grab | `note_taking`, `session_panel`, `rich_box`, `widgets`, `window_fit`, `compat` | yes |
-| `notes_tab.py` | The student's Notes tab: one text area in which each session with notes is a shaded box with its buttons, newest first, made when the tab is shown | `compat`, `rich_box`, `sessions`, `window_fit` | yes |
+| `note_chunks.py` | When a typed draft closes into a chunk above the session recorded next, and the order of the page's chunks. No window code | `times` |
+| `notes_tab.py` | The student's Notes tab: one text area, oldest first, in which each recorded session (AI summary and notes, with its buttons) and each text typed between sessions is a dated shaded chunk, and at the bottom the one editable field, saved as it is typed; made when the tab is shown | `compat`, `rich_box`, `sessions`, `window_fit` | yes |
 | `session_form.py` | The session form's boxes, the subjects it offers, checking what was typed | `datepicker`, `times` | no window of its own (the form window is `widgets.FormDialog`), but it imports the window parts it names |
 | `app.py` | The main window; connects everything (including what a Back / Forward place is on screen: `_here`, `_show_place`) | all of the above | yes |
 
