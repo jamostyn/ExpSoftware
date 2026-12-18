@@ -79,6 +79,14 @@ def line_to_show(top: int, before: dict[int, int], after: dict[int, int]) -> int
     return after[box] + top - before[box] if box in after else 1
 
 
+def cursor_in_field(text) -> int | None:
+    """How many characters the cursor is past the start of the field, or None when it is above it.
+    (``count`` gives None, not 0, at the very start, so the text between is measured instead.)"""
+    if not text.compare("insert", ">=", "fieldstart"):
+        return None
+    return len(text.get("fieldstart", "insert"))
+
+
 class NotesTab(ttk.Frame):
     """``rows()``: the selected student's sessions, newest first (database rows), or [];
     ``typed()``: the student's typed notes, the open draft too (it first closes what is due);
@@ -226,8 +234,7 @@ proc {widget} {{args}} {{
         same = sid == self._field_sid and "fieldstart" in text.mark_names()
         top, before = self._line_of("@0,0"), self._starts
         at_bottom = text.yview()[1] >= 0.999
-        offset = int(text.count("fieldstart", "insert", "chars")[0]) if same and text.compare(
-            "insert", ">=", "fieldstart") else None
+        offset = cursor_in_field(text) if same else None
         for button in (b for pair in self.buttons.values() for b in pair):
             button.destroy()
         self._gate(True)

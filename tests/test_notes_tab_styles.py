@@ -37,6 +37,26 @@ class Styles(unittest.TestCase):
         self.assertEqual(text.tags[notes_tab.SUB]["foreground"], notes_tab.MUTED)
         self.assertEqual(text.tags[notes_tab.NOTE]["foreground"], notes_tab.TEXT_FG)
 
+    def test_cursor_in_field_is_zero_at_the_start_and_counts_typed_characters(self):
+        """Catches: a page made again while the cursor sits at the start of the field crashing
+        (Tk's count gives None, not 0, there)."""
+        class Box:
+            def __init__(self, inside, typed):
+                self.inside, self.typed = inside, typed
+
+            def compare(self, *a):
+                return self.inside
+
+            def get(self, *a):
+                return self.typed
+
+            def count(self, *a):
+                return None
+
+        self.assertEqual(notes_tab.cursor_in_field(Box(True, "")), 0)
+        self.assertEqual(notes_tab.cursor_in_field(Box(True, "abc")), 3)
+        self.assertIsNone(notes_tab.cursor_in_field(Box(False, "")))
+
 
 if __name__ == "__main__":
     unittest.main()
