@@ -2,7 +2,7 @@ name: Release
 
 # Runs only in the public repository, when a version tag (v0.2.0, ...) is pushed. On a Mac with an
 # Apple chip and on Windows: install the pinned tools, run the whole test suite (unless a green dev-tests run was on exactly
-# these files, same tree hash: then build only), build the app, run
+# these files, apart from the version line and CHANGELOG.md: then build only), build the app, run
 # the built app's own --self-test, work out its SHA-256, and attach both to a DRAFT GitHub Release (made once, by the `draft` job).
 # Any failing step stops that platform. The last job, `publish`, makes the draft public by itself once
 # both systems are green and every file is there; otherwise it stays a draft. Users' apps only see a
@@ -51,6 +51,8 @@ jobs:
     steps:
       - name: Get the source
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the skip check reads the dev-tests commits
       - name: Python
         uses: actions/setup-python@v5
         with:
@@ -63,19 +65,28 @@ jobs:
       - name: Check Tk works
         run: python -c "import tkinter; root = tkinter.Tk(); root.withdraw(); print('Tk', tkinter.TkVersion); root.destroy()"
       # A release does not test again what dev-tests already passed: when a successful dev-tests run (tests.yml) was on a
-      # commit with exactly these files (same tree hash; the commits differ, the tag's is made by tools/release.py), build only.
+      # commit with exactly these files, build only. "Exactly": every file the same, except that tools/release.py writes the
+      # release's version into student_organizer/__init__.py (the one __version__ line), and CHANGELOG.md may be committed after
+      # the dev-tests push; both are left out of the comparison.
+      # (A plain tree hash never matched for that reason.) The commits differ; the tag's is made by tools/release.py.
       - name: Did dev-tests already pass exactly these files?
         id: passed
         shell: bash
         env:
           GH_REPO: ${{ github.repository }}
         run: |
-          here="$(git rev-parse 'HEAD^{tree}')"
+          # One hash of a commit's files with the version line of student_organizer/__init__.py replaced by a fixed one.
+          norm() {
+            { git ls-tree -r "$1" | grep -v "	student_organizer/__init__.py$" | grep -v "	CHANGELOG.md$"
+              git show "$1:student_organizer/__init__.py" | sed -E 's/^__version__ = "[^"]*"/__version__ = "X"/' | git hash-object --stdin | sed 's/^/init /'
+            } | LC_ALL=C sort | git hash-object --stdin
+          }
+          here="$(norm HEAD)"
           tested=no
           shas="$(gh api "repos/$GH_REPO/actions/workflows/tests.yml/runs?branch=dev-tests&status=success&per_page=20" --jq '.workflow_runs[].head_sha' || true)"
           for sha in $shas; do
-            tree="$(gh api "repos/$GH_REPO/git/commits/$sha" --jq '.tree.sha' || true)"
-            if [ "$tree" = "$here" ]; then echo "dev-tests passed these exact files at $sha; building without testing."; tested=yes; break; fi
+            git cat-file -e "$sha^{commit}" 2>/dev/null || continue
+            if [ "$(norm "$sha")" = "$here" ]; then echo "dev-tests passed these exact files at $sha; building without testing."; tested=yes; break; fi
           done
           echo "tested=$tested" >> "$GITHUB_OUTPUT"
       - name: Tests (the whole suite)
