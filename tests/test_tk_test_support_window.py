@@ -15,6 +15,7 @@ import unittest
 from workspace_shared import tk_test_support as tts
 
 CHILD_LIMIT_S = 60
+FRAME_ALLOWANCE_PX = 60                # a window's frame may stick out past the screen size
 CYCLE_THEN_THREAD = """
 import gc, os, sys, threading
 sys.path[:0] = os.environ["TTS_PATH"].split(os.pathsep)
@@ -80,8 +81,13 @@ class SizeSelfTest(tts.WindowCase):
     def test_a_size_bigger_than_the_screen_ends_up_fitting_it(self):
         top = self.toplevel(shown=True)
         screen = (top.winfo_screenwidth(), top.winfo_screenheight())
-        got = tts.wait_for_size(top, screen[0] + 400, screen[1] + 400)
-        self.assertTrue(1 < got[0] <= screen[0] and 1 < got[1] <= screen[1], f"got {got} on a {screen} screen")
+        asked = (screen[0] + 400, screen[1] + 400)
+        got = tts.wait_for_size(top, *asked)
+        # Only what every platform guarantees: clearly smaller than asked, and within a small frame
+        # allowance of the screen (Windows adds the window frame: 1028 on a 1024 screen). A helper that
+        # ignores the screen returns the asked size and fails both bounds.
+        self.assertTrue(all(1 < g <= s + FRAME_ALLOWANCE_PX and g < a - 100 for g, s, a in zip(got, screen, asked)),
+                        f"asked {asked}, got {got} on a {screen} screen")
 
 
 @tts.needs_windows
