@@ -24,7 +24,7 @@ from tests import old_folders
 from tests.helpers import PROJECT_ROOT, QuickDisk, TempFolderCase, all_tables, quick_stand_in, slow
 from tests.window_checks import leave_timing
 
-KEPT = "before-v15.db"
+KEPT = f"before-v{dbm.SCHEMA_VERSION}.db"
 AT_ONCE = max(2, min(8, os.cpu_count() or 2))      # processes at the same time (GitHub's machines have 3 or 4 cores)
 SAMPLE_EVERY = 8                    # affected runs stop at every 8th step only; the full run and GitHub stop at all of them
 
@@ -247,7 +247,7 @@ class Interrupted(Case):
 
 class KeptCopy(Case):
     def test_an_earlier_copy_is_only_trusted_if_it_is_the_same(self):
-        """Catches: a damaged, cut-short or older before-v15.db taken for a copy of today's data, or
+        """Catches: a damaged, cut-short or older before-v<version>.db taken for a copy of today's data, or
         overwritten."""
         whole = (self.old("13", "for a copy") / "organizer.db").read_bytes()
         older = old_folders.make(self.tmp / "version 12", "12") / "organizer.db"
@@ -259,7 +259,7 @@ class KeptCopy(Case):
                 (folder / "backups" / KEPT).write_bytes(data)
                 dbm.Database(folder).close()
                 self.assertEqual((folder / "backups" / KEPT).read_bytes(), data)
-                self.assertEqual(contents(folder / "backups" / "before-v15-2.db"), before)
+                self.assertEqual(contents(folder / "backups" / f"before-v{dbm.SCHEMA_VERSION}-2.db"), before)
                 self.assertNothingLost(before, folder / "organizer.db", "13")
 
     def test_a_copy_that_is_the_same_is_used_again(self):
@@ -424,7 +424,7 @@ class Refused(QuickDisk, Case):
     def test_any_sign_of_earlier_data_stops_a_new_empty_database(self):
         """Catches: a folder whose database iCloud has taken away (a hidden stub), or that still holds the
         app's other files, silently getting a new empty one."""
-        for n, sign in enumerate((".organizer.db.icloud", "backups/.before-v15.db.icloud", "update_templates.json",
+        for n, sign in enumerate((".organizer.db.icloud", f"backups/.before-v{dbm.SCHEMA_VERSION}.db.icloud", "update_templates.json",
                                   "update_words.json", "updates/Sam Lee/x.pdf", "problem_files/x.csv", "in-use.json",
                                   "organizer.db-journal", "organizer (1).db", "converting-x.db")):
             with self.subTest(sign):
@@ -441,16 +441,16 @@ class Refused(QuickDisk, Case):
         dbm.Database(fresh).close()                 # an ordinary empty folder still starts empty
 
     def test_cleaning_up_backups_never_takes_the_kept_copies(self):
-        """Catches: before-v15.db (or the files of an unfinished save) deleted as one of the oldest
+        """Catches: before-v<version>.db (or the files of an unfinished save) deleted as one of the oldest
         backups after enough openings."""
         folder = self.old()
         backups = folder / "backups"
         dbm.Database(folder).close()
-        for name in ("before-v15-2.db", "unfinished-x.db"):
+        for name in (f"before-v{dbm.SCHEMA_VERSION}-2.db", "unfinished-x.db"):
             shutil.copy(backups / KEPT, backups / name)
         for n in range(dbm.MAX_BACKUPS + 5):
             (backups / f"organizer-20260201-0000{n:02}.db").write_bytes(b"x")
-        kept = {p: p.read_bytes() for p in (backups / KEPT, backups / "before-v15-2.db", backups / "unfinished-x.db")}
+        kept = {p: p.read_bytes() for p in (backups / KEPT, backups / f"before-v{dbm.SCHEMA_VERSION}-2.db", backups / "unfinished-x.db")}
         for _ in range(2):
             dbm.Database(folder).close()
         self.assertEqual({p: p.read_bytes() for p in kept if p.exists()}, kept)

@@ -77,7 +77,7 @@ class FieldLists(TempFolderCase):
         """Catches: a box added to the problem-set form that add_problem_set() rejects."""
         db = self.open_db()
         keys = form_keys(practice.set_fields(db))
-        self.assertEqual(keys, {"name", "subject", "notes"})
+        self.assertEqual(keys, {"name", "subject", "notes", "notes_rich"})
         self.assertLessEqual(keys, table_columns(db.conn, "problem_sets"))
 
     def test_problem_sets_offer_the_tutors_own_subjects(self):
@@ -89,7 +89,8 @@ class FieldLists(TempFolderCase):
 
     def test_importers_and_database_use_the_same_problem_fields(self):
         """Catches: a parser returning a field the bulk import does not store."""
-        self.assertEqual(set(importers.FIELDS), set(dbm.Database.PROBLEM_FIELDS))
+        # Files hold plain text only: a problem's formatting starts empty.
+        self.assertEqual(set(importers.FIELDS) | {"prompt_rich"}, set(dbm.Database.PROBLEM_FIELDS))
 
 
 class HomeworkAndSession(unittest.TestCase):
@@ -152,9 +153,10 @@ class ProjectRules(unittest.TestCase):
 
     def test_standard_library_only(self):
         """Catches: an import of a package that is not part of Python itself
-        (the app must run with nothing extra installed)."""
-        allowed = set(sys.stdlib_module_names) | {"student_organizer"}
-        for path in self.source_files():
+        (the app must run with nothing extra installed). The copy of the shared parts it
+        ships (workspace_shared/) is held to the same rule."""
+        allowed = set(sys.stdlib_module_names) | {"student_organizer", "workspace_shared"}
+        for path in self.source_files() + sorted((PROJECT_ROOT / "workspace_shared").glob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
@@ -178,19 +180,21 @@ class ProjectRules(unittest.TestCase):
                 "student_organizer.history, student_organizer.places, student_organizer.sessions, "
                 "student_organizer.notes_pdf, student_organizer.unfinished, student_organizer.note_taking, student_organizer.note_chunks, "
                 "student_organizer.recording, student_organizer.exchange, student_organizer.merge, student_organizer.merge_data, "
-                "student_organizer.merge_check, student_organizer.importing, student_organizer.db\n"
+                "student_organizer.merge_check, student_organizer.importing, student_organizer.db, student_organizer.table_copy\n"
                 "sys.exit(1 if 'tkinter' in sys.modules else 0)")
         done = subprocess.run([sys.executable, "-I", "-c", code, str(PROJECT_ROOT)])
         self.assertEqual(done.returncode, 0, "one of them loads tkinter")
 
     def test_operating_system_checks_live_only_in_compat(self):
         """Catches: a Windows/Mac check written outside compat.py, where the other
-        system's version is easily forgotten."""
-        for path in sorted(PACKAGE.glob("*.py")):
+        system's version is easily forgotten, or the shared clipboard part (one way per
+        system) loaded anywhere else. The copy of the shared parts (workspace_shared/) has its
+        own switches; the shared text box calls the clipboard part itself."""
+        for path in sorted(PACKAGE.rglob("*.py")):
             if path.name == "compat.py":
                 continue
             text = path.read_text(encoding="utf-8")
-            for banned in ("sys.platform", "os.startfile", "os.name"):
+            for banned in ("sys.platform", "os.startfile", "os.name", 'use_part("clipboard"', ".clipboard."):
                 with self.subTest(file=path.name, banned=banned):
                     self.assertNotIn(banned, text)
 
@@ -267,9 +271,11 @@ class LaunchersAndBuilds(unittest.TestCase):
 
     def test_built_apps_bundle_the_assets_folder_the_app_looks_for(self):
         """Catches: the built app losing its icon because the bundled folder name
-        and the name app.py looks up no longer match."""
+        and the name app.py looks up no longer match, or leaving out the shared code."""
         self.assertIn('resource_path("assets")', self.read("student_organizer/app.py"))
         self.assertIn("('assets', 'assets')", self.read("build_app.spec"))
+        # the shared parts are loaded by name, which the build can't see by itself
+        self.assertIn("hiddenimports=collect_submodules('workspace_shared')", self.read("build_app.spec"))
         for script in ("build_mac.sh", "build_exe.ps1"):
             self.assertIn("build_app.spec", self.read(script))
 

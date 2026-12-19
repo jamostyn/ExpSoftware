@@ -52,3 +52,19 @@ class Settings(unittest.TestCase):
         self.path.write_text("{ not json", encoding="utf-8")
         self.assertEqual(config.load(), {})
         self.assertIsNone(config.get_data_dir())
+
+    def test_table_copy_format_lives_in_the_dev_section_and_keeps_other_settings(self):
+        """Catches: the dev-only table format written among the released settings (a released copy
+        would then be steered by a dev choice), it wiping the data folder setting, or a damaged
+        value reaching the box as something other than text."""
+        config.set_data_dir(Path("/made/up/folder"))
+        self.assertEqual(config.get_table_copy_format(), "")
+        config.set_table_copy_format("spreadsheet")
+        self.assertEqual(config.load()["dev"], {"table_copy_format": "spreadsheet"})
+        self.assertNotIn("table_copy_format", config.load())
+        self.assertEqual(config.get_table_copy_format(), "spreadsheet")
+        self.assertEqual(config.get_data_dir(), Path("/made/up/folder"))
+        config.save({"dev": {"table_copy_format": 3}})
+        self.assertEqual(config.get_table_copy_format(), "")
+        config.save({"dev": "broken"})
+        self.assertEqual(config.get_table_copy_format(), "")

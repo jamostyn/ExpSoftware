@@ -65,3 +65,33 @@ def set_meeting_time(hhmm: str) -> None:
     settings = load()
     settings["meeting_time"] = hhmm
     save(settings)
+
+
+# -- dev mode's settings (``--dev``; student_organizer/dev_only) ------------------
+# Kept in their own section of settings.json, so released and dev copies share the file without a
+# released copy ever reading them. Released code never calls these.
+DEV_SECTION = "dev"
+TABLE_COPY_FORMAT = "table_copy_format"   # where copied tables are meant to be pasted: a tables.FORMATS key
+
+
+def get_dev_setting(key: str, default=None):
+    section = load().get(DEV_SECTION)
+    return section.get(key, default) if isinstance(section, dict) else default
+
+
+def set_dev_setting(key: str, value) -> None:
+    settings = load()
+    section = settings.get(DEV_SECTION)
+    settings[DEV_SECTION] = {**(section if isinstance(section, dict) else {}), key: value}
+    save(settings)
+
+
+def get_table_copy_format() -> str:
+    """The saved table copy format, '' if none. The box turns '' or anything unknown into its default
+    (rich_tables.copy_format: Word or Google Docs), so a mistyped file never stops a copy."""
+    value = get_dev_setting(TABLE_COPY_FORMAT, "")
+    return value if isinstance(value, str) else ""
+
+
+def set_table_copy_format(key: str) -> None:
+    set_dev_setting(TABLE_COPY_FORMAT, key)

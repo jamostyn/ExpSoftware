@@ -176,13 +176,21 @@ CREATE TABLE imports (
     changes INTEGER NOT NULL DEFAULT 0);
 """
 
-# What version 15 is now (frozen 2026-12-18, R133: the typed notes of the Notes page). DO NOT edit.
+# What version 15 is now (frozen 2026-12-18: the typed notes of the Notes page). DO NOT edit.
 V15_TABLES = V14_TABLES + """
 CREATE TABLE student_notes (
     id INTEGER PRIMARY KEY AUTOINCREMENT, student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
     written_at TEXT NOT NULL, utc_offset INTEGER, text TEXT NOT NULL DEFAULT '', text_rich TEXT NOT NULL DEFAULT '',
     placed_at TEXT NOT NULL DEFAULT '');
 CREATE INDEX idx_student_notes_student ON student_notes(student_id);
+"""
+
+# What version 16 is now (frozen 2026-12-18: formatting for practice notes, problems and update emails). DO NOT edit.
+V16_TABLES = V15_TABLES + """
+ALTER TABLE problem_sets ADD COLUMN notes_rich TEXT DEFAULT '';
+ALTER TABLE problems ADD COLUMN prompt_rich TEXT DEFAULT '';
+ALTER TABLE attempts ADD COLUMN notes_rich TEXT DEFAULT '';
+ALTER TABLE updates ADD COLUMN body_rich TEXT DEFAULT '';
 """
 
 # The earliest shape the upgrade code knows about: before graduation dates,
@@ -270,7 +278,7 @@ class Upgrades(TempFolderCase):
     def test_version_14_folder_ends_up_identical_to_a_new_one(self):
         """Catches: the same mistake for folders made since contact roles, CC and the
         'No counselor' and 'No parent' marks and to-do deadlines."""
-        for tables in (V14_LATE_TABLES, V14_RECORDED_TABLES, V14_TABLES, V15_TABLES):
+        for tables in (V14_LATE_TABLES, V14_RECORDED_TABLES, V14_TABLES, V15_TABLES, V16_TABLES):
             folder = self.make_old_folder(tables)
             upgraded = self.open_db(folder)
             self.assertEqual(shape(upgraded.conn), self.fresh_shape())
@@ -296,7 +304,7 @@ class Upgrades(TempFolderCase):
                 self.assertEqual([tuple(r) for r in db.conn.execute(
                     "SELECT id, student_id, text, done_at, due FROM todos ORDER BY id")],
                     [(1, 1, "Print sheet", "", ""), (2, None, "Buy pens", "2026-12-02 10:00", "")])
-                self.assertTrue((folder / "backups" / "before-v15.db").exists())
+                self.assertTrue((folder / "backups" / f"before-v{dbm.SCHEMA_VERSION}.db").exists())
                 db.update_todo(1, "Print sheet", 1, "2026-12-20")
                 db.close()
                 again = self.open_db(folder)
@@ -332,7 +340,7 @@ class Upgrades(TempFolderCase):
         self.assertEqual([tuple(r) for r in db.conn.execute(
             "SELECT student_id, name, role FROM contacts ORDER BY id")],
             [(1, "Pat", "primary_parent"), (2, "Kim", "")])        # Kim stays unmarked: no re-sort
-        self.assertTrue((folder / "backups" / "before-v15.db").exists())
+        self.assertTrue((folder / "backups" / f"before-v{dbm.SCHEMA_VERSION}.db").exists())
         db.update_student(1, no_parent=1)
         db.close()
         self.assertEqual(self.open_db(folder).get_student(1)["no_parent"], 1)   # reopened: kept
@@ -454,11 +462,11 @@ class Upgrades(TempFolderCase):
         """Catches: changing the tables without bumping SCHEMA_VERSION."""
         conn = sqlite3.connect(":memory:")
         self.addCleanup(conn.close)
-        conn.executescript(V15_TABLES)
+        conn.executescript(V16_TABLES)
         if shape(conn) != self.fresh_shape():
-            self.assertGreater(dbm.SCHEMA_VERSION, 15)
+            self.assertGreater(dbm.SCHEMA_VERSION, 16)
         else:
-            self.assertEqual(dbm.SCHEMA_VERSION, 15)
+            self.assertEqual(dbm.SCHEMA_VERSION, 16)
 
     def test_data_from_a_newer_version_is_refused_untouched(self):
         """Catches: a computer that hasn't been updated opening newer data, where it would

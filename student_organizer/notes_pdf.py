@@ -9,7 +9,8 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from . import pdf, richtext
+from . import pdf
+from .shared_parts import rich_text
 from .sessions import session_label
 
 MARGIN = 54                         # 3/4 inch on every side
@@ -70,7 +71,7 @@ def _paragraphs(runs):
     A paragraph's spacing, indent and alignment come from its first piece."""
     paragraphs, current = [], []
     for text, tags in runs:
-        style = richtext.style_of(tags)
+        style = rich_text.style_of(tags)
         parts = text.split("\n")
         for i, part in enumerate(parts):
             if i:
@@ -182,7 +183,7 @@ def _heading_band(w: _Writer, number: int, total: int, s) -> None:
 
 
 def _summary_runs(s):
-    return richtext.load(s["ai_summary_rich"], s["ai_summary"]) or [(s["ai_summary"] or "", ())]
+    return rich_text.load(s["ai_summary_rich"], s["ai_summary"]) or [(s["ai_summary"] or "", ())]
 
 
 def build(student: str, sessions, written: datetime | None = None) -> pdf.Document:

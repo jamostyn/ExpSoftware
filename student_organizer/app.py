@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib
+import importlib.util
 import sqlite3
 import sys
 import tkinter as tk
@@ -1700,6 +1702,19 @@ class App(tk.Tk):
         self.destroy()
 
 
+DEV_PART = "student_organizer.dev_only"   # experimental features: left out of every released copy
+
+
+def add_dev_features(app) -> bool:
+    """Dev mode: the dev-only part adds its features to the app. A copy without that part (released)
+    says so and runs as released. True when the features were added."""
+    if importlib.util.find_spec(DEV_PART) is None:
+        print("This copy has no dev features (a released copy): running as released.", file=sys.stderr)
+        return False
+    importlib.import_module(DEV_PART).install(app)
+    return True
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["--self-test"]:        # headless: no window, for the build and the updater
@@ -1710,5 +1725,7 @@ def main(argv=None):
         sys.exit(release_install.helper_main(argv[1:]))
     enable_dpi_awareness()
     app = App()
+    if "--dev" in argv:     # dev mode: also the experimental features (dev_only, never in a released copy)
+        add_dev_features(app)
     app.deiconify()         # built and measured: show it
     app.mainloop()

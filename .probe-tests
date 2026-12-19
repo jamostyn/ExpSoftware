@@ -1,2 +1,8 @@
-tests.test_shown_windows
+tests.test_app_hidden
 tests.test_session_views_hidden
+tests.test_shown_windows
+tests.test_table_copy
+tests.test_rich_box
+tests.test_rich_box_window
+tests.test_dev_mode
+tests.test_clipboard

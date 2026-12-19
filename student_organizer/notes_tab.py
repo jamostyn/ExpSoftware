@@ -17,9 +17,10 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 
-from . import note_chunks, note_taking, richtext, sessions
+from . import note_chunks, note_taking, sessions
 from .compat import HEADING_BG, MOD_KEY, MUTED, TEXT_BG, TEXT_BG_READONLY, TEXT_FG, ui_font, wheel_units
 from .rich_box import RichText
+from .shared_parts import rich_text
 from .window_fit import MIN_TEXT_ROWS
 
 INSIDE = 10         # between a box's edge and its text, at both sides
@@ -36,7 +37,7 @@ LINE, GAP, HEADING, BUTTONS, SUB, NOTE, FIELD, FIELD_HEAD = (
 
 
 def _runs(plain, stored) -> list[tuple[str, tuple]]:
-    return richtext.load(stored, plain) or [(plain or "", ())]
+    return rich_text.load(stored, plain) or [(plain or "", ())]
 
 
 def page_lines(chunks, line: str) -> list[tuple]:
@@ -343,8 +344,8 @@ proc {widget} {{args}} {{
         text = self.page.text
         if "fieldstart" not in text.mark_names():
             return ("", "")
-        runs = richtext.strip(self.page.get_runs("fieldstart", "end-1c"))
-        return "".join(t for t, _ in runs), richtext.dump(runs)
+        runs = rich_text.strip(self.page.get_runs("fieldstart", "end-1c"))
+        return "".join(t for t, _ in runs), rich_text.dump(runs)
 
     def _store(self, plain: str, formatted: str) -> None:
         sid = self._field_sid

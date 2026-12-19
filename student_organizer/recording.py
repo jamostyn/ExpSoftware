@@ -100,9 +100,11 @@ PARTS = {
     "students": [("name", "first_name", "last_name")],
     "meetings": [("meeting_at", "utc_offset"), ("ai_summary", "ai_summary_rich"), ("notes", "notes_rich")],
     "messages": [("sent_at", "utc_offset"), ("body", "body_rich")],
-    "attempts": [("attempted_at", "utc_offset")],
+    "attempts": [("attempted_at", "utc_offset"), ("notes", "notes_rich")],
+    "problem_sets": [("notes", "notes_rich")],
+    "problems": [("prompt", "prompt_rich")],
     "plan_items": [("created_at", "utc_offset")],
-    "updates": [("created_at", "utc_offset")],
+    "updates": [("created_at", "utc_offset"), ("body", "body_rich")],
     "student_notes": [("written_at", "utc_offset"), ("text", "text_rich")]}
 
 # What the fingerprint of an old row is made of. FROZEN: two computers convert at different times, with

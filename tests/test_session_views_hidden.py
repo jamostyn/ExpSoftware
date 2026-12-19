@@ -8,7 +8,8 @@ from tkinter import ttk
 from unittest import mock
 
 from student_organizer import app as appm
-from student_organizer import email_update, richtext, todos
+from student_organizer import email_update, todos
+from student_organizer.shared_parts import rich_text
 from student_organizer.email_update import NOTHING_TO_INCLUDE, UpdateWindow
 from student_organizer.session_panel import NO_SESSIONS, SessionPanel
 from student_organizer.widgets import FormDialog
@@ -36,7 +37,7 @@ class SessionViews(AppCase):
         self.first = self.db.list_meetings(self.sid)[0]["id"]
         self.noted = self.db.add_meeting(
             self.sid, meeting_at="2026-11-20 16:30", title="Geometry", subject="Subject A",
-            ai_summary="the summary", notes="bold note and plain", notes_rich=richtext.dump(runs))
+            ai_summary="the summary", notes="bold note and plain", notes_rich=rich_text.dump(runs))
         self.bare = self.db.add_meeting(self.sid, meeting_at="2026-11-18 16:30", title="Bare")
         self.addCleanup(self.clean_up)
         self.app._after_change()
@@ -74,7 +75,7 @@ class SessionViews(AppCase):
         # step 2 keeps the panel, and switching there leaves the email text alone
         for child in win.body.winfo_children():
             child.destroy()
-        win._result("a@example.com", "", "made-up email text", Path("Made-up update.pdf"))
+        win._result("a@example.com", "", [("made-up email text", ())], Path("Made-up update.pdf"))
         win.email_box.set("made-up email text, edited")
         win.panel.step(+1)
         self.assertEqual(win.email_box.get(), "made-up email text, edited")

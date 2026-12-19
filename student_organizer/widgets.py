@@ -6,12 +6,52 @@ import tkinter as tk
 from tkinter import font as tkfont
 from tkinter import messagebox, ttk
 
-from .compat import (ACCENT, MOD_KEY, MUTED, TEXT_BG, TEXT_BG_READONLY, TEXT_FG,
-                     ui_font)
+from . import table_copy
+from .compat import (ACCENT, MOD_KEY, MUTED, RIGHT_CLICK_EVENTS, TEXT_BG, TEXT_BG_READONLY, TEXT_FG,
+                     read_clipboard_html, ui_font, write_clipboard)
 from .scroll_body import ScrollBody
 from .window_fit import (MIN_TABLE_WIDTH, MIN_TEXT_COLS, MIN_TEXT_ROWS, SIDE_PANEL_WANTS, ask_small,
                          comfortable, fit, limit_panes, monitor_work_area, place_divider, refit,
                          screen_limit)
+
+NOTE_MS = 1500                            # how long the "Copied" note stays under a box or table
+NOTE_BG = "#fff6bf"                       # a light yellow, like a sticky note (text colour: TEXT_FG)
+
+
+def copied_words(ok: bool) -> str:
+    """What the note under a box or table says after a copy."""
+    return "Copied" if ok else "Couldn't copy"
+
+
+class CopiedNote:
+    """"Copied" (or "Couldn't copy") for a moment on a line of its own under a box or table (grid row
+    ``row`` of ``frame``), at the right. The line exists only while the note shows: a line kept free
+    under every box would make the main window taller than a small screen allows. Never laid over
+    the content."""
+
+    def __init__(self, frame: tk.Misc, row: int):
+        self.frame, self.row = frame, row
+        self.label = self._job = None
+
+    def show(self, ok: bool) -> None:
+        try:
+            if self.label is None:
+                self.label = tk.Label(self.frame, background=NOTE_BG, foreground=TEXT_FG,
+                                      font=ui_font(9), padx=6, pady=1)
+            self.label.configure(text=copied_words(ok))
+            self.label.grid(row=self.row, column=0, columnspan=2, sticky="e", pady=(2, 0))
+            if self._job is not None:
+                self.frame.after_cancel(self._job)
+            self._job = self.frame.after(NOTE_MS, self.hide)
+        except tk.TclError:
+            pass   # closed in the meantime
+
+    def hide(self) -> None:
+        self._job = None
+        try:
+            self.label.grid_remove()
+        except (tk.TclError, AttributeError):
+            pass
 
 
 class ScrolledText(ttk.Frame):
@@ -36,6 +76,8 @@ class ScrolledText(ttk.Frame):
         self.readonly = readonly
         if readonly:
             self.text.configure(state="disabled", background=TEXT_BG_READONLY)
+        elif type(self) is ScrolledText:    # a plain box (the formatted one pastes for itself)
+            self.text.bind("<<Paste>>", lambda e: self.paste_clipboard() or "break")
 
     def extra_size(self) -> tuple[int, int]:
         """Pixels (wide, tall) this box is wanted beyond what it asks for; a new window opens
@@ -56,11 +98,20 @@ class ScrolledText(ttk.Frame):
             self.text.configure(state="disabled")
 
     def paste_clipboard(self) -> None:
+        """Paste as plain text; a table on the clipboard goes in as tab-separated text."""
         try:
             clip = self.clipboard_get()
         except tk.TclError:
+            clip = ""
+        text = table_copy.plain_paste(read_clipboard_html(self), clip)
+        if not text:
             return
-        self.text.insert("insert", clip)
+        try:
+            self.text.delete("sel.first", "sel.last")
+        except tk.TclError:
+            pass    # nothing selected
+        self.text.insert("insert", text)
+        self.text.see("insert")
 
 
 def rows_height(widget: tk.Misc, rows: int) -> int:
@@ -102,6 +153,49 @@ class Table(ttk.Frame):
         # What the table asks for: its rows and a narrow width, not the sum of its columns.
         ask_small(self, MIN_TABLE_WIDTH, rows_height(self, height) + hsb.winfo_reqheight())
         self._sort_state: dict[str, bool] = {}
+        self.copied = CopiedNote(self, row=2)
+        self._copy_menu()
+
+    # -- copying: Cmd/Ctrl+C copies the selected row; right-click: this row or the whole table --
+    def _copy_menu(self) -> None:
+        self.tree.bind("<<Copy>>", lambda e: self.copy_rows(self.tree.selection()) or "break")
+        menu = self.copy_menu = tk.Menu(self.tree, tearoff=False)
+        under = {}
+        menu.add_command(label="Copy row", command=lambda: under.get("row") and self.copy_rows(
+            [under["row"]]))
+        menu.add_command(label="Copy whole table", command=lambda: self.copy_rows(
+            self.tree.get_children(""), headings=True))
+
+        def show(event):
+            under["row"] = self.tree.identify_row(event.y) or (self.tree.selection() or [None])[0]
+            menu.entryconfigure(0, state="normal" if under["row"] else "disabled")
+            menu.tk_popup(event.x_root, event.y_root)
+            return "break"
+        for click in RIGHT_CLICK_EVENTS:
+            self.tree.bind(click, show, add="+")
+
+    def headings(self) -> list[str]:
+        return [self.tree.heading(c, "text") for c in self.tree["columns"]]
+
+    def copy_rows(self, items, headings: bool = False) -> None:
+        """Put these rows (with the headings when asked) on the clipboard as a table: plain text
+        and the formatted versions the copy format asks for (table_copy). If the formatted copy
+        fails, the plain text goes on through Tk."""
+        rows = [list(self.tree.item(i, "values")) for i in items]
+        if not rows:
+            return
+        copy = table_copy.flavours(self.headings() if headings else None, rows)
+
+        def done(ok):
+            if not ok:
+                try:
+                    self.clipboard_clear()
+                    self.clipboard_append(copy["plain"])
+                    ok = True
+                except tk.TclError:
+                    return   # the table is gone (the window closed)
+            self.copied.show(ok)
+        write_clipboard(self, copy["plain"], html=copy["html"], rtf=copy["rtf"], on_done=done)
 
     def load(self, rows: list[tuple[int, tuple]]) -> None:
         """rows: [(db_id, (col values...)), ...]"""

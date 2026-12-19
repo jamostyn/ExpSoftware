@@ -12,6 +12,8 @@ import sys
 import time
 from pathlib import Path
 
+from workspace_shared import use_part
+
 IS_WIN = sys.platform == "win32"
 IS_MAC = sys.platform == "darwin"
 
@@ -262,103 +264,19 @@ def set_window_icon(root, assets_dir: Path) -> None:
         pass  # a missing icon should never stop the app from opening
 
 
-# -- formatted text on the clipboard --------------------------------------------
-# Programs that copy formatted text also put an HTML version on the clipboard (Mac
-# apps such as TextEdit put RTF instead, which macOS's own textutil turns into HTML).
-# Tk itself only reads plain text, so each system needs its own way in.
-CLIPBOARD_TIMEOUT_S = 3
-
-# JavaScript for Automation, run by osascript: read HTML (or RTF) from a pasteboard.
-# argv[0] names the pasteboard; '' means the normal clipboard (tests use their own).
-_MAC_READ = """
-ObjC.import('AppKit');
-function run(argv) {
-  var pb = argv[0] ? $.NSPasteboard.pasteboardWithName($(argv[0]))
-                   : $.NSPasteboard.generalPasteboard;
-  var h = pb.stringForType($('public.html'));
-  if (!h.isNil()) return 'html:' + ObjC.unwrap(h);
-  var r = pb.stringForType($('public.rtf'));
-  if (!r.isNil()) return 'rtf:' + ObjC.unwrap(r);
-  return '';
-}
-"""
+# -- the clipboard's formatted versions -----------------------------------------
+# Tk itself reads and writes plain text only. The shared clipboard part (workspace_shared/clipboard.py)
+# writes HTML and RTF beside it and reads pasted HTML, one way per system; it is loaded here only.
+# One exception: the shared formatted text box (rich_box.py) calls the part itself.
+_clipboard = use_part("clipboard", "student_organizer")
 
 
-def _mac_clipboard_html(pasteboard: str = "") -> str:
-    out = subprocess.run(["osascript", "-l", "JavaScript", "-e", _MAC_READ, pasteboard],
-                         capture_output=True, text=True, timeout=CLIPBOARD_TIMEOUT_S).stdout
-    out = out.rstrip("\n")
-    if out.startswith("html:"):
-        return out[5:]
-    if out.startswith("rtf:"):
-        return subprocess.run(["textutil", "-stdin", "-format", "rtf", "-convert", "html",
-                               "-stdout"], input=out[4:], capture_output=True, text=True,
-                              timeout=CLIPBOARD_TIMEOUT_S).stdout
-    return ""
-
-
-def cf_html_document(data: bytes) -> str:
-    """Windows' 'HTML Format' clipboard data -> the HTML page inside it. The data starts
-    with a header such as 'StartHTML:0000000105' giving byte positions (not characters)."""
-    head = data[:400].decode("ascii", errors="replace")
-    start = _cf_offset(head, "StartHTML")
-    end = _cf_offset(head, "EndHTML")
-    if start is None or start < 0:
-        start = _cf_offset(head, "StartFragment") or 0
-    if end is None or end <= start or end > len(data):
-        end = len(data)
-    return data[start:end].decode("utf-8", errors="replace")
-
-
-def _cf_offset(head: str, name: str) -> int | None:
-    import re
-    m = re.search(name + r":(-?\d+)", head)
-    return int(m[1]) if m else None
-
-
-def _win_clipboard_html() -> str:
-    import ctypes
-    from ctypes import wintypes
-    user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
-    user32.RegisterClipboardFormatW.argtypes = [wintypes.LPCWSTR]
-    user32.OpenClipboard.argtypes = [wintypes.HWND]
-    user32.GetClipboardData.restype = wintypes.HANDLE
-    user32.GetClipboardData.argtypes = [wintypes.UINT]
-    kernel32.GlobalLock.restype = ctypes.c_void_p
-    kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
-    kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
-    kernel32.GlobalSize.restype = ctypes.c_size_t
-    kernel32.GlobalSize.argtypes = [wintypes.HGLOBAL]
-    fmt = user32.RegisterClipboardFormatW("HTML Format")
-    for _ in range(5):          # another program may have the clipboard open for a moment
-        if user32.OpenClipboard(None):
-            break
-        time.sleep(0.02)
-    else:
-        return ""
-    try:
-        handle = user32.GetClipboardData(fmt)
-        if not handle:
-            return ""
-        pointer = kernel32.GlobalLock(handle)
-        if not pointer:
-            return ""
-        try:
-            data = ctypes.string_at(pointer, kernel32.GlobalSize(handle))
-        finally:
-            kernel32.GlobalUnlock(handle)
-    finally:
-        user32.CloseClipboard()
-    return cf_html_document(data.rstrip(b"\0"))
-
-
-def clipboard_html(widget) -> str:
+def read_clipboard_html(widget) -> str:
     """The clipboard's formatted (HTML) version, or '' if it has none or can't be read."""
-    try:
-        if IS_MAC:
-            return _mac_clipboard_html()
-        if IS_WIN:
-            return _win_clipboard_html()
-        return widget.clipboard_get(type="text/html")
-    except Exception:   # any failure here just means: paste the plain text instead
-        return ""
+    return _clipboard.read_html(widget)
+
+
+def write_clipboard(widget, plain: str, html: str | None = None, rtf: str | None = None,
+                    on_done=None) -> None:
+    """Put plain text and its HTML / RTF versions on the clipboard; on_done(ok) when finished."""
+    _clipboard.write(widget, plain, html, rtf, on_done=on_done)
