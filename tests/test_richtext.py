@@ -49,7 +49,7 @@ MAC_RTF_AS_HTML = ('<meta name="Generator" content="Cocoa HTML Writer"><style ty
 class PastedHtml(unittest.TestCase):
     def test_google_docs_keeps_font_size_bold_italic_and_blank_line(self):
         """Catches: font, size, bold or italic from a Google Doc being lost; its
-        'not bold' wrapper making everything bold; black text kept as a colour; or the
+        'not bold' wrapper making everything bold; black text kept as a color; or the
         empty line between paragraphs disappearing."""
         runs = from_html(GOOGLE_DOCS)
         self.assertEqual(plain(runs), "Session goals\n\nWorked on made-up topics.")

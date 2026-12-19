@@ -10,7 +10,7 @@ it has not been guessed.
 | Import preview: lines per heading | 30 (names per kind: 6) | `importing.SHOWN`, `_by_kind` | A first import can add thousands of entries; deletions are always listed in full |
 | Waiting for other programs while converting data | 5 s to get the data to itself, 6 s for the last step | `convert.BUSY_SECONDS`, `SWAP_SECONDS` | Long enough for a virus scanner or sync app to let go of the file; then it is refused with nothing changed |
 | Waiting for a save in progress | 1 s | `unfinished.WAIT_SECONDS` | Only when a file of an unfinished save lies beside the data: another program may be saving at that moment |
-| "Needs work" line | below 80% | `app._load_practice` (filter, and row colour), the filter's label `Needs work (<80%)` in `app._build_practice_tab`, and `README.md` | Why: not recorded. **Four copies**; a test checks the two code copies agree at exactly 80% |
+| "Needs work" line | below 80% | `app._load_practice` (filter, and row color), the filter's label `Needs work (<80%)` in `app._build_practice_tab`, and `README.md` | Why: not recorded. **Four copies**; a test checks the two code copies agree at exactly 80% |
 | School year boundary | July 1 | `school.school_year_end`, `school._grad_end` (June 30 for a year-only date) | Stated in `school.py`: school years run July 1 – June 30 |
 | Default tag list | Before Software | `db.DEFAULT_TAGS` | Asked for by the owner (2026-12-09). Added once to every data folder; the user edits it in the app |
 | Problem-set subject choices | the subject list | `practice.set_fields` | Suggestions only; any text is accepted |
@@ -21,10 +21,10 @@ it has not been guessed.
 | Outline detection | 3+ assignment cells | `importers.parse_outline_csv` | Why: not recorded |
 | Section detection | ALL CAPS, at most 3 words | `importers._is_section` | Matches the owner's tracking sheet (`MATH`, `READING`) |
 | Mac font size shift | +3 points | `compat.ui_font` | Stated in `compat.py`: macOS draws the same size smaller; its normal UI text is 13 pt |
-| Text colours | `#111111` on `#ffffff` / `#f7f7f7` | `compat.TEXT_FG`, `TEXT_BG`, `TEXT_BG_READONLY` | Stated in `compat.py`: keeps text readable in macOS dark mode |
+| Text colors | `#111111` on `#ffffff` / `#f7f7f7` | `compat.TEXT_FG`, `TEXT_BG`, `TEXT_BG_READONLY` | Stated in `compat.py`: keeps text readable in macOS dark mode |
 | Word for several recipients, to start with | "Everyone" | `email_templates.EVERYONE` | The owner's word; changed in the Email templates window |
 | Titles, endings and small last-name words in a contact's name | Mrs., Dr. …; Jr., PhD …; de, van … | `contacts.TITLES`, `AFTER_NAME`, `LAST_NAME_STARTS` | So `[Recipients]` never says "Hi Mrs." or half a last name |
-| Notes tab: heading colour | `#d5e2f0` | `compat.HEADING_BG` | A light tint of the accent colour, so each session's box stands apart; dark text reads well on it |
+| Notes tab: heading color | `#d5e2f0` | `compat.HEADING_BG` | A light tint of the accent color, so each session's box stands apart; dark text reads well on it |
 | Main window size | opens at 1200×760 (never bigger than the screen); smallest size measured from its content | `app.OPENING_SIZE`, `window_fit.fit` | A typed-in minimum can be too big for a laptop or too small for the content (the Edit button was hidden) |
 | Student list opening width | 380 px, draggable down to what its buttons need | `app.LEFT_PANE_WIDTH` | Roomy enough for the four columns |
 | Rows a table asks for | 4 (it scrolls; shows more when the window is taller) | `app.SHORT_TABLE_ROWS`, `widgets.Table` | The window's smallest height follows controls, not how many rows could be shown |
@@ -76,7 +76,7 @@ it has not been guessed.
 | Formatted text sizes | 6–72 pt; A+/A− steps 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 72 | `rich_text.SIZE_STEPS` (shared part) | Sizes as on Windows (10 = body); the box adds the Mac shift. Steps are the usual word-processor list |
 | Largest pasted space above/below a paragraph | 72 pt | `rich_text.MAX_SPACE` (shared part) | Stops a broken page from pushing text far apart |
 | List indent | 18 pt per level, wrapped lines 10 pt further | `rich_text.INDENT_PT`, shared `rich_box.HANGING_PT` | Wrapped lines of a bullet line up after the bullet |
-| "Copied" note under a formatted box or a table | 1.5 s, light yellow `#fff6bf` with the normal text colour | `widgets.NOTE_MS`, `NOTE_BG` | Long enough to read, short enough not to linger; its line exists only while it shows, so no box needs more height |
+| "Copied" note under a formatted box or a table | 1.5 s, light yellow `#fff6bf` with the normal text color | `widgets.NOTE_MS`, `NOTE_BG` | Long enough to read, short enough not to linger; its line exists only while it shows, so no box needs more height |
 | Table copy format (boxes and tables) | Word or Google Docs (`document`); other choices only in dev mode; *Copy email* always uses the email format | shared `rich_tables.DEFAULT_COPY_FORMAT` (`table_copy.py`); dev: `settings.json` `dev.table_copy_format` | The owner pastes into documents and emails most; Word, Pages and Docs all read it |
 | Clipboard read time limit (Mac) | 3 seconds | shared `clipboard.TIMEOUT_S` | Reading runs a small macOS helper; if it hangs, paste falls back to plain text |
 

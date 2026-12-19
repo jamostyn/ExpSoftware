@@ -40,12 +40,12 @@ TABBED_AREA_PADDING = (10, 8, 10, 17) if IS_MAC else None
 # already adds about 40 pixels.
 SMALL_BUTTON_EXTRA = 0 if IS_MAC else 2
 
-# Colours chosen to stay readable on both light and dark (macOS dark mode)
+# Colors chosen to stay readable on both light and dark (macOS dark mode)
 # window backgrounds.
 MUTED = "#7a7a7a"
 ACCENT = "#3b7dc4"
 # Widgets that we give an explicit light background also need an explicit
-# dark text colour, otherwise dark mode draws white-on-white.
+# dark text color, otherwise dark mode draws white-on-white.
 TEXT_FG = "#111111"
 TEXT_BG = "#ffffff"
 TEXT_BG_READONLY = "#f7f7f7"

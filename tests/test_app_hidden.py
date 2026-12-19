@@ -256,7 +256,7 @@ class HiddenApp(AppCase):
         self.assertEqual(sections["Reading"][5], "")      # done, but no score to average
 
     def test_eighty_percent_is_good_and_below_is_needs_work(self):
-        """Catches: the 80% line being changed in one place only (row colour and
+        """Catches: the 80% line being changed in one place only (row color and
         the 'Needs work' filter each have their own copy in app.py)."""
         p1, p2, _p3, p4, _p5 = self.pids
         self.assertEqual(self.row(p1)[1], ("good",))        # exactly 80%
@@ -848,7 +848,7 @@ class HiddenApp(AppCase):
         self.assertEqual(got, {"From the menu": None, "For Ana": self.sid})
 
     def test_deadlines_show_in_words_sort_and_turn_overdue_at_midnight(self):
-        """Catches: overdue or due-today shown by colour only, the soonest deadline not first,
+        """Catches: overdue or due-today shown by color only, the soonest deadline not first,
         the overdue count missing from the tab title, the list not following the computer's date
         after midnight, and a ticked-off to-do still counted overdue."""
         app, other = self._todo_case()

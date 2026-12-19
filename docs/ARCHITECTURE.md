@@ -43,7 +43,7 @@ app.py ──► practice.py ──► importers.py, db.py, times.py, datepicker
 
 | File | Owns (one job) | May depend on | Opens windows? |
 |---|---|---|---|
-| `compat.py` | Every Windows / Mac / Linux difference: fonts, shortcut key, right-click events, settings folder, opening files, colours, icon, noticing a time zone change, the clipboard's formatted versions (`read_clipboard_html`, `write_clipboard`, through the shared clipboard part, loaded only here); also where bundled files are (`resource_path`); and what a packaged app needs to replace itself: where it is (`app_location`), unzipping it, starting it again, waiting for a program to quit | standard library, `workspace_shared` (`clipboard`) | no |
+| `compat.py` | Every Windows / Mac / Linux difference: fonts, shortcut key, right-click events, settings folder, opening files, colors, icon, noticing a time zone change, the clipboard's formatted versions (`read_clipboard_html`, `write_clipboard`, through the shared clipboard part, loaded only here); also where bundled files are (`resource_path`); and what a packaged app needs to replace itself: where it is (`app_location`), unzipping it, starting it again, waiting for a program to quit | standard library, `workspace_shared` (`clipboard`) | no |
 | `config.py` | Reading and writing `settings.json` (dev mode's settings in its `dev` section); `state_path()` for the app's other small files in the per-user settings folder | `compat` | no |
 | `school.py` | Graduation date → year in school, and how both are worded | standard library only | no |
 | `times.py` | Stored times, typed times, the computer's zone and students' zones | `compat` | no |

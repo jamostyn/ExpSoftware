@@ -16,7 +16,7 @@ from .window_fit import (MIN_TABLE_WIDTH, MIN_TEXT_COLS, MIN_TEXT_ROWS, SIDE_PAN
                          screen_limit)
 
 NOTE_MS = 1500                            # how long the "Copied" note stays under a box or table
-NOTE_BG = "#fff6bf"                       # a light yellow, like a sticky note (text colour: TEXT_FG)
+NOTE_BG = "#fff6bf"                       # a light yellow, like a sticky note (text color: TEXT_FG)
 
 
 def copied_words(ok: bool) -> str:

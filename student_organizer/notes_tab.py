@@ -128,11 +128,11 @@ class NotesTab(ttk.Frame):
     # -- looks --------------------------------------------------------------------
     def _style_page(self) -> None:
         text = self.page.text
-        # The window's own colour shows between the boxes.
+        # The window's own color shows between the boxes.
         around = ttk.Style(self).lookup("TFrame", "background") or "#f0f0f0"
         text.configure(borderwidth=0, highlightthickness=0, background=around, cursor="xterm")
         text.tag_configure(LINE, foreground=MUTED)
-        text.tag_configure(GAP, font=ui_font(10))       # a whole line in the window's colour
+        text.tag_configure(GAP, font=ui_font(10))       # a whole line in the window's color
         for tag, colour, more in (
                 (HEADING, HEADING_BG, {"font": ui_font(10, "bold"), "spacing1": ABOVE_BELOW,
                                        "spacing3": ABOVE_BELOW}),
