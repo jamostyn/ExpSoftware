@@ -12,7 +12,7 @@ says everything about one piece of formatting, so the tags of a run *are* its fo
                                    compat.ui_font), flags any of b (bold), i (italic),
                                    m (fixed width)
     u, s                           underline, strike-through
-    color:#rrggbb                  text colour
+    color:#rrggbb                  text color
     before:<pt>, after:<pt>        space above / below the paragraph
     indent:<n>                     paragraph indented n steps (lists, quotes)
     align:center | align:right
@@ -236,8 +236,8 @@ def _length_pt(value: str, em_pt: float, px_pt: float = 0.75) -> float | None:
 
 
 def _colour(value: str) -> str | None:
-    """A CSS colour as '#rrggbb', or None for one that would be unreadable here (near
-    black is the normal text colour anyway; near white is invisible on the white box)."""
+    """A CSS color as '#rrggbb', or None for one that would be unreadable here (near
+    black is the normal text color anyway; near white is invisible on the white box)."""
     value = (value or "").strip().lower()
     rgb = None
     if value in _NAMED_COLOURS:
@@ -662,7 +662,7 @@ def _fragment(html: str) -> tuple[str, str]:
 
 
 def from_html(html: str) -> list[tuple[str, tuple]]:
-    """Pasted HTML -> runs, keeping bold, italic, underline, size, font, colour, links,
+    """Pasted HTML -> runs, keeping bold, italic, underline, size, font, color, links,
     headings, lists, tables (one line per row, cells split by tabs) and the space
     between paragraphs."""
     css, body = _fragment(html or "")

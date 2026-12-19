@@ -58,7 +58,9 @@ jobs:
         shell: bash
         env:
           WS_WINDOW_TESTS: "1"
-        run: python -X faulthandler -m unittest tests.test_rich_box_window -v 2>&1 | tee -a tests.log
+        # The helper's own self-tests (test_tk_test_support_window) stay: they guard the shared window-test support.
+        # Listed three times on purpose: a self-test that passes only sometimes is caught here, in the same run.
+        run: python -X faulthandler -m unittest tests.test_rich_box_window tests.test_tk_test_support_window tests.test_tk_test_support_window tests.test_tk_test_support_window -v 2>&1 | tee -a tests.log
       - name: Real clipboard write-then-read
         shell: bash
         env:

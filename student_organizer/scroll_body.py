@@ -3,8 +3,8 @@
 It asks for little height (``ASK_HEIGHT``) and a window that holds one opens at the content's
 height through ``extra_size`` (window_fit.comfortable), so the window can always be made small
 enough for the screen and the content scrolls. Buttons that must stay visible are put OUTSIDE
-it. Put the content in ``inner``. The mouse wheel scrolls it, and a box that gets the keyboard
-focus is scrolled into view. No other file draws a scrolling canvas.
+it. Put the content in ``inner``. The mouse wheel and Mac trackpad gestures scroll it (the shared
+scroll part), and a box that gets the keyboard focus is scrolled into view. No other file draws a scrolling canvas.
 
 All its sizes are worked out in one place (``arrange``) from the size the window gives the whole
 area and from what the content asks for. Neither changes when a scrollbar appears or the content is
@@ -16,13 +16,14 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 
-from .compat import wheel_units
+from .shared_parts import scroll
 from .window_fit import add_scroll_area, screen_limit
 
 ASK_HEIGHT = 200         # what the area asks for, so a window with it can be small
-LINE_PIXELS = 20         # one wheel step
+LINE_PIXELS = 20         # one wheel step; also trackpad pixels per step
 BESIDE_ROOM = 80         # pixels kept for what sits beside the area (its bar, the window's padding)
-# Things that scroll by themselves keep the wheel while the pointer is over them.
+# Things that scroll by themselves keep the wheel while the pointer is over them (the app's lists and
+# text boxes are scroll areas of their own, so the innermost wins anyway; a combobox is not one).
 OWN_WHEEL = ("Text", "Treeview", "Listbox", "TCombobox", "Canvas")
 
 
@@ -38,6 +39,11 @@ def arrange(area: tuple[int, int], need: tuple[int, int], down_bar: int,
     if sideways:
         room_h -= side_bar
     return max(room_w, need[0]), max(room_h, need[1]), sideways
+
+
+def keeps_own_wheel(widget_class: str | None, is_area: bool) -> bool:
+    """True when the widget under the pointer scrolls by itself, so the area leaves the wheel to it."""
+    return bool(widget_class) and not is_area and widget_class in OWN_WHEEL
 
 
 class ScrollBody(ttk.Frame):
@@ -65,7 +71,7 @@ class ScrollBody(ttk.Frame):
         self.inner.bind("<Configure>", self._lay_out)
         window = self.winfo_toplevel()
         add_scroll_area(window, self._lay_out)
-        window.bind("<MouseWheel>", self._wheel, add="+")
+        scroll.add(self.canvas, self._scroll_by, step_px=LINE_PIXELS)
         window.bind("<FocusIn>", self._focus_in, add="+")
 
     def _asked_width(self) -> int:
@@ -99,13 +105,16 @@ class ScrollBody(ttk.Frame):
     def _inside(self, widget) -> bool:
         return str(widget).startswith(str(self.inner))
 
-    def _wheel(self, event) -> None:
-        under = self.winfo_containing(event.x_root, event.y_root)
-        if under is None or not (under is self.canvas or self._inside(under)):
+    def _scroll_by(self, steps: int) -> None:
+        """Scroll by wheel or trackpad steps (the shared part calls this only with the pointer over
+        the area), unless the pointer is over something that scrolls by itself."""
+        try:
+            under = self.winfo_containing(*self.winfo_pointerxy())
+        except (tk.TclError, KeyError):     # a menu or a window being closed
+            under = None
+        if keeps_own_wheel(under and under.winfo_class(), under is self.canvas):
             return
-        if under.winfo_class() in OWN_WHEEL and under is not self.canvas:
-            return
-        self.canvas.yview_scroll(wheel_units(event), "units")
+        self.canvas.yview_scroll(steps, "units")
 
     def _focus_in(self, event) -> None:
         if self._inside(event.widget):

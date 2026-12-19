@@ -75,7 +75,7 @@ def due_state(due: str | None, today: date) -> str:
 
 
 def due_label(due: str | None, today: date, done: bool = False) -> str:
-    """What the Due column shows. The words carry the meaning (colour is only a help):
+    """What the Due column shows. The words carry the meaning (color is only a help):
     'Overdue · Dec 10', 'Today', 'Dec 20' (with the year when it isn't this one). A ticked-off
     to-do is never overdue."""
     when = _due_date(due)

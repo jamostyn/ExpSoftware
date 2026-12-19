@@ -39,11 +39,8 @@ class TypedTime(unittest.TestCase):
 
 
 class HiddenTk(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.root = new_tk_root()
-        cls.root.withdraw()
-        cls.addClassCleanup(cls.root.destroy)
+    def setUp(self):
+        self.root = new_tk_root(self)
 
     def popup(self, selected: date) -> CalendarPopup:
         with mock.patch.object(CalendarPopup, "wait_window"):

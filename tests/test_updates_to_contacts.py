@@ -315,7 +315,7 @@ class NotesPdf(unittest.TestCase):
         self.assertIn("Page 2 of", page_text(doc, 1))
 
     def test_summary_formatting_reaches_the_pdf(self):
-        """Catches: bold, sizes or colours from the formatted summary being dropped."""
+        """Catches: bold, sizes or colors from the formatted summary being dropped."""
         runs = [("Big bold", ("font::16:b",)), (" red", ("color:#c00000",))]
         doc = notes_pdf.build("Made-up Ana", [session("2026-12-01 17:00", summary="Big bold red",
                                                       rich=rich_text.dump(runs))], NOW)

@@ -12,9 +12,7 @@ from tests.helpers import new_tk_root
 
 class Box(unittest.TestCase):
     def setUp(self):
-        self.root = new_tk_root()
-        self.root.withdraw()
-        self.addCleanup(self.root.destroy)
+        self.root = new_tk_root(self)
         self.box = rich_box.RichText(self.root)
         self.text = self.box.text
 

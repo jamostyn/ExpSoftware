@@ -10,12 +10,13 @@ from . import table_copy
 from .compat import (ACCENT, MOD_KEY, MUTED, RIGHT_CLICK_EVENTS, TEXT_BG, TEXT_BG_READONLY, TEXT_FG,
                      read_clipboard_html, ui_font, write_clipboard)
 from .scroll_body import ScrollBody
+from .shared_parts import scroll
 from .window_fit import (MIN_TABLE_WIDTH, MIN_TEXT_COLS, MIN_TEXT_ROWS, SIDE_PANEL_WANTS, ask_small,
                          comfortable, fit, limit_panes, monitor_work_area, place_divider, refit,
                          screen_limit)
 
 NOTE_MS = 1500                            # how long the "Copied" note stays under a box or table
-NOTE_BG = "#fff6bf"                       # a light yellow, like a sticky note (text colour: TEXT_FG)
+NOTE_BG = "#fff6bf"                       # a light yellow, like a sticky note (text color: TEXT_FG)
 
 
 def copied_words(ok: bool) -> str:
@@ -69,6 +70,7 @@ class ScrolledText(ttk.Frame):
                             insertbackground=TEXT_FG, **kw)
         sb = ttk.Scrollbar(self, orient="vertical", command=self.text.yview)
         self.text.configure(yscrollcommand=sb.set)
+        scroll.add(self.text)       # wheel and trackpad, also over anything set inside the text
         self.text.grid(row=0, column=0, sticky="nsew")
         sb.grid(row=0, column=1, sticky="ns")
         self.columnconfigure(0, weight=1)
@@ -145,6 +147,7 @@ class Table(ttk.Frame):
                 hsb.grid()
 
         self.tree.configure(yscrollcommand=vsb.set, xscrollcommand=sideways)
+        scroll.add(self.tree)
         self.tree.grid(row=0, column=0, sticky="nsew")
         vsb.grid(row=0, column=1, sticky="ns")
         hsb.grid(row=1, column=0, sticky="we")
@@ -529,6 +532,7 @@ class FormDialog(tk.Toplevel):
         holder.grid(row=row, column=1, sticky="we", pady=4)
         box = tk.Listbox(holder, height=f.get("height", 4), activestyle="none",
                          font=ui_font(10), exportselection=False)
+        scroll.add(box)
         box.pack(fill="x")
 
         def show(select=None):

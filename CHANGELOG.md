@@ -4,6 +4,13 @@ What changed in each release. The newest section's lines appear in the app as "W
 update is offered, so write them for the owner, not for programmers. Each release needs a section
 here before the release script will run.
 
+## [Unreleased]
+
+## [0.6.0] - 2026-12-19
+- **Trackpad two-finger scrolling now works in every list, text box and form on the Mac.** It moves the Notes page,
+  tables, drop-down lists and long forms as the mouse wheel does.
+- **"Color" is spelled the American way** in everything the app shows and in the documents.
+
 ## [0.5.0] - 2026-12-18
 - **Formatting in more places.** Practice notes (a problem set's notes and a logged assignment's notes), the problem
   text, email templates and both boxes of Write update (your update and the finished email) keep bold, lists, tables

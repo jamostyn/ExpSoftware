@@ -18,7 +18,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from . import note_chunks, note_taking, sessions
-from .compat import HEADING_BG, MOD_KEY, MUTED, TEXT_BG, TEXT_BG_READONLY, TEXT_FG, ui_font, wheel_units
+from .compat import HEADING_BG, MOD_KEY, MUTED, TEXT_BG, TEXT_BG_READONLY, TEXT_FG, ui_font
 from .rich_box import RichText
 from .shared_parts import rich_text
 from .window_fit import MIN_TEXT_ROWS
@@ -128,11 +128,11 @@ class NotesTab(ttk.Frame):
     # -- looks --------------------------------------------------------------------
     def _style_page(self) -> None:
         text = self.page.text
-        # The window's own colour shows between the boxes.
+        # The window's own color shows between the boxes.
         around = ttk.Style(self).lookup("TFrame", "background") or "#f0f0f0"
         text.configure(borderwidth=0, highlightthickness=0, background=around, cursor="xterm")
         text.tag_configure(LINE, foreground=MUTED)
-        text.tag_configure(GAP, font=ui_font(10))       # a whole line in the window's colour
+        text.tag_configure(GAP, font=ui_font(10))       # a whole line in the window's color
         for tag, colour, more in (
                 (HEADING, HEADING_BG, {"font": ui_font(10, "bold"), "spacing1": ABOVE_BELOW,
                                        "spacing3": ABOVE_BELOW}),
@@ -328,8 +328,8 @@ proc {widget} {{args}} {{
         made = []
         for label, command in (("Go to AI summary", self.go_to_summary), ("Edit session", self.edit_session)):
             button = ttk.Button(text, text=label, cursor="arrow", command=lambda c=command: c(sid))
-            # The wheel keeps scrolling the page when the pointer comes over a button.
-            button.bind("<MouseWheel>", lambda e: text.yview_scroll(wheel_units(e), "units"))
+            # The wheel and trackpad keep scrolling the page over a button: the button sits inside the
+            # page's text, which is a scroll area (widgets.ScrolledText), and the innermost area wins.
             # Reached with the Tab key while out of sight: scroll to it.
             button.bind("<FocusIn>", lambda e, b=button: text.see(str(b)))
             text.window_create("end", window=button, padx=3)

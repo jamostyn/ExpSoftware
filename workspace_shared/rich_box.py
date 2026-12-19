@@ -53,7 +53,7 @@ from . import clipboard, paste_choice, rich_tables, rich_text
 
 INDENT_PT = rich_text.INDENT_PT   # one list / quote level
 HANGING_PT = 10                   # wrapped lines of a list item line up after the bullet
-# Table shading, for dark text on a light box (text colour is never set by these tags).
+# Table shading, for dark text on a light box (text color is never set by these tags).
 HEADER_BG = "#e3e8ef"             # header rows
 STRIPE_BG = "#f3f5f8"             # every second body row
 READONLY_STRIPE_BG = "#eceff3"    # the same on a read-only box's grey background
