@@ -17,6 +17,7 @@ windows-latest jobs:
 
 Its import line is the only one to change if the project keeps the parts elsewhere.
 """
+import gc
 import os
 import unittest
 from unittest import mock
@@ -39,11 +40,20 @@ def new_root():
     return root
 
 
+def destroy_on_main_thread(case, root):
+    """End a test's root window and free its leftovers on this (the main) thread. Left alone, a
+    background thread started by a later test can end up freeing them, and Tcl aborts the whole run
+    ("async handler deleted by the wrong thread", exit 134 on a Mac). Cleanups run last-in
+    first-out, so the collection is added first and runs last."""
+    case.addCleanup(gc.collect)
+    case.addCleanup(root.destroy)
+
+
 @unittest.skipUnless(ON, "window test: set WS_WINDOW_TESTS=1 (never in the sandbox)")
 class BoxTest(unittest.TestCase):
     def setUp(self):
         self.root = new_root()
-        self.addCleanup(self.root.destroy)
+        destroy_on_main_thread(self, self.root)
         self.asked = []
         self.copied = []
         self.answer = paste_choice.TABLE
@@ -173,7 +183,7 @@ class AskTest(unittest.TestCase):
     def test_hidden_parent_returns_the_clicked_key(self):
         import tkinter as tk
         root = new_root()
-        self.addCleanup(root.destroy)
+        destroy_on_main_thread(self, root)
         seen = {}
 
         def click():
@@ -194,7 +204,7 @@ class AskTest(unittest.TestCase):
     def test_closing_without_a_click_is_cancel(self):
         import tkinter as tk
         root = new_root()
-        self.addCleanup(root.destroy)
+        destroy_on_main_thread(self, root)
 
         def close():
             try:

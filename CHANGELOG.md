@@ -4,26 +4,25 @@ What changed in each release. The newest section's lines appear in the app as "W
 update is offered, so write them for the owner, not for programmers. Each release needs a section
 here before the release script will run.
 
-## [Unreleased]
-- **Tables in notes and messages.** Paste a table (from Word, Google Docs, Excel, a web page) into a formatted
+## [0.5.0] - 2026-12-18
+- **Formatting in more places.** Practice notes (a problem set's notes and a logged assignment's notes), the problem
+  text, email templates and both boxes of Write update (your update and the finished email) keep bold, lists, tables
+  and links. Bold, lists and tables you put in your update or template reach the email. Small boxes, like a problem's
+  answer, stay plain.
+- **Pasting a table asks how to paste it.** Paste a table (from Word, Google Docs, Excel, a web page) into a formatted
   box and the app asks once: keep it as a table, as tab-separated text, or as plain text. Tables keep their columns
-  lined up and a shaded heading row. A cell with line breaks becomes one line (the breaks turn into spaces).
-- **Copying keeps formatting.** Cmd+C (Ctrl+C on Windows) in a formatted box now copies the bold, lists and tables
-  too, so they paste formatted into Word, Google Docs or an email; a short "Copied" note says it worked. Links in
-  pasted text are kept.
-- Tables and links are new kinds of formatting: an older version of the app on another computer still shows all the
-  text, but if it saves that note or message again, the table layout and links are lost (the words stay). Update
-  every computer before editing the same notes on both.
-- **More boxes keep formatting:** the problem text and the notes of a problem set (Problem Library), the notes of a
-  logged assignment, email templates, and both boxes of Write update (your update and the finished email). Bold,
-  lists and tables you put in your update or template reach the email. *Copy email* now copies the email with its
-  formatting, so it pastes formatted into Outlook or Gmail (tables keep their lines). Small boxes, like a problem's
-  answer, stay plain: a table pasted into one goes in as lines of tab-separated text.
-- **Copy from lists.** In any list (students, sessions, messages, to-dos, the problem library and so on), Cmd+C
-  (Ctrl+C on Windows) copies the selected row, and a right-click offers *Copy row* and *Copy whole table* (with the
-  column headings). They paste as a table into Word, Google Docs, Excel or an email.
-- This changes the data format again: update the app on every computer before moving data between them. Your data is
-  converted when you first open it, after a checked copy is kept in the backups folder.
+  lined up and a shaded heading row. A cell with line breaks becomes one line. In a small plain box the table goes in
+  as lines of tab-separated text.
+- **Lists and tables copy as real tables.** In any list (students, sessions, messages, to-dos, the problem library and
+  so on), Cmd+C (Ctrl+C on Windows) copies the selected row, and a right-click offers *Copy row* and *Copy whole
+  table* (with the column headings). They paste as a table into Word, Excel or an email.
+- **Copying keeps formatting.** Cmd+C (Ctrl+C on Windows) in a formatted box copies the bold, lists and tables too,
+  and a short "Copied" note says it worked. *Copy email* copies the email with its formatting, so it pastes formatted
+  into Outlook or Gmail.
+- **Update every computer before moving data between them.** This changes the data format, and tables and links are
+  new kinds of formatting: an older version of the app still shows all the text, but if it saves that note or
+  message again, the table layout and links are lost (the words stay). Your data is converted when you first open it,
+  after a checked copy is kept in the backups folder.
 
 ## [0.4.0] - 2026-12-18
 - **One notes page per student.** A student's Notes page is now one scrolling page with every session's summary and notes, oldest first. Type at the bottom at any time: it saves as you type, and becomes its own dated part when the next session is recorded. This changes the data format: update the app on every computer before moving data between them.
