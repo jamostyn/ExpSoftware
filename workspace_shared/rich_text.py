@@ -1,6 +1,8 @@
-"""Formatted text: what it is made of, how it is stored, and how pasted HTML becomes it.
+"""rich_text: formatted text — what it is made of, how it is stored, how pasted HTML
+becomes it, and how it becomes HTML again (to_html).
 
-No window code here (see rich_box.py for the box that shows and edits it).
+Moved from Tutoring Software's richtext.py; what it stores for text without the
+newer tags is byte-identical (tests/test_rich_text.py). No window code here.
 
 Formatted text is a list of runs: ``[(text, tags), ...]``. Each tag is a short name that
 says everything about one piece of formatting, so the tags of a run *are* its format:
@@ -14,18 +16,28 @@ says everything about one piece of formatting, so the tags of a run *are* its fo
     before:<pt>, after:<pt>        space above / below the paragraph
     indent:<n>                     paragraph indented n steps (lists, quotes)
     align:center | align:right
+    link:<url>                     a link (http, https or mailto); links also keep the
+                                   old look (u + color), which is all older versions see
+    table:<n>                      the line is a row of the n-th table in the text (1, 2 ...);
+                                   its cells are separated by tabs in the plain text
+    th                             the row is a header row (only with table:<n>)
 
-Paragraph tags (before, after, indent, align) are on every character of the paragraph,
-including the newline that ends it.
+Paragraph tags (before, after, indent, align, table, th) are on every character of the
+paragraph, including the newline that ends it. A cell's own text never holds a tab or a
+line break (both become spaces), so the plain text stays a tab-separated grid.
 
-Stored as JSON next to the plain text (see ``dump`` / ``load``).
+Stored as JSON next to the plain text (see ``dump`` / ``load``). Versions before 2026-12-18
+ignore link, table and th (text all kept; re-saved there, those three are dropped).
 """
 
 from __future__ import annotations
 
+import html as _html
 import json
 import re
 from html.parser import HTMLParser
+
+from . import tables as _tables
 
 DEFAULT_SIZE = 10          # the app's normal text size (points, as on Windows)
 MIN_SIZE, MAX_SIZE = 6, 72
@@ -34,8 +46,19 @@ MAX_SPACE = 72             # points; more space than this above/below a paragrap
 BULLETS = ("• ", "◦ ")     # list markers for the first and deeper list levels
 FORMAT_VERSION = 1
 
-CHAR_KEYS = ("family", "size", "b", "i", "m", "u", "s", "color")
-PARA_KEYS = ("before", "after", "indent", "align")
+INDENT_PT = 18             # one indent step (list level, quote) in points
+CHAR_KEYS = ("family", "size", "b", "i", "m", "u", "s", "color", "link")
+PARA_KEYS = ("before", "after", "indent", "align", "table", "th")
+_LINK_SCHEMES = ("http://", "https://", "mailto:")
+
+
+def safe_link(url) -> str | None:
+    """The address if it is a plain http, https or mailto link, else None. Checked on
+    reading too, because stored text can be edited by hand."""
+    url = (url or "").strip()
+    if not url.lower().startswith(_LINK_SCHEMES) or re.search(r"[\s\x00-\x1f\x7f<>\"]", url):
+        return None
+    return url
 
 
 # -- tags <-> style ------------------------------------------------------------
@@ -50,6 +73,8 @@ def char_tags(style: dict) -> list[str]:
     tags += [t for t in ("u", "s") if style.get(t)]
     if style.get("color"):
         tags.append(f"color:{style['color']}")
+    if link := safe_link(style.get("link")):
+        tags.append(f"link:{link}")
     return tags
 
 
@@ -60,6 +85,10 @@ def para_tags(style: dict) -> list[str]:
             tags.append(f"{key}:{int(style[key])}")
     if style.get("align") in ("center", "right"):
         tags.append(f"align:{style['align']}")
+    if style.get("table"):
+        tags.append(f"table:{int(style['table'])}")
+        if style.get("th"):
+            tags.append("th")
     return tags
 
 
@@ -86,6 +115,12 @@ def style_of(tags) -> dict:
             style[name] = int(rest)
         elif name == "align" and rest in ("center", "right"):
             style["align"] = rest
+        elif name == "link" and safe_link(rest):
+            style["link"] = safe_link(rest)
+        elif name == "table" and rest.isdigit() and int(rest) > 0:
+            style["table"] = int(rest)
+        elif tag == "th":
+            style["th"] = True
     return style
 
 
@@ -95,8 +130,8 @@ def tags_of(style: dict) -> list[str]:
 
 def is_style_tag(tag: str) -> bool:
     """True for tags this module makes (the text box also has its own, such as 'sel')."""
-    return tag in ("u", "s") or tag.split(":", 1)[0] in (
-        "font", "color", "before", "after", "indent", "align")
+    return tag in ("u", "s", "th") or tag.split(":", 1)[0] in (
+        "font", "color", "before", "after", "indent", "align", "link", "table")
 
 
 # -- runs ---------------------------------------------------------------------
@@ -119,16 +154,22 @@ def merge(runs) -> list[tuple[str, tuple]]:
 
 
 def strip(runs) -> list[tuple[str, tuple]]:
-    """Remove spaces and blank lines from the start and end, like str.strip()."""
+    """Remove spaces and blank lines from the start and end, like str.strip(). Table
+    rows are left whole (their tabs are empty cells)."""
     runs = merge(runs)
-    while runs and not runs[0][0].lstrip():
+    while runs and not _in_table(runs[0][1]) and not runs[0][0].lstrip():
         runs.pop(0)
-    while runs and not runs[-1][0].rstrip():
+    while runs and not _in_table(runs[-1][1]) and not runs[-1][0].rstrip():
         runs.pop()
-    if runs:
+    if runs and not _in_table(runs[0][1]):
         runs[0] = (runs[0][0].lstrip(), runs[0][1])
+    if runs and not _in_table(runs[-1][1]):
         runs[-1] = (runs[-1][0].rstrip(), runs[-1][1])
     return merge(runs)
+
+
+def _in_table(tags) -> bool:
+    return any(t.startswith("table:") for t in tags)
 
 
 def has_format(runs) -> bool:
@@ -266,6 +307,10 @@ class _Frame:
         self.tag, self.char, self.indent, self.align, self.pre = tag, char, indent, align, pre
         self.list_kind, self.counter, self.margin_bottom = list_kind, 0, margin_bottom
         self.link = False
+        self.table = 0        # number of the (outermost) table this element is in, 0 = none
+        self.head = False     # inside <thead>
+        self.cell = False     # inside a cell of that table: everything here is one line
+        self.outer_cell = False   # the <td>/<th> of that table itself
 
 
 class _Reader(HTMLParser):
@@ -278,25 +323,59 @@ class _Reader(HTMLParser):
         self.paras: list[dict] = []
         self.pending_before = 0.0
         self.skip = 0
+        self.tables = 0
         self._new_para()
 
     # paragraphs
     def _new_para(self):
         top = self.stack[-1]
         self.cur = {"runs": [], "indent": top.indent, "align": top.align, "prefix": None,
-                    "after_break": False}
+                    "after_break": False, "table": top.table, "cells": 0, "span": 0,
+                    "th": True, "gap": False}
+
+    def _trim_space(self):
+        runs = self.cur["runs"]
+        if runs and runs[-1][0].endswith(" "):
+            runs[-1] = (runs[-1][0].rstrip(" "), runs[-1][1])
 
     def _flush(self, keep_empty=False):
-        """End the current paragraph. Empty ones are dropped unless keep_empty."""
+        """End the current paragraph. Empty ones are dropped unless keep_empty (a table
+        row is always kept: its cells may all be empty)."""
         cur = self.cur
         if cur["runs"] and cur["runs"][-1][0].endswith(" ") and not self.stack[-1].pre:
             text, style = cur["runs"][-1]
             cur["runs"][-1] = (text.rstrip(" "), style)
-        if cur["runs"] or keep_empty:
+        if cur["cells"] and cur["span"]:
+            cur["runs"].append(("\t" * cur["span"], {}))
+        if cur["runs"] or keep_empty or cur["cells"]:
+            row = bool(cur["cells"] and cur["table"])
             self.paras.append({"runs": cur["runs"], "before": self.pending_before, "after": 0.0,
-                               "indent": cur["indent"], "align": cur["align"]})
+                               "indent": cur["indent"], "align": cur["align"],
+                               "table": cur["table"] if row else 0, "th": row and cur["th"]})
             self.pending_before = 0.0
         self._new_para()
+
+    def _start_cell(self, tag, attrs, parent):
+        """A <td> or <th> of the outermost table: a tab before every cell but the first
+        (one more per column a cell before it spanned)."""
+        cur = self.cur
+        if cur["cells"]:
+            self._trim_space()
+            cur["runs"].append(("\t" * (1 + cur["span"]), {}))
+        m = re.match(r"\d+", attrs.get("colspan") or "")
+        cur["span"] = min(int(m.group()), 50) - 1 if m and int(m.group()) > 1 else 0
+        cur["cells"] += 1
+        cur["th"] = cur["th"] and (tag == "th" or parent.head)
+        cur["gap"] = False
+
+    def _cell_of(self):
+        """The open cell of the outermost table, unless a table inside it is open."""
+        for frame in reversed(self.stack):
+            if frame.outer_cell:
+                return frame
+            if frame.tag == "table":
+                return None
+        return None
 
     def _add_text(self, text, style):
         cur = self.cur
@@ -383,8 +462,30 @@ class _Reader(HTMLParser):
             return
         if self.skip:
             return
-        if tag in ("td", "th") and self.cur["runs"]:
-            self._add_text("\t", {})      # a tab between table cells
+        cell = self._cell_of()
+        if cell and tag in ("td", "th", "tr", "thead", "tbody", "tfoot"):
+            self.handle_endtag(cell.tag)  # the cell was left open (allowed in HTML)
+            cell = None
+        if tag == "tr" and self.stack[-1].tag == "tr":
+            self.handle_endtag("tr")
+        parent = self.stack[-1]
+        if parent.cell:
+            if tag in _BLOCKS or tag in ("br", "td", "th"):
+                # Inside a cell, line breaks, paragraphs and tables inside it are spaces.
+                self.cur["gap"] = True
+                if tag in _VOID:
+                    return
+                frame = self._child(tag, parent, attrs, {})
+                frame.pre = False
+                self.stack.append(frame)
+                return
+        elif parent.table and tag in ("td", "th"):
+            self._start_cell(tag, attrs, parent)
+            frame = self._child(tag, parent, attrs, {})
+            frame.cell = frame.outer_cell = True
+            frame.pre = False
+            self.stack.append(frame)
+            return
         if tag == "br":
             self._flush(keep_empty=self.cur["after_break"] or not self.cur["runs"])
             self.cur["after_break"] = True
@@ -398,11 +499,11 @@ class _Reader(HTMLParser):
             while self.stack[-1].tag == "li":
                 self.handle_endtag("li")
         parent = self.stack[-1]
-        frame = _Frame(tag, dict(parent.char), parent.indent, parent.align, parent.pre)
-        frame.link = parent.link
         margins: dict = {}
-        self._tag_defaults(tag, frame, margins, attrs)
-        self._apply(frame, self._rules_for(tag, attrs), margins)
+        frame = self._child(tag, parent, attrs, margins)
+        if tag == "table" and not parent.table:
+            self.tables += 1
+            frame.table = self.tables
         if tag in _BLOCKS:
             in_empty_item = parent.tag == "li" and not self.cur["runs"]
             if not in_empty_item:
@@ -430,6 +531,16 @@ class _Reader(HTMLParser):
             return
         self.stack.append(frame)
 
+    def _child(self, tag, parent, attrs, margins) -> _Frame:
+        """A new open element inside ``parent``, with its own and inherited style."""
+        frame = _Frame(tag, dict(parent.char), parent.indent, parent.align, parent.pre)
+        frame.link = parent.link
+        frame.table, frame.cell = parent.table, parent.cell
+        frame.head = parent.head or tag == "thead"
+        self._tag_defaults(tag, frame, margins, attrs)
+        self._apply(frame, self._rules_for(tag, attrs), margins)
+        return frame
+
     def _tag_defaults(self, tag, frame, margins, attrs):
         char = frame.char
         em = char.get("size") or DEFAULT_SIZE
@@ -448,6 +559,7 @@ class _Reader(HTMLParser):
                 margins["top"] = margins["bottom"] = em
         elif tag == "a" and attrs.get("href"):
             char["u"], char["color"] = True, _LINK_COLOUR
+            char["link"] = safe_link(attrs["href"])
             frame.link = True
         elif tag in _HEADINGS:
             size, margin = _HEADINGS[tag]
@@ -483,7 +595,10 @@ class _Reader(HTMLParser):
             return
         while True:
             frame = self.stack.pop()
-            if frame.tag in _BLOCKS:
+            if frame.cell:
+                if frame.tag in _BLOCKS:
+                    self.cur["gap"] = True
+            elif frame.tag in _BLOCKS:
                 self._flush()
                 if self.paras and frame.margin_bottom:
                     last = self.paras[-1]
@@ -497,8 +612,11 @@ class _Reader(HTMLParser):
             return
         frame = self.stack[-1]
         style = {k: v for k, v in frame.char.items() if v}
-        if frame.tag in ("td", "th") and not data.strip():
+        if frame.cell:
+            self._cell_text(data, style)
             return
+        if frame.table and not data.strip():
+            return                    # spaces between rows and cells of a table
         if frame.pre:
             lines = data.replace("\r\n", "\n").replace("\r", "\n").split("\n")
             for i, line in enumerate(lines):
@@ -515,6 +633,21 @@ class _Reader(HTMLParser):
             self.cur["after_break"] = False
             self._add_text(text.replace("\xa0", " "), style)
 
+    def _cell_text(self, data, style):
+        """Text in a table cell: one line, no tabs (they would split the cell)."""
+        text = re.sub(r"[ \t\n\r\f]+", " ", data)
+        cur = self.cur
+        runs = cur["runs"]
+        ends_open = not runs or runs[-1][0].endswith((" ", "\t"))
+        if cur["gap"] and text.strip() and not ends_open:
+            text = " " + text.lstrip(" ")
+        elif ends_open:
+            text = text.lstrip(" ")
+        if text:
+            if text.strip():
+                cur["gap"] = False
+            self._add_text(text.replace("\xa0", " "), style)
+
     def close(self):
         super().close()
         self._flush()
@@ -529,8 +662,9 @@ def _fragment(html: str) -> tuple[str, str]:
 
 
 def from_html(html: str) -> list[tuple[str, tuple]]:
-    """Pasted HTML -> runs, keeping bold, italic, underline, size, font, colour,
-    headings, lists and the space between paragraphs."""
+    """Pasted HTML -> runs, keeping bold, italic, underline, size, font, colour, links,
+    headings, lists, tables (one line per row, cells split by tabs) and the space
+    between paragraphs."""
     css, body = _fragment(html or "")
     # The Mac's own converter (used for RTF) writes point sizes as px.
     reader = _Reader(css, px_pt=1.0 if "Cocoa HTML Writer" in (html or "") else 0.75)
@@ -548,9 +682,126 @@ def from_html(html: str) -> list[tuple[str, tuple]]:
     for n, para in enumerate(paras):
         ptags = para_tags({"before": min(MAX_SPACE, round(para["before"])),
                            "after": min(MAX_SPACE, round(para["after"])),
-                           "indent": para["indent"], "align": para["align"]})
+                           "indent": para["indent"], "align": para["align"],
+                           "table": para["table"], "th": para["th"]})
         for text, style in para["runs"]:
             runs.append((text, char_tags(style) + ptags))
         if n < len(paras) - 1:
             runs.append(("\n", ptags))
     return strip(runs)
+
+
+# -- HTML out -----------------------------------------------------------------
+def _lines(runs) -> list[tuple[list, tuple]]:
+    """Runs -> [(pieces of the line, the line's tags)], one per paragraph. A line's tags
+    are those of the newline that ends it (or of its last piece)."""
+    lines, pieces = [], []
+    for text, tags in merge(runs):
+        parts = text.split("\n")
+        for i, part in enumerate(parts):
+            if i:
+                lines.append((pieces, tuple(tags)))
+                pieces = []
+            if part:
+                pieces.append((part, tuple(tags)))
+    if pieces:
+        lines.append((pieces, pieces[-1][1]))
+    return lines
+
+
+def _css(style: dict) -> str:
+    css = []
+    if style.get("family"):
+        css.append(f"font-family:'{style['family']}'")
+    elif style.get("m"):
+        css.append("font-family:monospace")
+    if style.get("size"):
+        css.append(f"font-size:{style['size']}pt")
+    if style.get("b"):
+        css.append("font-weight:bold")
+    if style.get("i"):
+        css.append("font-style:italic")
+    lines = [w for k, w in (("u", "underline"), ("s", "line-through")) if style.get(k)]
+    if lines:
+        css.append("text-decoration:" + " ".join(lines))
+    if style.get("color"):
+        css.append(f"color:{style['color']}")
+    return ";".join(css)
+
+
+def _spans(pieces) -> str:
+    """A <span> per formatted piece; neighbouring pieces of one link share one <a>."""
+    out, link = [], None
+    for text, tags in pieces:
+        style = style_of(tags)
+        if style.get("link") != link:
+            if link:
+                out.append("</a>")
+            link = style.get("link")
+            if link:
+                out.append(f'<a href="{_html.escape(link)}">')
+        css = _css(style)
+        out.append(f'<span style="{css}">{_html.escape(text)}</span>' if css
+                   else _html.escape(text))
+    if link:
+        out.append("</a>")
+    return "".join(out)
+
+
+def _table(rows: list[tuple[list, tuple]]) -> _tables.Table:
+    """Lines of one table -> a shared Table. A cell is bold when all its letters are;
+    leading header rows (th) are its header rows."""
+    grid = []
+    for pieces, _ in rows:
+        cells = [[]]
+        for text, tags in pieces:
+            for i, part in enumerate(text.split("\t")):
+                if i:
+                    cells.append([])
+                if part:
+                    cells[-1].append((part, tags))
+        grid.append(cells)
+    header = 0
+    for _, tags in rows:
+        if "th" not in tags:
+            break
+        header += 1
+    table_rows = []
+    for n, cells in enumerate(grid):
+        row = []
+        for cell in cells:
+            text = "".join(t for t, _ in cell)
+            bold = n >= header and any(t.strip() for t, _ in cell) and all(
+                style_of(tags).get("b") for t, tags in cell if t.strip())
+            row.append(_tables.Cell(text, bool(bold)))
+        table_rows.append(row)
+    return _tables.Table(table_rows, header)
+
+
+def to_html(runs, table_style: str = "document") -> str:
+    """Runs -> HTML with every style inline (email programs drop style blocks): one <p>
+    per paragraph, a <span> per formatted piece, <a> for links, and each table written by
+    the shared tables part in ``table_style`` (see tables.HTML_STYLES)."""
+    out, lines = [], _lines(runs)
+    i = 0
+    while i < len(lines):
+        pieces, tags = lines[i]
+        style = style_of(tags)
+        if style.get("table"):
+            j = i
+            while j < len(lines) and style_of(lines[j][1]).get("table") == style["table"]:
+                j += 1
+            out.append(_tables.to_html(_table(lines[i:j]), table_style))
+            i = j
+            continue
+        css = [f"margin:{style.get('before', 0)}pt 0 {style.get('after', 0)}pt "
+               f"{INDENT_PT * style.get('indent', 0)}pt"]
+        if style.get("align"):
+            css.append(f"text-align:{style['align']}")
+        text = "".join(t for t, _ in pieces)
+        if "\t" in text or "  " in text or text.startswith(" "):
+            css.append("white-space:pre-wrap")
+        body = _spans(pieces) or "<br>"
+        out.append(f'<p style="{";".join(css)}">{body}</p>')
+        i += 1
+    return "".join(out)

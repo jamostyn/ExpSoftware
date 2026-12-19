@@ -11,7 +11,9 @@ from .compat import MUTED, open_path, ui_font
 from .datepicker import DateTimeField
 from .db import Database
 from .times import normalize_datetime
-from .widgets import FormDialog, ScrolledText, Table, center_on, confirm, first_line
+from .rich_box import RichText, toolbar
+from .shared_parts import rich_text
+from .widgets import FormDialog, Table, center_on, confirm, first_line
 from .window_fit import limit_panes, refit, wrap_label
 
 PROBLEM_FIELDS = [
@@ -20,8 +22,8 @@ PROBLEM_FIELDS = [
     {"key": "number", "label": "Assignment / #", "width": 16},
     {"key": "difficulty", "label": "Difficulty", "kind": "combo",
      "options": ["", "Easy", "Medium", "Hard"]},
-    {"key": "prompt", "label": "Problem", "kind": "text", "height": 8, "paste": True},
-    {"key": "answer", "label": "Answer", "kind": "text", "height": 3, "weight": 0},
+    {"key": "prompt", "label": "Problem", "kind": "text", "height": 8, "paste": True, "rich": True},
+    {"key": "answer", "label": "Answer", "kind": "text", "height": 3, "weight": 0},   # small: stays plain
 ]
 
 
@@ -30,7 +32,7 @@ def set_fields(db: Database) -> list[dict]:
     return [
         {"key": "name", "label": "Set name"},
         {"key": "subject", "label": "Subject", "kind": "combo", "options": db.subject_names()},
-        {"key": "notes", "label": "Notes", "kind": "text", "height": 4},
+        {"key": "notes", "label": "Notes", "kind": "text", "height": 4, "rich": True},
     ]
 
 
@@ -84,7 +86,7 @@ class ProblemLibrary(tk.Toplevel):
         self.problems.pack(fill="both", expand=True, pady=4)
         self.problems.bind_activate(self._edit_problem)
         self.problems.bind_select(self._preview_problem)
-        self.preview = ScrolledText(right, height=6, readonly=True)
+        self.preview = RichText(right, height=6, readonly=True)
         self.preview.pack(fill="x", pady=(0, 4))
         pbar = ttk.Frame(right)
         pbar.pack(fill="x")
@@ -121,7 +123,7 @@ class ProblemLibrary(tk.Toplevel):
             return
         rel = self.db.copy_problem_file(src)
         set_id = self.db.add_problem_set(dlg.result["name"], dlg.result["subject"], rel,
-                                         dlg.result["notes"])
+                                         dlg.result["notes"], dlg.result["notes_rich"])
         rows, msg = importers.parse_problem_file(self.db.problem_file_path(rel))
         if rows:
             self.db.add_problems_bulk(set_id, rows)
@@ -195,7 +197,8 @@ class ProblemLibrary(tk.Toplevel):
             self.preview.set("")
             return
         p = self.db.conn.execute("SELECT * FROM problems WHERE id = ?", (pid,)).fetchone()
-        self.preview.set(f"{p['prompt']}\n\nAnswer: {p['answer']}")
+        prompt = rich_text.load(p["prompt_rich"], p["prompt"]) or [(p["prompt"] or "", ())]
+        self.preview.set_runs([*prompt, (f"\n\nAnswer: {p['answer'] or ''}", ())])
 
     def _add_problem(self):
         sid = self.sets.selected_id()
@@ -313,9 +316,14 @@ class CompletionDialog(tk.Toplevel):
         self.hint = ttk.Label(f, foreground=MUTED)
         self.hint.grid(row=5, column=1, sticky="w")
         ttk.Label(f, text="Notes").grid(row=6, column=0, sticky="ne", padx=(0, 8), pady=4)
-        self.notes = ScrolledText(f, height=4, width=50)
-        self.notes.grid(row=6, column=1, sticky="nsew", pady=4)
-        self.notes.set(initial.get("notes", ""))
+        notes = ttk.Frame(f)
+        notes.grid(row=6, column=1, sticky="nsew", pady=4)
+        notes.columnconfigure(0, weight=1)
+        notes.rowconfigure(0, weight=1)
+        self.notes = RichText(notes, height=4, width=50)
+        self.notes.grid(row=0, column=0, sticky="nsew")
+        self.notes.set_stored(initial.get("notes") or "", initial.get("notes_rich"))
+        toolbar(notes, self.notes, paste=False).grid(row=1, column=0, sticky="w", pady=(2, 0))
         f.rowconfigure(6, weight=1)
         self._ctx_changed()
         for var in (self.q_var, self.m_var):
@@ -373,6 +381,7 @@ class CompletionDialog(tk.Toplevel):
             "num_missed": m if q is not None else None,
             "correct": None,
             "notes": self.notes.get().strip(),
+            "notes_rich": self.notes.stored(),
         }
         self.destroy()
 

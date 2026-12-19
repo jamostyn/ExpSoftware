@@ -15,13 +15,15 @@ from datetime import datetime
 from tkinter import messagebox, ttk
 
 from . import email_templates, notes_pdf, sessions
-from .compat import FILE_MANAGER, MUTED, open_path, ui_font
+from .compat import FILE_MANAGER, MUTED, open_path, ui_font, write_clipboard
 from .contact_roles import absent_roles
 from .contacts import contact_name, describe_contact, greeting_name
+from .rich_box import RichText, toolbar
 from .scroll_body import ScrollBody
 from .session_panel import SessionPanel
+from .shared_parts import rich_tables, rich_text
 from .update_recipients import CHOICES, default_choices, greeting, resolve
-from .widgets import ScrolledText, center_with_side
+from .widgets import center_with_side
 from .window_fit import limit_panes, refit, wrap_label
 
 WARNING = "#9a6700"       # a notice that does not stop anything (dark amber, readable on light and dark)
@@ -143,8 +145,9 @@ class UpdateWindow(tk.Toplevel):
 
         ttk.Label(b, text="Your update (in your own words)", font=ui_font(10, "bold")).pack(
             anchor="w", pady=(10, 2))
-        self.update_box = ScrolledText(b, height=5, width=70)
+        self.update_box = RichText(b, height=5, width=70)
         self.update_box.pack(fill="both", expand=True)
+        toolbar(b, self.update_box, paste=False).pack(anchor="w", pady=(2, 0))
         row = ttk.Frame(b)
         row.pack(fill="x", pady=(6, 0))
         ttk.Label(row, text="Template").pack(side="left")
@@ -175,8 +178,10 @@ class UpdateWindow(tk.Toplevel):
         if self.template_var.get() not in names:
             self.template_var.set(names[0])
 
-    def chosen_template(self) -> str:
-        return next(t["text"] for t in self.templates if t["name"] == self.template_var.get())
+    def chosen_template(self) -> list:
+        """The chosen template's formatted text."""
+        return email_templates.template_runs(
+            next(t for t in self.templates if t["name"] == self.template_var.get()))
 
     def offered_sessions(self) -> list:
         """The student's sessions an update can include: never an upcoming one."""
@@ -205,7 +210,8 @@ class UpdateWindow(tk.Toplevel):
 
     # -- step 2: write ---------------------------------------------------------
     def write(self):
-        update = self.update_box.get().strip()
+        mine = rich_text.strip(self.update_box.get_runs())
+        update = rich_text.plain(mine)
         chosen = self.chosen_sessions()
         if not update:
             messagebox.showwarning("Write update", "Write your update first.", parent=self)
@@ -218,8 +224,9 @@ class UpdateWindow(tk.Toplevel):
         rec = self.recipients()
         hello = greeting(rec.to, lambda c: greeting_name(contact_name(c, self.student["name"])),
                          email_templates.load_several_word(self.db, self))
-        body = email_templates.fill(self.chosen_template(), email_templates.slot_values(
-            self.student, chosen, update, hello))
+        runs = email_templates.fill_runs(self.chosen_template(), email_templates.slot_values(
+            self.student, chosen, update, hello), mine)
+        body, body_rich = rich_text.plain(runs), rich_text.dump(runs)
         to, cc = rec.to_line, rec.cc_line
         try:
             folder = self.db.updates_folder(self.student["name"])
@@ -230,23 +237,24 @@ class UpdateWindow(tk.Toplevel):
                                  parent=self)
             return
         self.db.add_update(self.sid, body, to, [s["id"] for s in chosen], self.db.relative(path),
-                           cc=cc)
+                           cc=cc, body_rich=body_rich)
         if self.log_var.get():
             self.db.add_message(self.sid, sent_at=now.strftime("%Y-%m-%d %H:%M"),
                                 recipient=self._names(rec.to), cc=self._names(rec.cc),
-                                channel="Email", subject="Update", body=body)
+                                channel="Email", subject="Update", body=body, body_rich=body_rich)
         self.pdf_path = path
         self.on_done()
         for w in self.body.winfo_children():
             w.destroy()
-        self._result(to, cc, body, path)
+        self._result(to, cc, runs, path)
 
     def _names(self, people) -> str:
         """The people's names for the parent-message log (their email when they have no name)."""
         return ", ".join(contact_name(c, self.student["name"]) or c["email"] for c in people)
 
     # -- step 3: copy ----------------------------------------------------------
-    def _result(self, to: str, cc: str, body: str, path):
+    def _result(self, to: str, cc: str, body: list, path):
+        """``body``: the email's formatted text (runs)."""
         b = self.body
         bar = ttk.Frame(b)
         bar.pack(side="bottom", fill="x", pady=(6, 0))
@@ -262,11 +270,13 @@ class UpdateWindow(tk.Toplevel):
                       foreground=WARNING if cc else PROBLEM).pack(anchor="w")
 
         ttk.Label(b, text="Email", font=ui_font(10, "bold")).pack(anchor="w", pady=(10, 2))
-        self.email_box = ScrolledText(b, height=8, width=70)
+        self.email_box = RichText(b, height=8, width=70)
         self.email_box.pack(fill="both", expand=True)
-        self.email_box.set(body)
-        ttk.Button(b, text="Copy email", command=lambda: self.copy(self.email_box.get())).pack(
-            anchor="w", pady=(4, 0))
+        self.email_box.set_runs(body)
+        tools = ttk.Frame(b)
+        tools.pack(fill="x", pady=(2, 0))
+        toolbar(tools, self.email_box, paste=False).pack(side="left")
+        ttk.Button(b, text="Copy email", command=self.copy_email).pack(anchor="w", pady=(4, 0))
 
         ttk.Label(b, text="Notes PDF (attach it)", font=ui_font(10, "bold")).pack(
             anchor="w", pady=(10, 2))
@@ -295,3 +305,28 @@ class UpdateWindow(tk.Toplevel):
     def copy(self, text: str):
         self.clipboard_clear()
         self.clipboard_append(text)
+
+    def copy_email(self) -> None:
+        """The email as it is in the box, for a mail program: its formatting as HTML in the email
+        style (tables with their lines and spacing written into each cell), and the plain text.
+        Unformatted text goes as plain text only. The note under the box says it worked."""
+        found = email_copy(self.email_box.get_runs())
+        if found["html"] is None:
+            self.copy(found["plain"])
+            self.email_box.show_copied(True)
+            return
+
+        def done(ok):
+            if not ok:
+                try:
+                    self.copy(found["plain"])
+                except tk.TclError:
+                    return      # the window was closed meanwhile
+            self.email_box.show_copied(True)
+        write_clipboard(self, found["plain"], html=found["html"], on_done=done)
+
+
+def email_copy(runs) -> dict:
+    """What *Copy email* puts on the clipboard: {plain, html} (html None when nothing is formatted)."""
+    found = rich_tables.copy_flavours(runs, "email")
+    return {"plain": found["plain"], "html": found["html"]}

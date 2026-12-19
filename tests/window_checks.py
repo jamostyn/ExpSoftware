@@ -121,14 +121,37 @@ def showing(widget, win) -> bool:
     return True
 
 
+SIZE_TRIES = 3     # times a size is asked for before the window is left as it is, for problems()
+
+
+def resize_to(win, width: int, height: int) -> bool:
+    """Ask for this size, as dragging the corner would, and wait until the window has it and has
+    settled. ``settle`` alone only waits for a quiet moment: on a Mac, a window shown a moment
+    before can finish appearing after the request and keep the size it opened with (once on
+    GitHub's Mac: the session form stayed 984x628, asked for 597x436). The size is asked for again then, and
+    a note on GitHub's page of the run names the window. A window that keeps refusing (its own
+    code changing its size back) is left as it is, and ``problems`` reports it. Returns whether
+    it settled."""
+    for attempt in range(SIZE_TRIES):
+        win.geometry(f"{width}x{height}")
+        if not settle(win):
+            return False
+        # a wrapped label that got taller may have raised the smallest size meanwhile
+        wanted = tuple(max(asked, least) for asked, least in zip((width, height), win.wm_minsize()))
+        if (win.winfo_width(), win.winfo_height()) == wanted:
+            return True
+        leave_timing(f"Window size: '{win.title()}' was {win.winfo_width()}x{win.winfo_height()} "
+                     f"after asking for {wanted[0]}x{wanted[1]} (try {attempt + 1} of {SIZE_TRIES})")
+    return True
+
+
 def squeeze_to_smallest(win) -> bool:
     """Make the window its smallest size, as dragging its corner would. Returns whether it
     settled (see ``settle``)."""
     for _ in range(4):          # narrower means wrapped labels get taller, so the smallest size can grow
         refit_now(win)
         smallest = win.wm_minsize()
-        win.geometry(f"{smallest[0]}x{smallest[1]}")
-        if not settle(win):
+        if not resize_to(win, *smallest):
             return False
         if win.wm_minsize() == smallest:
             break

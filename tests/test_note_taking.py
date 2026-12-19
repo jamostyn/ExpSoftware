@@ -5,7 +5,8 @@ import unittest
 from unittest import mock
 
 from student_organizer import app as appm
-from student_organizer import note_taking, richtext
+from student_organizer import note_taking
+from student_organizer.shared_parts import rich_text
 from student_organizer.notes_window import NotesWindow
 from tests.app_case import AppCase
 
@@ -116,7 +117,7 @@ class Window(AppCase):
         self.win._picked()
         row = self.db.get_meeting(self.mine)
         self.assertEqual(row["notes"], "bold plain")
-        self.assertEqual(richtext.load(row["notes_rich"], row["notes"])[0][1], ("font:::b",))
+        self.assertEqual(rich_text.load(row["notes_rich"], row["notes"])[0][1], ("font:::b",))
         self.assertTrue(self.saves)
         self.win.editor.set("changed again")
         self.win.close()

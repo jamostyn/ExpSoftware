@@ -32,7 +32,7 @@ UPDATE_WORDS_FILENAME = "update_words.json"   # the word used in them for severa
 SEVERAL_KEY = "several_recipients"
 MAX_BACKUPS = 15
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS students (
@@ -104,7 +104,8 @@ CREATE TABLE IF NOT EXISTS problem_sets (
     subject       TEXT DEFAULT '',
     source_file   TEXT DEFAULT '',          -- path relative to data folder
     notes         TEXT DEFAULT '',
-    created_at    TEXT NOT NULL
+    created_at    TEXT NOT NULL,
+    notes_rich    TEXT DEFAULT ''           -- since version 16: formatting for notes (rich_text.dump)
 );
 
 CREATE TABLE IF NOT EXISTS problems (
@@ -115,7 +116,8 @@ CREATE TABLE IF NOT EXISTS problems (
     prompt        TEXT DEFAULT '',
     answer        TEXT DEFAULT '',
     topic         TEXT DEFAULT '',
-    difficulty    TEXT DEFAULT ''
+    difficulty    TEXT DEFAULT '',
+    prompt_rich   TEXT DEFAULT ''           -- since version 16: formatting for prompt
 );
 
 CREATE TABLE IF NOT EXISTS attempts (
@@ -131,7 +133,8 @@ CREATE TABLE IF NOT EXISTS attempts (
     score         REAL,                     -- optional 0-100
     time_spent_min REAL,
     student_answer TEXT DEFAULT '',
-    notes         TEXT DEFAULT ''
+    notes         TEXT DEFAULT '',
+    notes_rich    TEXT DEFAULT ''           -- since version 16: formatting for notes
 );
 
 -- Subjects you tutor (editable list) and which ones each student takes.
@@ -185,7 +188,8 @@ CREATE TABLE IF NOT EXISTS updates (
     recipients  TEXT DEFAULT '',            -- the To addresses, as copied into the email
     meeting_ids TEXT DEFAULT '',            -- sessions in the PDF, e.g. '4,7,9'
     pdf_file    TEXT DEFAULT '',            -- path relative to the data folder
-    cc          TEXT DEFAULT ''             -- since version 14: the CC addresses
+    cc          TEXT DEFAULT '',            -- since version 14: the CC addresses
+    body_rich   TEXT DEFAULT ''             -- since version 16: formatting for body
 );
 
 -- To-dos the tutor adds by hand (the automatic ones are worked out, not stored).
@@ -601,16 +605,17 @@ class Database:
                          ("no_parent", "INTEGER NOT NULL DEFAULT 0")],
             "contacts": [("role", "TEXT NOT NULL DEFAULT ''")],
             "todos": [("due", "TEXT DEFAULT ''")],
-            "updates": [("cc", "TEXT DEFAULT ''")],
+            "updates": [("cc", "TEXT DEFAULT ''"), ("body_rich", "TEXT DEFAULT ''")],
             "meetings": [("utc_offset", "INTEGER"), ("ai_summary_rich", "TEXT DEFAULT ''"),
                          ("notes_rich", "TEXT DEFAULT ''"), ("subject", "TEXT DEFAULT ''")],
             "messages": [("utc_offset", "INTEGER"), ("body_rich", "TEXT DEFAULT ''"),
                          ("cc", "TEXT DEFAULT ''")],
             "plan_items": [("utc_offset", "INTEGER")],
-            "problems": [("section", "TEXT DEFAULT ''")],
+            "problem_sets": [("notes_rich", "TEXT DEFAULT ''")],
+            "problems": [("section", "TEXT DEFAULT ''"), ("prompt_rich", "TEXT DEFAULT ''")],
             "attempts": [("context", "TEXT DEFAULT 'Homework'"),
                          ("num_questions", "INTEGER"), ("num_missed", "INTEGER"),
-                         ("utc_offset", "INTEGER")],
+                         ("utc_offset", "INTEGER"), ("notes_rich", "TEXT DEFAULT ''")],
         }
         for table, cols in wanted.items():
             have = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
@@ -968,10 +973,11 @@ class Database:
         return rows[0]["created_at"] if rows else None
 
     def add_update(self, sid: int, body: str, recipients: str, meeting_ids, pdf_file: str,
-                   cc: str = "") -> int:
-        """``recipients`` is the To addresses, ``cc`` the CC addresses (both as copied)."""
+                   cc: str = "", body_rich: str = "") -> int:
+        """``recipients`` is the To addresses, ``cc`` the CC addresses (both as copied);
+        ``body_rich`` the email's formatting (rich_text.dump)."""
         return self._insert("updates", {
-            "student_id": sid, "created_at": now_str(), "body": body,
+            "student_id": sid, "created_at": now_str(), "body": body, "body_rich": body_rich,
             "recipients": recipients, "cc": cc, "meeting_ids": ",".join(str(i) for i in meeting_ids),
             "pdf_file": pdf_file})
 
@@ -1005,12 +1011,19 @@ class Database:
             raise ValueError(f"{path.name} can't be read: {exc}") from exc
         if not isinstance(data, list):
             raise ValueError(f"{path.name} is not a list of templates")
-        return [{"name": str(t.get("name", "")), "text": str(t.get("text", ""))}
+        return [{"name": str(t.get("name", "")), "text": str(t.get("text", "")),
+                 "text_rich": str(t.get("text_rich", "") or "")}
                 for t in data if isinstance(t, dict)]
 
     def set_templates(self, templates: list[dict]) -> None:
+        """Each template as {"name", "text", "text_rich"}: ``text_rich`` (its formatting, rich_text.dump)
+        is a key older versions ignore; they re-save without it, and formatting whose text no longer
+        matches is not used (rich_text.load), so the words always win. Written only when there is
+        formatting, so a file without any stays exactly as older versions wrote it."""
         self._write_json(TEMPLATES_FILENAME,
-                         [{"name": t["name"], "text": t["text"]} for t in templates])
+                         [{"name": t["name"], "text": t["text"],
+                           **({"text_rich": t["text_rich"]} if t.get("text_rich") else {})}
+                          for t in templates])
 
     def get_several_word(self) -> str:
         """The tutor's word for several recipients ([Recipients] in a template), '' if none is
@@ -1070,13 +1083,13 @@ class Database:
         return self._get("problem_sets", set_id)
 
     def add_problem_set(self, name: str, subject: str = "", source_file: str = "",
-                        notes: str = "") -> int:
+                        notes: str = "", notes_rich: str = "") -> int:
         return self._insert("problem_sets", dict(name=name, subject=subject,
                                                  source_file=source_file, notes=notes,
-                                                 created_at=now_str()))
+                                                 notes_rich=notes_rich, created_at=now_str()))
 
     def update_problem_set(self, set_id: int, **fields) -> None:
-        allowed = ("name", "subject", "source_file", "notes")
+        allowed = ("name", "subject", "source_file", "notes", "notes_rich")
         self._update("problem_sets", set_id, {k: fields[k] for k in allowed if k in fields})
 
     def delete_problem_set(self, set_id: int) -> None:
@@ -1106,7 +1119,7 @@ class Database:
             "SELECT * FROM problems WHERE set_id = ? ORDER BY id", (set_id,)
         ).fetchall()
 
-    PROBLEM_FIELDS = ("section", "topic", "number", "difficulty", "prompt", "answer")
+    PROBLEM_FIELDS = ("section", "topic", "number", "difficulty", "prompt", "answer", "prompt_rich")
 
     def add_problem(self, set_id: int, **fields) -> int:
         data = {k: fields[k] for k in self.PROBLEM_FIELDS if k in fields}
@@ -1132,7 +1145,7 @@ class Database:
 
     # -- practice: attempts ----------------------------------------------
     ATTEMPT_FIELDS = ("problem_id", "attempted_at", "context", "num_questions", "num_missed",
-                      "correct", "score", "time_spent_min", "student_answer", "notes")
+                      "correct", "score", "time_spent_min", "student_answer", "notes", "notes_rich")
 
     def list_attempts(self, sid: int):
         return self.conn.execute(

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from . import richtext
+from .shared_parts import rich_text
 from .times import DATETIME_FMT
 
 # AI summaries arrive about two hours after a session ends (the owner, 2026-12-09).
@@ -101,7 +101,7 @@ def has_notes(session) -> bool:
 def summary_runs(session, now: datetime | None = None, how_to_add: str = "") -> list[tuple[str, tuple]]:
     """The AI summary with its formatting, or a plain line saying why there is none
     (``how_to_add``: where the person is, how to add one)."""
-    runs = richtext.load(session["ai_summary_rich"], session["ai_summary"])
+    runs = rich_text.load(session["ai_summary_rich"], session["ai_summary"])
     if runs:
         return runs
     if session["ai_summary"]:
@@ -115,7 +115,7 @@ def notes_runs(session) -> list[tuple[str, tuple]]:
     """The tutor's own notes with their formatting; empty when there are none."""
     if not has_notes(session):
         return []
-    return richtext.load(session["notes_rich"], session["notes"]) or [(session["notes"], ())]
+    return rich_text.load(session["notes_rich"], session["notes"]) or [(session["notes"], ())]
 
 
 def neighbour(session_ids: list[int], current: int | None, step: int) -> int | None:

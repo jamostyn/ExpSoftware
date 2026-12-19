@@ -4,7 +4,8 @@
 import unittest
 from datetime import datetime
 
-from student_organizer import note_chunks, notes_tab, places, richtext, sessions
+from student_organizer import note_chunks, notes_tab, places, sessions
+from student_organizer.shared_parts import rich_text
 from student_organizer.history import History
 from tests.helpers import TempFolderCase
 
@@ -109,7 +110,7 @@ class SessionTexts(TempFolderCase):
         """Catches: the panel or Notes tab showing plain text where the session form kept
         bold, or formatting that no longer matches the text being shown."""
         runs = [("bold", BOLD), (" plain", ())]
-        stored = richtext.dump(runs)
+        stored = rich_text.dump(runs)
         s = self.add("2026-11-15 16:30", ai_summary="bold plain", ai_summary_rich=stored,
                      notes="bold plain", notes_rich=stored)
         self.assertEqual(sessions.summary_runs(s), runs)
@@ -170,7 +171,7 @@ class SessionTexts(TempFolderCase):
         buttons of another session, a missing label, or two chunks running into each other."""
         long = "line\n" * 40 + "the end"
         rows = [self.add("2026-11-10 16:30", title="first", notes="bold plain", ai_summary="sum",
-                         notes_rich=richtext.dump([("bold", BOLD), (" plain", ())])),
+                         notes_rich=rich_text.dump([("bold", BOLD), (" plain", ())])),
                 self.add("2026-11-20 16:30", title="last", notes=long)]
         typed = {"id": 1, "written_at": "2026-11-15 09:00", "text": "typed", "text_rich": "",
                  "placed_at": "2026-11-20 16:30"}

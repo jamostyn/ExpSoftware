@@ -6,6 +6,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+from PyInstaller.utils.hooks import collect_submodules
+
 MAC = sys.platform == 'darwin'
 
 a = Analysis(
@@ -13,7 +15,7 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=[('assets', 'assets'), ('THIRD_PARTY_NOTICES.md', '.')] + ([('LICENSE', '.')] if Path('LICENSE').is_file() else []),
-    hiddenimports=[],
+    hiddenimports=collect_submodules('workspace_shared'),   # the app loads shared parts by name (use_part)
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

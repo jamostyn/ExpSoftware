@@ -1,11 +1,12 @@
-"""The formatted text box (student_organizer/rich_box.py), in a hidden window."""
+"""The app's formatted text box (student_organizer/rich_box.py: the shared box with the app's own
+pieces), in a hidden window. The shared box's table tests: tests/test_rich_box_window.py."""
 
 import tkinter as tk
 import unittest
 from unittest import mock
 
-from student_organizer import rich_box, richtext
-from student_organizer.richtext import plain, style_of
+from student_organizer import rich_box
+from student_organizer.shared_parts import rich_text
 from tests.helpers import new_tk_root
 
 
@@ -23,7 +24,7 @@ class Box(unittest.TestCase):
             self.text.insert(where, ch)
 
     def style_at(self, index):
-        return style_of([t for t in self.text.tag_names(index) if richtext.is_style_tag(t)])
+        return rich_text.style_of([t for t in self.text.tag_names(index) if rich_text.is_style_tag(t)])
 
     def select(self, start, end):
         self.text.tag_remove("sel", "1.0", "end")
@@ -35,9 +36,9 @@ class Box(unittest.TestCase):
         runs = [("Title", ("after:6", "font:Times New Roman:14:b")), ("\n", ("after:6",)),
                 ("plain ", ()), ("red", ("color:#c00000",))]
         self.box.set_runs(runs)
-        self.assertEqual(self.box.get_runs(), richtext.merge(runs))
+        self.assertEqual(self.box.get_runs(), rich_text.merge(runs))
         self.assertEqual(self.box.get(), "Title\nplain red")
-        self.assertEqual(richtext.load(self.box.stored(), self.box.get()), richtext.merge(runs))
+        self.assertEqual(rich_text.load(self.box.stored(), self.box.get()), rich_text.merge(runs))
 
     def test_typing_continues_the_format_it_is_typed_into(self):
         """Catches: typed text coming out plain after bold text, or a new line typed at
@@ -104,7 +105,7 @@ class Box(unittest.TestCase):
         self.box.set_runs([("keep REPLACE keep", ())])
         self.select("1.5", "1.12")
         self.text.mark_set("insert", "1.12")
-        with mock.patch.object(rich_box, "clipboard_html", return_value="<b>new</b>"):
+        with mock.patch.object(rich_box.shared_box.clipboard, "read_html", return_value="<b>new</b>"):
             self.box.paste_clipboard()
         self.assertEqual(self.box.get_runs(), [("keep ", ()), ("new", ("font:::b",)),
                                                (" keep", ())])
@@ -113,23 +114,23 @@ class Box(unittest.TestCase):
         """Catches: copying plain text (no HTML on the clipboard) pasting nothing."""
         self.box.set_runs([("Bold", ("font:::b",))])
         self.text.mark_set("insert", "end-1c")
-        with mock.patch.object(rich_box, "clipboard_html", return_value=""), \
-                mock.patch.object(self.box, "clipboard_get", return_value=" too"):
+        with mock.patch.object(rich_box.shared_box.clipboard, "read_html", return_value=""), \
+                mock.patch.object(type(self.box), "_clipboard_plain", return_value=" too"):
             self.box.paste_clipboard()
         self.assertEqual(self.box.get_runs(), [("Bold too", ("font:::b",))])
 
     def test_the_paste_key_uses_the_formatted_paste_once(self):
         """Catches: Cmd/Ctrl+V pasting plain text (Tk's own paste) or pasting twice."""
         self.assertIn("_on_paste", self.text.bind("<<Paste>>"))
-        with mock.patch.object(rich_box, "clipboard_html", return_value="<i>x</i>"), \
-                mock.patch.object(self.box, "clipboard_get", return_value="x"):
+        with mock.patch.object(rich_box.shared_box.clipboard, "read_html", return_value="<i>x</i>"), \
+                mock.patch.object(type(self.box), "_clipboard_plain", return_value="x"):
             self.assertEqual(self.box._on_paste(), "break")   # stops Tk's own paste
         self.assertEqual(self.box.get_runs(), [("x", ("font:::i",))])
 
     def test_read_only_box_shows_plain_text_when_formatting_is_stale(self):
         """Catches: a preview showing old formatted text after the plain text changed."""
         shown = rich_box.RichText(self.root, readonly=True)
-        stored = richtext.dump([("Old", ("font:::b",))])
+        stored = rich_text.dump([("Old", ("font:::b",))])
         shown.set_stored("New", stored, before=[("Heading\n", ())])
         self.assertEqual(shown.get(), "Heading\nNew")
         shown.set_stored("Old", stored)
@@ -159,6 +160,21 @@ class Box(unittest.TestCase):
                     "indent:2", "align:center"):
             with self.subTest(tag=tag):
                 self.assertTrue(rich_box.tag_options(tag))
+
+
+    def test_copied_note_shows_under_the_text_never_over_it_and_goes_again(self):
+        """Catches: copying with no visible answer (also when the clipboard refused), the note laid
+        over the text or scrollbar, or a note that never goes away."""
+        self.assertIs(self.box._on_copied.__func__, rich_box.RichText.show_copied)
+        self.box.show_copied(False)
+        note = self.box.copied.label
+        self.assertEqual(note.cget("text"), "Couldn't copy")
+        self.assertEqual(note.grid_info()["row"], 1)        # the text and scrollbar are row 0
+        self.box.show_copied(True)
+        self.assertIs(self.box.copied.label, note)          # one note, its words changed
+        self.assertEqual(note.cget("text"), "Copied")
+        self.box.copied.hide()
+        self.assertEqual(note.grid_info(), {})
 
 
 if __name__ == "__main__":

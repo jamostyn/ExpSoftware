@@ -11,8 +11,10 @@ from datetime import datetime
 from tkinter import messagebox, ttk
 
 from .db import collapse, first_last
+from .rich_box import RichText, toolbar
+from .shared_parts import rich_text
 from .times import DATETIME_FMT
-from .widgets import ScrolledText, center_on
+from .widgets import center_on
 from .window_fit import wrap_label
 
 UPDATE = "My update"
@@ -69,24 +71,76 @@ def slot_values(student, rows, update: str, greeting: str,
             UPDATE: update.strip()}
 
 
-def fill(template: str, values: dict[str, str]) -> str:
-    """The template with each [slot] replaced (capitals don't matter; anything else in
-    square brackets is left as typed). With no [My update] slot, the update goes
-    between the template's middle paragraphs, so it is never lost."""
-    lookup = {k.lower(): v for k, v in values.items()}
-    has_update = False
+def _cut(runs, start: int, end: int) -> list:
+    """The runs between two places in their plain text."""
+    out, at = [], 0
+    for text, tags in runs:
+        a, b = max(start, at), min(end, at + len(text))
+        if a < b:
+            out.append((text[a - at:b - at], tags))
+        at += len(text)
+    return out
 
-    def swap(m):
-        nonlocal has_update
+
+def _tags_at(runs, place: int) -> tuple:
+    at = 0
+    for text, tags in runs:
+        if at <= place < at + len(text):
+            return tags
+        at += len(text)
+    return ()
+
+
+def fill_runs(template, values: dict[str, str], update=None) -> list:
+    """The template (formatted runs) with each [slot] replaced (capitals don't matter; anything else
+    in square brackets is left as typed). A slot's words take the formatting of its opening bracket;
+    [My update] becomes ``update`` (formatted runs, trimmed like ``str.strip``) when given, else
+    ``values[UPDATE]``. With no [My update] slot, the update goes between the template's middle
+    paragraphs, so it is never lost. The one home of these rules: ``fill`` is its plain text."""
+    lookup = {k.lower(): v for k, v in values.items()}
+    if update is not None:
+        update = rich_text.strip(update)
+        lookup[UPDATE.lower()] = rich_text.plain(update)
+    mine = update if update is not None else [(lookup.get(UPDATE.lower(), ""), ())]
+    text = rich_text.plain(template)
+    out, at, has_update = [], 0, False
+    for m in _SLOT_RE.finditer(text):
         key = m.group(1).strip().lower()
-        has_update |= key == UPDATE.lower()
-        return lookup.get(key, m.group(0))
-    text = _SLOT_RE.sub(swap, template)
-    if has_update or not values.get(UPDATE):
-        return text
-    paragraphs = re.split(r"\n\s*\n", text.strip("\n"))
-    middle = (len(paragraphs) + 1) // 2
-    return "\n\n".join([*paragraphs[:middle], values[UPDATE], *paragraphs[middle:]]) + "\n"
+        if key not in lookup:
+            continue
+        out += _cut(template, at, m.start())
+        if key == UPDATE.lower():
+            has_update = True
+            out += mine
+        else:
+            out.append((lookup[key], _tags_at(template, m.start())))
+        at = m.end()
+    out += _cut(template, at, len(text))
+    if has_update or not lookup.get(UPDATE.lower()):
+        return rich_text.merge(out)
+    filled = rich_text.plain(out)
+    start = len(filled) - len(filled.lstrip("\n"))
+    end = len(filled.rstrip("\n"))
+    pieces, at = [], start
+    for gap in re.finditer(r"\n\s*\n", filled[start:end]):
+        pieces.append(_cut(out, at, start + gap.start()))
+        at = start + gap.end()
+    pieces.append(_cut(out, at, max(at, end)))
+    middle = (len(pieces) + 1) // 2
+    joined = []
+    for n, piece in enumerate([*pieces[:middle], mine, *pieces[middle:]]):
+        joined += ([("\n\n", ())] if n else []) + piece
+    return rich_text.merge(joined + [("\n", ())])
+
+
+def fill(template: str, values: dict[str, str]) -> str:
+    """The plain-text template filled in (``fill_runs`` on unformatted text)."""
+    return rich_text.plain(fill_runs([(template, ())], values))
+
+
+def template_runs(template: dict) -> list:
+    """A saved template's formatted text (its plain text when the formatting is missing or stale)."""
+    return rich_text.load(template.get("text_rich"), template["text"]) or [(template["text"], ())]
 
 
 def load(db, parent=None) -> list[dict]:
@@ -149,8 +203,9 @@ class TemplatesDialog(tk.Toplevel):
         ttk.Label(row, text="Name").pack(side="left")
         self.name_var = tk.StringVar()
         ttk.Entry(row, textvariable=self.name_var, width=30).pack(side="left", padx=6)
-        self.box = ScrolledText(main, height=8, width=70)
-        self.box.pack(fill="both", expand=True, pady=(6, 4))
+        self.box = RichText(main, height=8, width=70)
+        self.box.pack(fill="both", expand=True, pady=(6, 2))
+        toolbar(main, self.box, paste=False).pack(anchor="w", pady=(0, 4))
         ttk.Label(main, text="Insert at the cursor (filled in for each email):").pack(anchor="w")
         slots = ttk.Frame(main)
         slots.pack(fill="x")
@@ -175,7 +230,9 @@ class TemplatesDialog(tk.Toplevel):
         """Put what is in the boxes back into the template being edited."""
         if self.current is not None and self.current < len(self.templates):
             self.templates[self.current] = {"name": self.name_var.get().strip(),
-                                            "text": self.box.get()}
+                                            "text": self.box.get(),
+                                            # not trimmed: a template's spaces and lines are its own
+                                            "text_rich": rich_text.dump(self.box.get_runs())}
 
     def _refresh_list(self) -> None:
         self.listbox.delete(0, "end")
@@ -195,7 +252,7 @@ class TemplatesDialog(tk.Toplevel):
         self.listbox.selection_clear(0, "end")
         self.listbox.selection_set(self.current)
         self.name_var.set(self.templates[self.current]["name"])
-        self.box.set(self.templates[self.current]["text"])
+        self.box.set_runs(template_runs(self.templates[self.current]))
 
     def insert(self, slot: str) -> None:
         self.box.text.insert("insert", f"[{slot}]")
