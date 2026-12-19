@@ -42,6 +42,7 @@ from .unfinished import LEAVE_OUT, REPAIR, Unsettled
 from .update_button import CHECK, UpdateButton
 from .rich_box import RichText
 from .scroll_body import ScrollBody
+from .shared_parts import scroll
 from .session_panel import SessionPanel
 from .widgets import (MIN_TABLE_WIDTH, FormDialog, ScrolledText, Table, confirm, first_line,
                       rows_height)
@@ -625,6 +626,7 @@ class App(tk.Tk):
             tree.column(key, width=width, stretch=False, anchor="w")
         vsb = ttk.Scrollbar(holder, orient="vertical", command=tree.yview)
         tree.configure(yscrollcommand=vsb.set)
+        scroll.add(tree)
         tree.grid(row=0, column=0, sticky="nsew")
         vsb.grid(row=0, column=1, sticky="ns")
         tree.tag_configure("section", font=ui_font(11, "bold"), background="#e8eef6",
@@ -702,6 +704,7 @@ class App(tk.Tk):
         tree.column("added", width=70, stretch=False)
         vsb = ttk.Scrollbar(holder, orient="vertical", command=tree.yview)
         tree.configure(yscrollcommand=vsb.set)
+        scroll.add(tree)
         tree.grid(row=0, column=0, sticky="nsew")
         vsb.grid(row=0, column=1, sticky="ns")
         tree.tag_configure("head", font=ui_font(10, "bold"), background="#e8eef6",

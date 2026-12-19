@@ -46,9 +46,7 @@ class InTheWindow(unittest.TestCase):
     """The Tk side, hidden (never shown, so no events are sent: the handlers are called)."""
 
     def setUp(self):
-        self.root = new_tk_root()
-        self.root.withdraw()
-        self.addCleanup(self.root.destroy)
+        self.root = new_tk_root(self)
 
     def test_lists_copy_the_selected_row_or_the_whole_table_with_headings(self):
         """Catches: Cmd/Ctrl+C on a list copying nothing, Copy whole table leaving out the

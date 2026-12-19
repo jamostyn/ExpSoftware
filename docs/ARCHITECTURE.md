@@ -18,9 +18,9 @@ app.py ──► practice.py ──► importers.py, db.py, times.py, datepicker
   ├──► contacts.py ──► contact_roles.py, phone_format.py, db.py   (no window code)
   ├──► phone_box.py ──► phone_format.py, window_fit.py, compat.py
   ├──► update_recipients.py ──► contact_roles.py   (no window code)
-  ├──► scroll_body.py ──► compat.py, window_fit.py
+  ├──► scroll_body.py ──► shared_parts.py, window_fit.py
   ├──► datepicker.py ──► times.py, widgets.py, compat.py
-  ├──► widgets.py ──► table_copy.py, compat.py, window_fit.py, scroll_body.py
+  ├──► widgets.py ──► table_copy.py, compat.py, window_fit.py, scroll_body.py, shared_parts.py
   ├──► table_copy.py ──► shared_parts.py   (no window code)
   ├──► window_fit.py ──► compat.py
   ├──► navigation.py ──► history.py, compat.py        (places.py: what a place is, no window code)
@@ -74,7 +74,7 @@ app.py ──► practice.py ──► importers.py, db.py, times.py, datepicker
 | `exchange_window.py` | The windows for Export, Import, Differences to look at and Undo last import (File menu). What replaces the data goes through `App.replace_data` | `exchange`, `importing`, `widgets`, `window_fit`, `compat`, `times`, `convert` | yes |
 | `unfinished.py` | An unfinished save found beside the data, settled before anything opens the data: keep both files, try both ways on copies, repair / leave out / have the person asked | `convert`, `compat` | no |
 | `convert.py` | Converting a stored database without losing anything: lock, checked kept copy, convert a copy, compare everything, switch in one step; the plain messages when it can't. Knows nothing about this app's tables (`db.py` hands it the steps and the intended changes) | `compat` | no |
-| `shared_parts.py` | Loads the shared parts that need no window and do nothing per system: `rich_text` (formatted text as data: reading pasted HTML, the formatting tags, tables and links, saving and loading them) and `tables` (one table model and the copy formats), `rich_tables` (tables inside formatted text, their copy flavours) | `workspace_shared` | no |
+| `shared_parts.py` | Loads the shared parts that load no tkinter and check no system: `rich_text` (formatted text as data: reading pasted HTML, the formatting tags, tables and links, saving and loading them) and `tables` (one table model and the copy formats), `rich_tables` (tables inside formatted text, their copy flavours), `scroll` (mouse wheel and Mac trackpad gestures: every list, text box and scrolling area calls `scroll.add`; no file binds the wheel itself) | `workspace_shared` | no |
 | `table_copy.py` | Copying the app's lists as tables (`table_of`, `flavours`), what a paste puts in a plain box (a table becomes tab-separated text), and the one home of the table copy format (released: always for a document; dev mode: `use_table_format`) | `shared_parts` | no |
 | `window_fit.py` | Window sizes: the smallest size of a window measured from its content and capped to the screen (`fit`, `refit`), what divided areas ask for, limits for dragging dividers (`limit_panes`), wrapping labels (`wrap_label`), the first position of a divider | `compat` (never `widgets` or a dialog) | no (acts on windows, opens none) |
 | `widgets.py` | Reusable window pieces: `ScrolledText` (a plain box: a pasted table goes in tab-separated), `Table` (Cmd/Ctrl+C copies the selected row, right-click Copy row / Copy whole table, as a table), `CopiedNote` (the "Copied" note under a box or table), `FormDialog` (optional read-only side panel), `center_on` (places a window and gives it its smallest size), `center_with_side` (the same for a window with a side panel), `confirm`, `first_line`, `form_keys` | `compat`, `table_copy`, `window_fit` (and `rich_box` for formatted form boxes) | yes |
@@ -87,7 +87,7 @@ app.py ──► practice.py ──► importers.py, db.py, times.py, datepicker
 | `student_form.py` | The student form's boxes, its starting values and what is saved from it (sections joined into one list of contacts with roles) | `contact_form`, `contacts`, `db`, `school`, `times`, `widgets` | yes |
 | `phone_format.py` | Phone numbers: typing and cursor rules, pasting, reading and writing the stored text | standard library only | no |
 | `phone_box.py` | The country code and number boxes | `phone_format`, `window_fit`, `compat` | yes |
-| `scroll_body.py` | The one scrolling area, for a form, page or list bigger than its room (asks for little, sideways bar when the content is wider, wheel, focus scrolls into view) | `compat`, `window_fit` | yes |
+| `scroll_body.py` | The one scrolling area, for a form, page or list bigger than its room (asks for little, sideways bar when the content is wider, wheel and trackpad through the shared `scroll` part, leaving them to a list, text box or drop-down under the pointer, focus scrolls into view) | `shared_parts`, `window_fit` | yes |
 | `practice.py` | Problem Library window, Log completion window, and the score / result wording (`score_of`, `result_text`, `assignment_label`); the problem text, set notes and completion notes are formatted boxes (the answer stays a small plain one) | `compat`, `datepicker`, `db`, `importers`, `rich_box`, `shared_parts`, `times`, `widgets` | yes |
 | `history.py` | Back and Forward over places: a list with a current place, `visit` (drops Forward, never twice in a row), `back`, `forward`, places that no longer exist skipped. Knows nothing of this app (other apps use the same idea) | standard library only | no |
 | `places.py` | What a place of the main window is (page, student, the student's tab, a session a jump showed) and whether it still exists | standard library only (it is handed the database to ask) | no |
@@ -113,8 +113,8 @@ Shared code (`workspace_shared/`): a committed copy of the workspace's shared pa
 `clipboard`, `rich_tables`, `paste_choice`, `rich_box` (and `__init__.py` with `use_part`), standard library only.
 It ships with the app (public copy, git-clone updates, and the built app: `build_app.spec` collects it, because
 parts are loaded by name). Never edited here: `tools/sync_shared.py` (workspace-only) copies it from the workspace,
-with the shared parts' window and real-clipboard tests (`tests/test_rich_box_window.py`, `tests/test_clipboard.py`,
-run on GitHub with `WS_WINDOW_TESTS` / `WS_REAL_CLIPBOARD`), and `tests/test_shared_copy.py` (workspace-only) fails
+with the shared parts' window, window-test-support and real-clipboard tests (`tests/test_rich_box_window.py`,
+`tests/test_tk_test_support_window.py`, `tests/test_clipboard.py`, run on GitHub with `WS_WINDOW_TESTS` / `WS_REAL_CLIPBOARD`), and `tests/test_shared_copy.py` (workspace-only) fails
 when the copy differs. The parts keep their own per-system switches (clipboard, shortcut key): the one exception to
 rule 2 below; in the app only `compat.py` loads the clipboard part, and the shared box calls it itself.
 

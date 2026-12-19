@@ -60,7 +60,7 @@ it has not been guessed.
 | Phone number | country code 1 to 3 digits (starts at 1), number 10 digits, stored as `+1 (555) 123-4567` | `phone_format.DEFAULT_COUNTRY`, `COUNTRY_DIGITS`, `NUMBER_DIGITS` | The owner. A stored number is only changed when its boxes are edited |
 | Form scroll area asks for | 200 px high | `scroll_body.ASK_HEIGHT` | Small enough that any form can shrink to a laptop screen; it opens at its content's height |
 | Scroll area: room kept beside it | 80 px | `scroll_body.BESIDE_ROOM` | Its scrollbar and the window's padding, so a window with one still fits the screen |
-| Scroll area: one wheel step | 20 px | `scroll_body.LINE_PIXELS` | About one line of text |
+| Scroll area: one wheel step | 20 px | `scroll_body.LINE_PIXELS` | About one line of text; also the trackpad pixels per step |
 | Write update's lists ask for at most | 400 px wide | `email_update.LIST_WIDTH` | A long session title scrolls sideways instead of making the window's smallest size wider; the session panel needs room beside them |
 | Write update's To and CC boxes ask for | 30 characters | `email_update.ADDRESS_WIDTH` | They stretch with the window; asking for 70 left no room for the session panel on a small Mac screen |
 | Space around a tab's title | 6 px at the sides on a Mac, 14 on Windows; 6 above and below | `compat.TAB_TITLE_PADDING` | A student's six titles with their counts must fit beside the student list on a 1024-pixel Mac screen |

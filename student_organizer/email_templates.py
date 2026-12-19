@@ -12,7 +12,7 @@ from tkinter import messagebox, ttk
 
 from .db import collapse, first_last
 from .rich_box import RichText, toolbar
-from .shared_parts import rich_text
+from .shared_parts import rich_text, scroll
 from .times import DATETIME_FMT
 from .widgets import center_on
 from .window_fit import wrap_label
@@ -183,6 +183,7 @@ class TemplatesDialog(tk.Toplevel):
         ttk.Button(side, text="Delete", command=self.delete).pack(side="bottom", fill="x")
         ttk.Button(side, text="New", command=self.new).pack(side="bottom", fill="x", pady=(6, 2))
         self.listbox = tk.Listbox(side, height=6, width=22, exportselection=False)
+        scroll.add(self.listbox)
         self.listbox.pack(fill="y", expand=True)
         self.listbox.bind("<<ListboxSelect>>", lambda e: self._show(self._picked()))
 

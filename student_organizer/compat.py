@@ -63,15 +63,6 @@ DETACHED = ({"creationflags": 0x00000008 | 0x00000200}  # DETACHED_PROCESS | NEW
 IS_FROZEN = bool(getattr(sys, "frozen", False))  # running as a PyInstaller-built app
 
 
-def wheel_units(event) -> int:
-    """How many lines a mouse-wheel event scrolls: positive is down, negative up. Windows
-    reports 120 per notch, a Mac reports small whole numbers (one per notch, more when spun)."""
-    if IS_MAC:
-        return -event.delta
-    steps = max(1, abs(event.delta) // 120)
-    return steps if event.delta < 0 else -steps
-
-
 def resource_path(name: str) -> Path:
     """Locate bundled files both when run from source and from a PyInstaller build."""
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))

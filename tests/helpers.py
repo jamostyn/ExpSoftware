@@ -13,6 +13,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from workspace_shared import tk_test_support
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 # Claude's agent sandbox sets SANDBOX_RUNTIME. There Tk cannot start (a failed start makes macOS
@@ -36,16 +38,14 @@ slow = unittest.skipIf(SKIP_SLOW, "slow: runs in the full run and on GitHub")
 quick_stand_in = unittest.skipUnless(SKIP_SLOW, "only in affected runs: the full run does the slow test it stands in for")
 
 
-def new_tk_root():
-    """A Tk root for a window test, or skips the test ("needs window") when none can be made."""
-    import tkinter as tk
+def new_tk_root(case):
+    """A hidden Tk root for a window test, ended after the test (destroyed, then collected on the main thread:
+    the shared window-test support), or skips the test when none can be made. The shared gate is for shown
+    windows; a hidden root is also made on the owner's Mac, so the gate is set for this call only."""
     if IN_SANDBOX:
         raise unittest.SkipTest("needs window")
-    # Leftover window objects are freed on the main thread before any thread starts (tests/__init__.py).
-    try:
-        return tk.Tk()
-    except tk.TclError as exc:
-        raise unittest.SkipTest(f"Tk is not usable here: {exc}") from None
+    with mock.patch.dict(os.environ, {tk_test_support.GATE: "1"}):
+        return tk_test_support.new_root(case)
 
 
 class QuickDisk:

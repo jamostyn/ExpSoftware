@@ -36,7 +36,7 @@ class DevCopy(TempFolderCase):
             return subprocess.run(["git", *args], cwd=folder, check=True, capture_output=True,
                                   text=True, timeout=GIT_LIMIT_S).stdout.strip()
         except subprocess.TimeoutExpired:
-            # Seen once on GitHub's Mac with the newest Python (R70 run): the test stood in
+            # Seen once on GitHub's Mac with the newest Python: the test stood in
             # subprocess's start-up step for 2 minutes, the git program never ran. Cause not found;
             # no retry, so a repeat shows up as this clear failure.
             self.fail(f"git {args[0]} did not finish in {GIT_LIMIT_S} s (the program may never "
@@ -125,9 +125,7 @@ class DevCopy(TempFolderCase):
 
 class Button(unittest.TestCase):
     def setUp(self):
-        self.root = new_tk_root()
-        self.root.withdraw()
-        self.addCleanup(self.root.destroy)
+        self.root = new_tk_root(self)
         self.restart = mock.Mock()
         self.backend = mock.Mock(check=mock.Mock(return_value=["Add a thing"]),
                                  apply=mock.Mock(return_value=None), AUTOMATIC=False)

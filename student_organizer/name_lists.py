@@ -7,6 +7,7 @@ from tkinter import messagebox, simpledialog, ttk
 
 from .compat import ui_font
 from .db import Database
+from .shared_parts import scroll
 from .widgets import center_on, confirm
 from .window_fit import wrap_label
 
@@ -46,6 +47,7 @@ class NameListDialog(tk.Toplevel):
                                   font=ui_font(10), exportselection=False)
         sb = ttk.Scrollbar(f, orient="vertical", command=self.listbox.yview)
         self.listbox.configure(yscrollcommand=sb.set)
+        scroll.add(self.listbox)
         self.listbox.grid(row=1, column=0, sticky="nsew")
         sb.grid(row=1, column=1, sticky="ns")
         self.listbox.bind("<Double-1>", lambda e: self._rename())

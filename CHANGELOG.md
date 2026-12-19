@@ -4,6 +4,10 @@ What changed in each release. The newest section's lines appear in the app as "W
 update is offered, so write them for the owner, not for programmers. Each release needs a section
 here before the release script will run.
 
+## [Unreleased]
+- **Trackpad scrolling works everywhere on a Mac.** Two-finger scrolling now moves every list, text box, the
+  Notes page and long forms, as the mouse wheel does.
+
 ## [0.5.0] - 2026-12-18
 - **Formatting in more places.** Practice notes (a problem set's notes and a logged assignment's notes), the problem
   text, email templates and both boxes of Write update (your update and the finished email) keep bold, lists, tables
