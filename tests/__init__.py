@@ -61,6 +61,26 @@ def _run_with_fresh_time(test, result=None):
 
 unittest.TestCase.run = _run_with_fresh_time
 
+# Tk window objects left by earlier tests are freed by whichever thread happens to run Python's
+# garbage collector. If that is a background thread (the clipboard's Mac writer, the update
+# button's check, a converter pool), Tcl aborts the whole run: "async handler deleted by the wrong
+# thread", exit code 3 on Windows (dev-tests, R50s) and 134 on a Mac (R135 probe, after the real
+# clipboard test). So once Tk is loaded, every thread start first frees them on the main thread.
+import gc  # noqa: E402
+import sys  # noqa: E402
+import threading  # noqa: E402
+
+_start_thread = threading.Thread.start
+
+
+def _start_after_freeing_windows(thread):
+    if "tkinter" in sys.modules and threading.current_thread() is threading.main_thread():
+        gc.collect()
+    return _start_thread(thread)
+
+
+threading.Thread.start = _start_after_freeing_windows
+
 # A real message box or file picker would appear on the owner's screen and wait for a
 # click (it doesn't care that the main window is hidden). Make any test that would show
 # one fail instead. Tests that expect a dialog replace it with a stand-in first.

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
-import gc
 import os
 import shutil
 import sqlite3
@@ -42,11 +41,7 @@ def new_tk_root():
     import tkinter as tk
     if IN_SANDBOX:
         raise unittest.SkipTest("needs window")
-    # Leftover window objects from earlier tests are freed by whichever thread happens to trigger
-    # Python's garbage collector. If that is a background thread (the update button's), Tcl aborts
-    # the whole run on Windows ("async handler deleted by the wrong thread", exit code 3). Free them
-    # here, on the main thread, before this test can start any thread.
-    gc.collect()
+    # Leftover window objects are freed on the main thread before any thread starts (tests/__init__.py).
     try:
         return tk.Tk()
     except tk.TclError as exc:
