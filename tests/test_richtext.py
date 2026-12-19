@@ -1,15 +1,18 @@
-"""Formatted text: reading pasted HTML, storing it, and the clipboard readers
-(student_organizer/richtext.py, compat.clipboard_html). All text here is made up."""
+"""Formatted text: reading pasted HTML from the programs the owner copies from, storing it, and the
+Mac clipboard reader (the shared rich_text and clipboard parts in workspace_shared/, as this app
+loads them). The clipboard part's own tests are tests/test_clipboard.py. All text here is made up."""
 
 import os
 import subprocess
 import sys
 import unittest
-from unittest import mock
 
-from student_organizer import compat, richtext
-from student_organizer.richtext import dump, from_html, load, plain, style_of, tags_of
-from tests.helpers import ON_GITHUB, needs_real_mac_apps
+from student_organizer import compat
+from student_organizer.shared_parts import rich_text
+from tests.helpers import needs_real_mac_apps
+
+dump, from_html, load, plain = rich_text.dump, rich_text.from_html, rich_text.load, rich_text.plain
+style_of, tags_of = rich_text.style_of, rich_text.tags_of
 
 
 def styles(runs):
@@ -64,7 +67,7 @@ class PastedHtml(unittest.TestCase):
                                       "• Second thing\n◦ Detail\nNext: set 4.")
         got = styles(runs)
         self.assertTrue(got["Summary"]["b"])
-        self.assertGreater(got["Summary"]["size"], richtext.DEFAULT_SIZE)
+        self.assertGreater(got["Summary"]["size"], rich_text.DEFAULT_SIZE)
         self.assertGreater(got["Summary"]["after"], 0)
         self.assertTrue(got["two"]["b"])
         self.assertEqual(got["set 4"].get("m"), True)
@@ -112,7 +115,7 @@ class PastedHtml(unittest.TestCase):
                              ("rgba(200,0,0,0)", None), ("rgb(17, 85, 204)", "#1155cc"),
                              ("red", "#ff0000"), ("nonsense", None)):
             with self.subTest(colour=colour):
-                self.assertEqual(richtext._colour(colour), kept)
+                self.assertEqual(rich_text._colour(colour), kept)
 
 
 class Storing(unittest.TestCase):
@@ -138,24 +141,6 @@ class Storing(unittest.TestCase):
 
 
 class Clipboard(unittest.TestCase):
-    def test_windows_html_format_is_cut_at_byte_positions(self):
-        """Catches: the copied HTML being cut in the wrong place when it holds accented
-        letters (the positions Windows gives count bytes, not letters)."""
-        page = "<html><body><!--StartFragment-->café<!--EndFragment--></body></html>"
-        header = "Version:0.9\r\nStartHTML:{:010d}\r\nEndHTML:{:010d}\r\n"
-        start = len(header.format(0, 0))
-        data = (header.format(start, start + len(page.encode())) + page).encode()
-        self.assertEqual(compat.cf_html_document(data + b"junk"), page)
-        self.assertEqual(plain(from_html(compat.cf_html_document(data))), "café")
-
-    def test_a_clipboard_that_cant_be_read_means_plain_paste(self):
-        """Catches: a failing clipboard reader crashing the paste instead of falling
-        back to plain text."""
-        with mock.patch.object(compat, "_mac_clipboard_html", side_effect=OSError), \
-                mock.patch.object(compat, "_win_clipboard_html", side_effect=OSError), \
-                mock.patch.object(compat, "IS_MAC", True):
-            self.assertEqual(compat.clipboard_html(None), "")
-
     @needs_real_mac_apps
     @unittest.skipUnless(sys.platform == "darwin", "the Mac pasteboard")
     def test_mac_reads_html_and_rtf_from_a_pasteboard(self):
@@ -178,41 +163,10 @@ class Clipboard(unittest.TestCase):
                         "ObjC.import('AppKit'); $.NSPasteboard.pasteboardWithName"
                         f"($('{name}')).releaseGlobally"], capture_output=True)
         put("public.html", "<p><b>Hi</b></p>")
-        self.assertEqual(compat._mac_clipboard_html(name), "<p><b>Hi</b></p>")
+        self.assertEqual(compat._clipboard._mac_read_html(name), "<p><b>Hi</b></p>")
         put("public.rtf", r"{\rtf1\ansi{\fonttbl\f0 Helvetica;}\f0\fs28 \b Bold\b0  plain\par}")
-        runs = from_html(compat._mac_clipboard_html(name))
+        runs = from_html(compat._clipboard._mac_read_html(name))
         self.assertEqual(styles(runs)["Bold"], {"family": "Helvetica", "size": 14, "b": True})
-
-    @unittest.skipUnless(sys.platform == "win32" and ON_GITHUB,
-                         "uses the real clipboard: only on GitHub's Windows machines")
-    def test_windows_reads_html_from_the_real_clipboard(self):
-        """Catches: the Windows clipboard reader failing (it talks to Windows directly)."""
-        import ctypes
-        from ctypes import wintypes
-        user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
-        # Handles are 64-bit: without these, ctypes passes them as 32-bit numbers.
-        kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
-        kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
-        kernel32.GlobalLock.restype = ctypes.c_void_p
-        kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
-        kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
-        user32.OpenClipboard.argtypes = [wintypes.HWND]
-        user32.SetClipboardData.restype = wintypes.HANDLE
-        user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
-        user32.RegisterClipboardFormatW.argtypes = [wintypes.LPCWSTR]
-        page = "<html><body><!--StartFragment--><b>Bold</b><!--EndFragment--></body></html>"
-        header = "Version:0.9\r\nStartHTML:{:010d}\r\nEndHTML:{:010d}\r\n"
-        start = len(header.format(0, 0))
-        data = (header.format(start, start + len(page)) + page).encode() + b"\0"
-        handle = kernel32.GlobalAlloc(0x0002, len(data))
-        ctypes.memmove(kernel32.GlobalLock(handle), data, len(data))
-        kernel32.GlobalUnlock(handle)
-        self.assertTrue(user32.OpenClipboard(None))
-        user32.EmptyClipboard()
-        user32.SetClipboardData(user32.RegisterClipboardFormatW("HTML Format"), handle)
-        user32.CloseClipboard()
-        self.assertEqual(styles(from_html(compat._win_clipboard_html())),
-                         {"Bold": {"b": True}})
 
 
 if __name__ == "__main__":

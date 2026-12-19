@@ -121,7 +121,7 @@ class Upgrade(TempFolderCase):
         or the kept copy being overwritten by a later open."""
         folder = self.make()
         self.open_db(folder).close()
-        kept = folder / "backups" / "before-v15.db"
+        kept = folder / "backups" / f"before-v{dbm.SCHEMA_VERSION}.db"
         self.assertTrue(kept.is_file())
         conn = sqlite3.connect(kept)
         self.addCleanup(conn.close)

@@ -4,6 +4,7 @@ These windows are SHOWN, so this file runs only on GitHub's machines. Anywhere e
 computer) it skips before any window exists. A hidden window can't be measured (window_checks.py).
 """
 
+import importlib.util
 import tkinter as tk
 import unittest
 from datetime import date
@@ -11,7 +12,8 @@ from pathlib import Path
 from unittest import mock
 
 from student_organizer import app as appm
-from student_organizer import exchange, exchange_window, importing, merge, merge_data, richtext, sessions, todos
+from student_organizer import exchange, exchange_window, importing, merge, merge_data, sessions, todos
+from student_organizer.shared_parts import rich_text
 from student_organizer.datepicker import CalendarPopup
 from student_organizer.email_templates import TemplatesDialog
 from student_organizer.email_update import UpdateWindow
@@ -123,7 +125,7 @@ class ShownWindows(AppCase):
 
     def add_long_notes(self, sid, count):
         """``count`` sessions with long notes (some formatted), a long title, and one with none."""
-        runs = richtext.dump([("A bold start, ", ("font:::b",)), (LONG_NOTE, ())])
+        runs = rich_text.dump([("A bold start, ", ("font:::b",)), (LONG_NOTE, ())])
         for n in range(count):
             self.db.add_meeting(sid, meeting_at=f"2026-01-{n % 28 + 1:02d} {n // 28 + 8:02d}:00",
                                 title=LONG_TITLE, subject="Subject A",
@@ -186,6 +188,8 @@ class ShownWindows(AppCase):
             "write update, step 1": lambda: [UpdateWindow(app, db, self.sid)],
             "write update, step 2": self.finished_update,
         }
+        if importlib.util.find_spec(appm.DEV_PART):   # dev mode's Settings has one more section
+            openers["settings, dev mode"] = lambda: self.open_windows(self.dev_settings, SettingsDialog)
         for label, opener in openers.items():
             opened = opener()
             self.assertEqual(len(opened), 1, f"{label} did not open")
@@ -193,6 +197,11 @@ class ShownWindows(AppCase):
             found += self.check_smallest(opened[0], label)
             self.close(opened[0])
         self.finish(found)
+
+    def dev_settings(self):
+        from student_organizer.dev_only import table_format
+        with mock.patch.object(SettingsDialog, "extra_sections", [table_format.add_section]):
+            SettingsDialog(self.app, lambda: self.tmp, lambda: None, lambda: None, "16:30", lambda t: None)
 
     def import_window(self):
         rec = merge_data.Rec("students", "x", row={"name": LONG_NAME})
@@ -212,7 +221,7 @@ class ShownWindows(AppCase):
         win = UpdateWindow(self.app, self.db, self.sid)
         for child in win.body.winfo_children():
             child.destroy()
-        win._result("a@example.com", "", "made-up email text", Path("Made-up update.pdf"))
+        win._result("a@example.com", "", [("made-up email text", ())], Path("Made-up update.pdf"))
         return [win]
 
     def test_resizing_never_sets_a_window_off(self):
@@ -302,8 +311,7 @@ class ShownWindows(AppCase):
         self.assertGreater(text.yview()[1], 0.99, "the Notes page did not open at the bottom")
         self.assertTrue(text.compare("insert", ">=", "fieldstart"), "the cursor is not in the field")
         self.assertEqual(app.focus_lastfor(), text)      # focus_get is None when the runner has no system focus
-        app.geometry(f"1280x{min(app.winfo_screenheight() - 80, 800)}")
-        self.assertTrue(wc.settle(app))
+        self.assertTrue(wc.resize_to(app, 1280, min(app.winfo_screenheight() - 80, 800)))
         text.yview_moveto(1)
         head = text.bbox("headstart")
         start = text.bbox("fieldstart")
@@ -321,8 +329,7 @@ class ShownWindows(AppCase):
         app._show_tab(app.practice_tab)
         self.assertTrue(wc.squeeze_to_smallest(app))
         width, height = app.wm_minsize()
-        app.geometry(f"{width + DRAG}x{height}")
-        self.assertTrue(wc.settle(app))
+        self.assertTrue(wc.resize_to(app, width + DRAG, height))
         outer = next(p for p in wc.panes(app) if p.master is app.students_page)
         outer.sashpos(0, outer.sashpos(0) + DRAG // 2)
         self.assertTrue(wc.settle(app))

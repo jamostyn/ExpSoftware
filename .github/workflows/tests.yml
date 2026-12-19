@@ -52,6 +52,18 @@ jobs:
           else
             python -X faulthandler -m unittest discover -s tests -t . -v 2>&1 | tee tests.log
           fi
+      # The shared parts' own tests that need a real screen or the real clipboard (copied next to ours with the
+      # parts, workspace_shared/): they skip in the run above and run here, on both systems, probe runs too.
+      - name: Shared formatted text box window tests
+        shell: bash
+        env:
+          WS_WINDOW_TESTS: "1"
+        run: python -X faulthandler -m unittest tests.test_rich_box_window -v 2>&1 | tee -a tests.log
+      - name: Real clipboard write-then-read
+        shell: bash
+        env:
+          WS_REAL_CLIPBOARD: "1"
+        run: python -X faulthandler -m unittest tests.test_clipboard -v 2>&1 | tee -a tests.log
       # Read back later without signing in: what stopped the run, one annotation per failing test, and the slowest tests.
       - name: Name the failing and the slowest tests
         if: always()

@@ -18,7 +18,7 @@ constants at the top of `student_organizer/db.py`.
 | `problem_files/` | A copy of every uploaded problem file | `PROBLEM_FILES_DIR` |
 | `in-use.json` | While the app has the folder open: `computer` (network name), `since` (UTC, ISO 8601), `token`. Removed on closing, unless another computer has replaced it. A note from another computer makes the app ask before opening. | `in_use.NOTE` |
 | `updates/<student name>/YYYY-MM-DD update.pdf` (the name with spaces collapsed; a folder already made for the same name with extra spaces keeps being used) | The notes PDF of each update written (`(2)`, `(3)`… for more than one a day). Characters not allowed in folder names become `_` (`Database.updates_folder`) | `UPDATES_DIR` |
-| `update_templates.json` | The update email templates, UTF-8 JSON: `[{"name": ..., "text": ...}, ...]` in the tutor's order. Slots in the text are written `[Slot name]` (any capitals; list in `email_templates.SLOTS`). Missing means `email_templates.DEFAULT_TEMPLATES`; unreadable is reported and left alone. Written whole to a `.tmp` file, then swapped in | `TEMPLATES_FILENAME` |
+| `update_templates.json` | The update email templates, UTF-8 JSON: `[{"name": ..., "text": ..., "text_rich": ...}, ...]` in the tutor's order. `text_rich` (since 2026-12-18, version 16 of the app's data) is the template's formatting (`rich_text.dump`; left out when there is none, so such a file is exactly what older versions wrote); older versions read only `name` and `text`, ignore it, and save the file again without it, and formatting whose words no longer match `text` is not used, so the words always win. Combining two computers keeps one template per `text`, so two templates with the same words and different formatting keep ours. Slots in the text are written `[Slot name]` (any capitals; list in `email_templates.SLOTS`). Missing means `email_templates.DEFAULT_TEMPLATES`; unreadable is reported and left alone. Written whole to a `.tmp` file, then swapped in | `TEMPLATES_FILENAME` |
 | `update_words.json` | UTF-8 JSON: `{"several_recipients": "Everyone"}`, what `[Recipients]` becomes unless exactly one person with a usable name is in To. Missing or empty means `email_templates.EVERYONE`; damaged is reported and left alone until the Email templates window is saved. A file of its own so `update_templates.json` keeps its format: older versions read and save the templates as before, ignore this file, and leave `[Recipients]` in an email as typed. Written like the templates | `UPDATE_WORDS_FILENAME`, `SEVERAL_KEY` |
 | `backups/organizer-YYYYMMDD-HHMMSS.db` | Copy of the database made each time an existing database is opened, before any upgrade. Newest 15 kept. | `BACKUPS_DIR`, `MAX_BACKUPS` |
 
@@ -42,13 +42,14 @@ the last update; `update-staging/` a download being installed, removed at the ne
 | `data_dir` | Full path of the data folder | `config.set_data_dir` |
 | `meeting_time` | Start time of a new meeting, `HH:MM` 24-hour; missing or damaged means `config.MEETING_TIME` (17:00) | `config.set_meeting_time` (Settings window) |
 | `practice_set` | Name of the curriculum last chosen on the Practice tab | `app._curriculum_changed` |
+| `dev` → `table_copy_format` | Dev mode only (`--dev`, `student_organizer/dev_only`): where tables copied from a formatted box are meant to be pasted, a key of `tables.FORMATS` (`document`, `spreadsheet`, `email`, `plain`, `ours`); missing or unknown = `document`. Released copies never read the `dev` section and always copy for a document | Settings > Copied tables (dev mode) |
 
 A missing or unreadable file is treated as a first run.
 
 ## Database tables
 
 Defined in `SCHEMA` in `db.py`. `PRAGMA user_version` is set to
-`SCHEMA_VERSION` (currently 15) on every open. If the file's number is higher
+`SCHEMA_VERSION` (currently 16) on every open. If the file's number is higher
 than the app's, the app refuses to open it (`db.NewerData`) before touching anything.
 Copies of the app from before 2026-12-07 don't check.
 
@@ -61,16 +62,16 @@ relies on `PRAGMA foreign_keys = ON` being set at connect time.
 | `contacts` | someone to contact about a student | `relationship`: free text, the form offers `contacts.RELATIONSHIPS`; `contacts.SELF` ("Student themself") means the student, whose `name` may be blank; `email`; `phone` (free text; new values are `+<code> (NNN) NNN-NNNN` or empty, older values stay as typed and are only replaced when the person edits the phone boxes); `role` (since version 14): empty, `primary_parent` or `counselor`, at most one of each per student (a unique index), set by which box of the student form the contact was typed in. Listed primary parent, counselor, others, then by id |
 | `meetings` | a logged session (the app calls meetings "sessions"; the code keeps the old name) | `meeting_at`, `duration_min` (may be empty), `ai_summary`, `notes`; `ai_summary_rich`, `notes_rich` (their formatting, since version 9; see below); `subject` (since version 11): the subject's name as text, so unticking a subject on the student or deleting it from the list leaves past sessions as they were; renaming a subject renames it here too (`Database.rename_name`) |
 | `messages` | a logged parent message | `sent_at`, `channel` (free text; the form offers `app.CHANNELS`), `recipient` (To), `cc` (since version 14; empty on older rows), `subject`, `body`; `body_rich` (its formatting, since version 9) |
-| `problem_sets` | a curriculum, usually one uploaded file | `source_file`: path relative to the data folder, forward slashes |
-| `problems` | one assignment or problem in a set | `section`, `topic`, `number` (the assignment name, e.g. "Hard 2"), `difficulty`, `prompt`, `answer` |
-| `attempts` | one completion of an assignment by a student | `context` ('Homework' or 'Session'), `num_questions`, `num_missed`; legacy `correct` 1/0; `score`, `time_spent_min`, `student_answer` are unused |
+| `problem_sets` | a curriculum, usually one uploaded file | `source_file`: path relative to the data folder, forward slashes; `notes`, `notes_rich` (its formatting, since version 16) |
+| `problems` | one assignment or problem in a set | `section`, `topic`, `number` (the assignment name, e.g. "Hard 2"), `difficulty`, `prompt`, `answer`; `prompt_rich` (the problem's formatting, since version 16; empty for problems read from a file; the answer stays plain) |
+| `attempts` | one completion of an assignment by a student | `context` ('Homework' or 'Session'), `num_questions`, `num_missed`; legacy `correct` 1/0; `score`, `time_spent_min`, `student_answer` are unused; `notes`, `notes_rich` (their formatting, since version 16) |
 | `subjects` | a subject on the editable list | `name` unique ignoring capitals; `position` = list order |
 | `student_subjects` | "this student takes this subject" | — |
 | `tags` | a tag on the editable list (since version 8) | `name` unique ignoring capitals; `position` = list order |
 | `student_tags` | "this student has this tag" | — |
-| `student_notes` | a note the tutor typed between sessions on the Notes page (since version 15; `note_chunks.py`) | `written_at` + `utc_offset` (when the typing began, shown in the computer's zone); `text`, `text_rich` (formatting, `richtext.dump`); `placed_at`: `''` = the open draft, the text still in the field at the bottom of the page (a student has one; an import of two computers can leave two: the page shows the one written last, ties by text, and the others read-only, none hidden); otherwise the date and time of the session that closed it, copied once and used only to put the note right above that session (a later change to that session's date does not move it). An emptied draft keeps its row and is reused. Existing notes are not touched: session notes stay in `meetings.notes` |
+| `student_notes` | a note the tutor typed between sessions on the Notes page (since version 15; `note_chunks.py`) | `written_at` + `utc_offset` (when the typing began, shown in the computer's zone); `text`, `text_rich` (formatting, `rich_text.dump`); `placed_at`: `''` = the open draft, the text still in the field at the bottom of the page (a student has one; an import of two computers can leave two: the page shows the one written last, ties by text, and the others read-only, none hidden); otherwise the date and time of the session that closed it, copied once and used only to put the note right above that session (a later change to that session's date does not move it). An emptied draft keeps its row and is reused. Existing notes are not touched: session notes stay in `meetings.notes` |
 | `todos` | a to-do the tutor added by hand (since version 12; automatic to-dos are worked out each time, never stored) | `student_id` (empty if not about one student; deleted with the student); `text`; `created_at`; `done_at` (when ticked off, empty while still to do); `due` (since version 14: the deadline as `YYYY-MM-DD`, a date with no time; empty = none; only hand-added to-dos have one; written only after `todos.parse_due` / `db._stored_date` checked it; a stored value that is not a valid date reads as no deadline) |
-| `updates` | an update written to a student's contacts (since version 10) | `created_at` (a time, with `utc_offset`); `body` (the finished email); `recipients` (the To addresses, `; `-separated; the name is older than CC), `cc` (the CC addresses, since version 14; empty on older rows, which read as To only); `meeting_ids` (comma-separated session ids in the PDF); `pdf_file` (relative to the data folder). The newest one decides which sessions start ticked next time |
+| `updates` | an update written to a student's contacts (since version 10) | `created_at` (a time, with `utc_offset`); `body` (the finished email), `body_rich` (its formatting, since version 16; the same email logged under Parent messages carries it in `messages.body_rich`); `recipients` (the To addresses, `; `-separated; the name is older than CC), `cc` (the CC addresses, since version 14; empty on older rows, which read as To only); `meeting_ids` (comma-separated session ids in the PDF); `pdf_file` (relative to the data folder). The newest one decides which sessions start ticked next time |
 | `plan_items` | an assignment queued in Up next | `kind` ('Session' or 'Homework'), `position`, `done_attempt_id` (empty = still open) |
 | `writers` | one opening of the app that changed something | `uid` (random, new at every opening), `computer` (network name, only for people to read), `started` (UTC), `last` (the highest number it has given out; stored, never worked out again) |
 | `identity` | who a row of any table above is, deleted rows too | `uid` (random, permanent); `tbl`, `row_key` (the row's id, `student,subject` or `student,tag` for a link); `writer`, `n`, `at`: who made it, with which number, when (all empty: older than these records); `deleted_writer`, `deleted_n`, `deleted_at` (empty text in the last: gone before these records began, or deleted by a program that doesn't record); `old_key`, `old_at`, `old_print`: of an older row, its id, `created_at` and fingerprint when it got its identity |
@@ -100,13 +101,18 @@ of the same save, so an undone save leaves no record. A change to the same value
   something. Measured with a made-up year (30 students, 1,000 sessions, 1,000 messages, 2,000 completions, 730 openings):
   about 1 MB beside 5.4 MB of data.
 
-Formatted text (`*_rich` columns, `richtext.dump` / `load`): the plain text stays in its own
+Formatted text (`*_rich` columns, `rich_text.dump` / `load`; the shared part in `workspace_shared/rich_text.py`,
+which stores exactly what the app's own `richtext.py` stored before 2026-12-18): the plain text stays in its own
 column, which is what everything else reads (lists, search, copying). The `_rich` column holds JSON
 `{"v": 1, "runs": [[text, [tag, ...]], ...]}`, or is empty when the text has no formatting. Tags:
 `font:<family>:<size>:<flags>` (family or size may be empty; flags from `b` bold, `i` italic,
 `m` fixed-width), `u` underline, `s` strike-through, `color:#rrggbb`, `before:<pt>` / `after:<pt>`
-(space above/below a paragraph), `indent:<levels>`, `align:center|right`. Sizes are written as on
-Windows. If the runs' text no longer equals the plain column (edited by a copy without formatting),
+(space above/below a paragraph), `indent:<levels>`, `align:center|right`. Since 2026-12-18 (still `"v": 1`):
+`link:<url>` (http, https or mailto only, checked again when read), and on table rows `table:<n>` (the row
+belongs to table n of that text) and `th` (a heading row); a row's cells are tab-separated in the plain text
+and never hold a line break. Sizes are written as on Windows. **Older versions** (before 2026-12-18) read every
+word of such text but don't know the three new tags: if one of them saves that text again, the table layout and
+the links are dropped from the formatting (the words stay). If the runs' text no longer equals the plain column (edited by a copy without formatting),
 the formatting is ignored and the plain text shown.
 
 Score rules (two copies that must agree: SQL in `db.py` `QUESTIONS_EXPR` /

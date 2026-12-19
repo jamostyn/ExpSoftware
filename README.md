@@ -3,7 +3,8 @@
 A desktop app for Windows and macOS for keeping track of tutoring clients:
 
 1. **Sessions**: when you met, how long, the focus, and the AI summary. Pasting keeps the
-   formatting (fonts, sizes, bold, lists, spacing); notes and messages can be formatted too.
+   formatting (fonts, sizes, bold, lists, spacing, tables, links); notes, messages, update emails and their
+   templates, problems and practice notes can be formatted too. Any list copies as a table (Cmd/Ctrl+C or right-click).
 2. **Parent messages**: what you sent, to whom, how (email/text/call) and when.
    **Write update** puts together an update email in your own template, with the chosen
    sessions' AI summaries in one PDF.
@@ -275,7 +276,7 @@ Control-click.
   (those since your last update start ticked; upcoming ones are not offered), choose for each contact with an email whether they
   are in **To**, in **CC** or not included (the primary parent starts in To), and write your update in
   your own words. *Write update* then gives you the To addresses and the CC addresses as two
-  separate lines (an empty CC is greyed), and the finished email, each with its own *Copy* button for pasting into Outlook, and saves a PDF of the sessions' AI
+  separate lines (an empty CC is greyed), and the finished email (formatted like your update and template), each with its own *Copy* button for pasting into Outlook (*Copy email* keeps the formatting), and saves a PDF of the sessions' AI
   summaries (contents page first, one section per session) in `updates/<student>/` in the data
   folder, ready to attach. It is also logged under Parent messages unless you untick that.
   At the right of the window, while you write and while you edit the finished email, a panel shows one

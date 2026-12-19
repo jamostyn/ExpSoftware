@@ -1,6 +1,7 @@
 """Session flags, the update email, and the session-notes PDF (sessions.py,
 email_update.py, contacts.email_line, pdf.py, notes_pdf.py). All data is made up."""
 
+import json
 import re
 import subprocess
 import sys
@@ -11,7 +12,8 @@ from unittest import mock
 from datetime import datetime
 from pathlib import Path
 
-from student_organizer import email_templates, email_update, notes_pdf, pdf, richtext, sessions
+from student_organizer import email_templates, email_update, notes_pdf, pdf, sessions
+from student_organizer.shared_parts import rich_text
 from student_organizer import update_recipients as ur
 from student_organizer.contact_roles import ROLE_COUNSELOR, ROLE_PRIMARY
 from student_organizer.contacts import greeting_name
@@ -116,6 +118,28 @@ class EmailText(unittest.TestCase):
         text = email_templates.fill("Hello,\n\nIntro about [First name].\n\nAttached.\n\nBye",
                                     {"First name": "Ana", "My update": "News."})
         self.assertEqual(text, "Hello,\n\nIntro about Ana.\n\nNews.\n\nAttached.\n\nBye\n")
+
+    def test_formatting_of_the_template_and_the_update_reaches_the_email(self):
+        """Catches: Write update dropping the template's or the update's bold, sizes or tables, a
+        slot losing the formatting it was typed in, the formatted email saying anything else than
+        the plain one, or formatted text pasted plain by Copy email."""
+        bold, big = ("font:::b",), ("font::14:",)
+        template = [("Hi ", ()), ("[First name]", bold), (",\n\n[My update]\n\nBye", ())]
+        update = [("  ", ()), ("big", big), (" news \n", ())]
+        values = {"First name": "Ana", "My update": "big news"}
+        runs = email_templates.fill_runs(template, values, update)
+        self.assertEqual(runs, [("Hi ", ()), ("Ana", bold), (",\n\n", ()), ("big", big),
+                                (" news\n\nBye", ())])
+        plain = email_templates.fill(rich_text.plain(template), values)
+        self.assertEqual(rich_text.plain(runs), plain)
+        middle = email_templates.fill_runs([("Hello,\n\nAbout [First name].\n\nBye", ())], values, update)
+        self.assertEqual(middle, [("Hello,\n\nAbout Ana.\n\n", ()), ("big", big), (" news\n\nBye\n", ())])
+        copied = email_update.email_copy(runs)
+        self.assertEqual(copied["plain"], plain)
+        self.assertIn("Ana", copied["html"])
+        self.assertIsNone(email_update.email_copy([(plain, ())])["html"])     # nothing formatted: plain only
+        table = [("A\tB\n", ("table:1", "th")), ("1\t2", ("table:1",))]
+        self.assertIn("border", email_update.email_copy(table)["html"])        # the email style's lines
 
     def test_the_starting_template_uses_only_real_slots(self):
         """Catches: a slot renamed in SLOTS but not in the starting template (it would
@@ -258,7 +282,7 @@ class NotesPdf(unittest.TestCase):
 
     def test_lists_keep_their_indent_and_paragraphs_their_space(self):
         """Catches: a bullet list losing its indent, or space between paragraphs lost."""
-        runs = richtext.from_html("<p>Intro</p><ul><li>Point</li></ul>")
+        runs = rich_text.from_html("<p>Intro</p><ul><li>Point</li></ul>")
         lines = notes_pdf.lines_of(runs)
         intro, point = lines[0], lines[1]
         self.assertGreater(intro.space_after, 0)
@@ -294,7 +318,7 @@ class NotesPdf(unittest.TestCase):
         """Catches: bold, sizes or colours from the formatted summary being dropped."""
         runs = [("Big bold", ("font::16:b",)), (" red", ("color:#c00000",))]
         doc = notes_pdf.build("Made-up Ana", [session("2026-12-01 17:00", summary="Big bold red",
-                                                      rich=richtext.dump(runs))], NOW)
+                                                      rich=rich_text.dump(runs))], NOW)
         body = page_text(doc, 1)
         self.assertRegex(body, r"/HelveticaBold 16\.00 Tf [\d. ]+Td \(Big\)")
         self.assertIn("0.753 0.000 0.000 rg", body)
@@ -397,9 +421,23 @@ class Stored(TempFolderCase):
         """Catches: templates being lost, reordered, or kept on one computer only."""
         db = self.open_db()
         self.assertEqual(db.get_templates(), [])
-        saved = [{"name": "Monthly", "text": "Hi [First name] ✓"}, {"name": "Short", "text": "x"}]
+        saved = [{"name": "Monthly", "text": "Hi [First name] ✓", "text_rich": ""},
+                 {"name": "Short", "text": "x", "text_rich": rich_text.dump([("x", ("font:::b",))])}]
         db.set_templates(saved)
         self.assertEqual(self.open_db(db.data_dir).get_templates(), saved)
+
+    def test_template_formatting_is_a_key_older_versions_ignore(self):
+        """Catches: formatting stored where an older version reads the template's words (it reads
+        name and text of each entry), a file without formatting failing to load, or formatting
+        that no longer matches its words (an older version edited them) being used."""
+        db = self.open_db()
+        db.set_templates([{"name": "N", "text": "x", "text_rich": rich_text.dump([("x", ("font:::b",))])}])
+        stored = json.loads((db.data_dir / "update_templates.json").read_text(encoding="utf-8"))
+        self.assertEqual([(t["name"], t["text"]) for t in stored], [("N", "x")])
+        (db.data_dir / "update_templates.json").write_text(
+            json.dumps([{"name": "N", "text": "edited", "text_rich": stored[0]["text_rich"]}]), encoding="utf-8")
+        old = db.get_templates()[0]
+        self.assertEqual(email_templates.template_runs(old), [("edited", ())])
 
     def test_a_damaged_template_file_is_reported_not_replaced(self):
         """Catches: a damaged file being read as 'no templates', so the next save would

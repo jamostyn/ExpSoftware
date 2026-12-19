@@ -17,7 +17,13 @@ WRAP = 440  # pixels: long folder paths wrap instead of widening the window
 class SettingsDialog(tk.Toplevel):
     """``folder()``: the data folder now; ``change()``: let the user pick another;
     ``show()``: open it in Finder / File Explorer. ``meeting_time`` ('HH:MM') is the time a
-    new meeting starts at; ``save_meeting_time`` stores a changed one on closing."""
+    new meeting starts at; ``save_meeting_time`` stores a changed one on closing.
+
+    ``extra_sections``: functions (dialog) -> None that each add one more section (a widget packed into
+    the dialog) after the built-in ones. Released copies have none; dev mode's features add theirs
+    (student_organizer/dev_only)."""
+
+    extra_sections: list = []
 
     def __init__(self, parent, folder, change, show, meeting_time, save_meeting_time):
         super().__init__(parent)
@@ -49,6 +55,9 @@ class SettingsDialog(tk.Toplevel):
         ttk.Entry(meetings, textvariable=self.time_var, width=7).pack(side="left", padx=(6, 4))
         ttk.Combobox(meetings, textvariable=self.half_var, values=["AM", "PM"], width=4,
                      state="readonly").pack(side="left")
+
+        for add_section in self.extra_sections:
+            add_section(self)
 
         ttk.Button(self, text="Close", command=self.close).pack(anchor="e", padx=12,
                                                                 pady=(0, 12))

@@ -72,11 +72,13 @@ it has not been guessed.
 | Assumed session length | 60 minutes | `sessions.DEFAULT_LENGTH_MIN` | For a session logged with no length, to find when it ended; matches the new-session default |
 | Address separator | `; ` | `update_recipients.ADDRESS_SEPARATOR` | What Outlook puts between addresses, so a pasted line splits into separate recipients |
 | Notes PDF page | US Letter, 3/4 inch margins, body 10.5 pt | `pdf.PAGE_W`/`PAGE_H`, `notes_pdf.MARGIN`, `BODY_PT` | Letter is the US paper size; summaries keep their own sizes |
-| Database version | 14 | `db.SCHEMA_VERSION` | Bump on every table change (see `CHANGE_PROTOCOL.md`) |
-| Formatted text sizes | 6–72 pt; A+/A− steps 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 72 | `richtext.MIN_SIZE`, `MAX_SIZE`, `SIZE_STEPS` | Sizes as on Windows (10 = body); the box adds the Mac shift. Steps are the usual word-processor list |
-| Largest pasted space above/below a paragraph | 72 pt | `richtext.MAX_SPACE` | Stops a broken page from pushing text far apart |
-| List indent | 18 pt per level, wrapped lines 10 pt further | `rich_box.INDENT_PT`, `HANGING_PT` | Wrapped lines of a bullet line up after the bullet |
-| Clipboard read time limit (Mac) | 3 seconds | `compat.CLIPBOARD_TIMEOUT_S` | Reading runs a small macOS helper; if it hangs, paste falls back to plain text |
+| Database version | 16 | `db.SCHEMA_VERSION` | Bump on every table change (see `CHANGE_PROTOCOL.md`) |
+| Formatted text sizes | 6–72 pt; A+/A− steps 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 72 | `rich_text.SIZE_STEPS` (shared part) | Sizes as on Windows (10 = body); the box adds the Mac shift. Steps are the usual word-processor list |
+| Largest pasted space above/below a paragraph | 72 pt | `rich_text.MAX_SPACE` (shared part) | Stops a broken page from pushing text far apart |
+| List indent | 18 pt per level, wrapped lines 10 pt further | `rich_text.INDENT_PT`, shared `rich_box.HANGING_PT` | Wrapped lines of a bullet line up after the bullet |
+| "Copied" note under a formatted box or a table | 1.5 s, light yellow `#fff6bf` with the normal text colour | `widgets.NOTE_MS`, `NOTE_BG` | Long enough to read, short enough not to linger; its line exists only while it shows, so no box needs more height |
+| Table copy format (boxes and tables) | Word or Google Docs (`document`); other choices only in dev mode; *Copy email* always uses the email format | shared `rich_tables.DEFAULT_COPY_FORMAT` (`table_copy.py`); dev: `settings.json` `dev.table_copy_format` | The owner pastes into documents and emails most; Word, Pages and Docs all read it |
+| Clipboard read time limit (Mac) | 3 seconds | shared `clipboard.TIMEOUT_S` | Reading runs a small macOS helper; if it hangs, paste falls back to plain text |
 
 ## Test-only settings
 

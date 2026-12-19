@@ -122,6 +122,24 @@ class Students(TempFolderCase):
         self.assertEqual([r["name"] for r in self.db.list_students(search="smith")], ["Ben"])
         self.assertEqual([r["name"] for r in self.db.list_students(search="coco")], ["Ana"])
 
+    def test_practice_and_update_formatting_is_saved_beside_the_words(self):
+        """Catches: a formatted box whose formatting the database drops (problem text, set notes,
+        completion notes, update emails), on adding or on editing."""
+        sid = self.db.add_student(name="Ana", active=1)
+        fmt = '{"v":1,"runs":[["x",["font:::b"]]]}'
+        set_id = self.db.add_problem_set("Made-up Set", notes="x", notes_rich=fmt)
+        pid = self.db.add_problem(set_id, number="Easy 1", prompt="x", prompt_rich=fmt)
+        aid = self.db.add_attempt(sid, problem_id=pid, attempted_at="2026-11-15 16:30", notes="x",
+                                  notes_rich=fmt)
+        self.db.add_update(sid, "x", "", [], "updates/x.pdf", body_rich=fmt)
+        self.assertEqual([self.db.get_problem_set(set_id)["notes_rich"], self.db.list_problems(set_id)[0]["prompt_rich"],
+                          self.db.get_attempt(aid)["notes_rich"], self.db.list_updates(sid)[0]["body_rich"]], [fmt] * 4)
+        self.db.update_problem_set(set_id, notes="y", notes_rich="")
+        self.db.update_problem(pid, prompt="y", prompt_rich="")
+        self.db.update_attempt(aid, notes="y", notes_rich="")
+        self.assertEqual([self.db.get_problem_set(set_id)["notes_rich"], self.db.list_problems(set_id)[0]["prompt_rich"],
+                          self.db.get_attempt(aid)["notes_rich"]], [""] * 3)
+
     def test_deleting_a_student_removes_all_their_history(self):
         """Catches: orphaned meetings, messages, attempts or plan items left behind
         (the links between tables being switched off)."""

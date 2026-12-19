@@ -16,6 +16,7 @@ from student_organizer import todos
 from student_organizer.contact_roles import ROLE_COUNSELOR, ROLE_PRIMARY
 from student_organizer.contacts import SELF
 from student_organizer.practice import CompletionDialog
+from student_organizer.shared_parts import rich_text
 from student_organizer.widgets import FormDialog, form_keys
 from tests.app_case import AppCase
 from tests.helpers import INDIA, LOS_ANGELES, NEW_YORK, computer_in
@@ -374,7 +375,9 @@ class HiddenApp(AppCase):
     def test_write_update_makes_the_email_pdf_and_record(self):
         """Catches: the wrong sessions or contacts ticked to start with, the template's
         name and update not filled in, the PDF not saved in the student's updates
-        folder, the update not remembered, or it not logged under Parent messages."""
+        folder, the update not remembered, or it not logged under Parent messages; the update's
+        formatting lost on the way into the email, its record and the log, or Copy email
+        putting only plain text on the clipboard."""
         from student_organizer import email_update
         self.db.set_templates([{"name": "Long", "text": "Unused [My update]"},
                                {"name": "Short", "text": "Hi [Recipients],\n\nNews about [Preferred name] "
@@ -389,7 +392,7 @@ class HiddenApp(AppCase):
             self.assertEqual(win.recipients().cc, [])
             self.assertEqual(list(win.template_combo["values"]), ["Long", "Short"])
             win.template_var.set("Short")
-            win.update_box.set("Made-up progress words.")
+            win.update_box.set_runs([("Made-up ", ()), ("progress", ("font:::b",)), (" words.", ())])
             win.write()
             self.assertEqual((win.to_var.get(), win.cc_var.get()), ("pat@example.com", ""))
             email = win.email_box.get()
@@ -403,6 +406,14 @@ class HiddenApp(AppCase):
             logged = [m for m in self.db.list_messages(self.sid) if m["id"] not in messages_before]
             self.assertEqual([(m["recipient"], m["cc"], m["body"]) for m in logged],
                              [("Pat", "", email)])
+            runs = win.email_box.get_runs()
+            self.assertIn(("progress", ("font:::b",)), runs)
+            self.assertEqual(rich_text.load(rows[0]["body_rich"], rows[0]["body"]), runs)
+            self.assertEqual(rich_text.load(logged[0]["body_rich"], logged[0]["body"]), runs)
+            with mock.patch.object(email_update, "write_clipboard") as put:
+                win.copy_email()
+            self.assertEqual(put.call_args.args[1], email)
+            self.assertIn("progress", put.call_args.kwargs["html"])
             self.assertEqual((rows[0]["recipients"], rows[0]["cc"]), ("pat@example.com", ""))
             with mock.patch.object(win, "clipboard_append") as put, \
                     mock.patch.object(win, "clipboard_clear"):
@@ -463,8 +474,8 @@ class HiddenApp(AppCase):
             win.save()
             self.assertEqual(self.db.get_several_word(), "All")
             self.assertEqual(self.db.get_templates(), [
-                {"name": "First", "text": "one, edited"},
-                {"name": "Second", "text": "Hi [Last name]"}])
+                {"name": "First", "text": "one, edited", "text_rich": ""},
+                {"name": "Second", "text": "Hi [Last name]", "text_rich": ""}])
         finally:
             if win.winfo_exists():
                 win.destroy()
@@ -686,7 +697,7 @@ class HiddenApp(AppCase):
         from student_organizer import email_update
         win = email_update.UpdateWindow(self.app, self.db, self.sid)
         try:
-            win._result("pat@example.com", "", "text", Path("Made-up.pdf"))
+            win._result("pat@example.com", "", [("text", ())], Path("Made-up.pdf"))
             labels = [w for w in descendants(win.body) if w.winfo_class() == "TLabel"
                       and w.cget("text") == "Nobody is CC'd"]
             self.assertEqual(len(labels), 1)
@@ -1042,26 +1053,30 @@ class HiddenApp(AppCase):
 
     def test_completion_date_and_time(self):
         """Catches: completed assignments saving a bad time, or an edit moving the
-        date and time that were already there."""
+        date and time that were already there; the notes' formatting not saved, or lost when the
+        completion is edited."""
         pid = self.pids[4]
 
         def log(form):
             form.when._set_date(date(2026, 12, 24))
             self.refuse_bad_times(form, form.when, "practice")
             form.when.time_var.set("16:30")
+            form.notes.set_runs([("Made-up ", ()), ("note", ("font:::b",))])
             form._ok()
 
         def saved():
-            return [a["attempted_at"] for a in self.db.list_attempts_for_problem(self.sid, pid)]
+            return [(a["attempted_at"], rich_text.load(a["notes_rich"], a["notes"]))
+                    for a in self.db.list_attempts_for_problem(self.sid, pid)]
+        noted = [("Made-up ", ()), ("note", ("font:::b",))]
         try:
             self.run_forms(lambda: self.app._record_completion(pid), log, kind=CompletionDialog)
-            self.assertEqual(saved(), ["2026-12-24 16:30"])
+            self.assertEqual(saved(), [("2026-12-24 16:30", noted)])
             self.app.checklist.selection_set(f"p{pid}")
             self.app._load_history()
             attempt = self.db.list_attempts_for_problem(self.sid, pid)[0]["id"]
             self.app.attempts.select(attempt)
             self.run_forms(self.app._edit_attempt, lambda form: form._ok(), kind=CompletionDialog)
-            self.assertEqual(saved(), ["2026-12-24 16:30"])
+            self.assertEqual(saved(), [("2026-12-24 16:30", noted)])
         finally:
             for a in self.db.list_attempts_for_problem(self.sid, pid):
                 self.db.delete_attempt(a["id"])

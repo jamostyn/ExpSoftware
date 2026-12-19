@@ -5,11 +5,28 @@ update is offered, so write them for the owner, not for programmers. Each releas
 here before the release script will run.
 
 ## [Unreleased]
-- **One notes page per student, oldest first.** The Notes tab is now one scrolling page: every session's AI summary and
-  your notes, each under its date, oldest first (it used to be newest first). At the bottom is a box where you just
-  start typing; it is saved as you type, with no Save button. When the next session is recorded, what you typed
-  becomes its own dated note just above that session and the box is empty again. The page opens at the bottom, in the
-  box. This changes the data format: update the app on every computer before moving data between them.
+- **Tables in notes and messages.** Paste a table (from Word, Google Docs, Excel, a web page) into a formatted
+  box and the app asks once: keep it as a table, as tab-separated text, or as plain text. Tables keep their columns
+  lined up and a shaded heading row. A cell with line breaks becomes one line (the breaks turn into spaces).
+- **Copying keeps formatting.** Cmd+C (Ctrl+C on Windows) in a formatted box now copies the bold, lists and tables
+  too, so they paste formatted into Word, Google Docs or an email; a short "Copied" note says it worked. Links in
+  pasted text are kept.
+- Tables and links are new kinds of formatting: an older version of the app on another computer still shows all the
+  text, but if it saves that note or message again, the table layout and links are lost (the words stay). Update
+  every computer before editing the same notes on both.
+- **More boxes keep formatting:** the problem text and the notes of a problem set (Problem Library), the notes of a
+  logged assignment, email templates, and both boxes of Write update (your update and the finished email). Bold,
+  lists and tables you put in your update or template reach the email. *Copy email* now copies the email with its
+  formatting, so it pastes formatted into Outlook or Gmail (tables keep their lines). Small boxes, like a problem's
+  answer, stay plain: a table pasted into one goes in as lines of tab-separated text.
+- **Copy from lists.** In any list (students, sessions, messages, to-dos, the problem library and so on), Cmd+C
+  (Ctrl+C on Windows) copies the selected row, and a right-click offers *Copy row* and *Copy whole table* (with the
+  column headings). They paste as a table into Word, Google Docs, Excel or an email.
+- This changes the data format again: update the app on every computer before moving data between them. Your data is
+  converted when you first open it, after a checked copy is kept in the backups folder.
+
+## [0.4.0] - 2026-12-18
+- **One notes page per student.** A student's Notes page is now one scrolling page with every session's summary and notes, oldest first. Type at the bottom at any time: it saves as you type, and becomes its own dated part when the next session is recorded. This changes the data format: update the app on every computer before moving data between them.
 - **Take notes while reading your other sessions.** On the Sessions tab, *Take notes…* (also in the Selected student
   menu) opens a separate notes window for the selected session. The main window stays usable behind it. Your notes are
   saved by themselves a second after you stop typing, when you click another session and when you close the window.
